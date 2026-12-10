@@ -104,6 +104,7 @@ import {
 } from '../utils/schoolIdFormatter';
 import { compareStudentsByClassAndRoll } from '../utils/studentSort';
 import { mergeHomeworkSubmissions } from '../utils/homeworkPortal';
+import { mergeMissingNctbSubjects } from '../utils/nctbSubjects';
 
 const STORAGE_KEYS = {
   SCHOOL: 'school_erp_profile',
@@ -569,10 +570,40 @@ export const StorageService = {
 
   // Subjects
   getSubjects(): Subject[] {
-    return getStored<Subject[]>(STORAGE_KEYS.SUBJECTS, initialSubjects);
+    const current = getStored<Subject[]>(STORAGE_KEYS.SUBJECTS, initialSubjects);
+    if (typeof window !== 'undefined') {
+      const tenantId = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY) || 'local';
+      const mergeFlagKey = `school_erp_nctb_1_10_merged_v1_${tenantId}`;
+      if (safeGetLocalStorage(mergeFlagKey) !== 'done') {
+        const { merged, addedCount } = mergeMissingNctbSubjects(current);
+        safeSetLocalStorage(mergeFlagKey, 'done');
+        if (addedCount > 0) {
+          setStored(STORAGE_KEYS.SUBJECTS, merged);
+          CloudSyncService.pushSliceToCloud('academics', true);
+          return merged;
+        }
+      }
+    }
+    return current;
   },
   saveSubjects(subjects: Subject[]): void {
     setStored(STORAGE_KEYS.SUBJECTS, subjects);
+    CloudSyncService.pushSliceToCloud('academics', true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('school_cloud_data_synced'));
+    }
+  },
+  loadAllNctbSubjects(): { subjects: Subject[]; addedCount: number } {
+    const current = getStored<Subject[]>(STORAGE_KEYS.SUBJECTS, initialSubjects);
+    const { merged, addedCount } = mergeMissingNctbSubjects(current);
+    if (typeof window !== 'undefined') {
+      const tenantId = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY) || 'local';
+      safeSetLocalStorage(`school_erp_nctb_1_10_merged_v1_${tenantId}`, 'done');
+    }
+    if (addedCount > 0) {
+      this.saveSubjects(merged);
+    }
+    return { subjects: merged, addedCount };
   },
   updateSubject(subject: Subject): void {
     const current = this.getSubjects();

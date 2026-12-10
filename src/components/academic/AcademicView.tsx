@@ -82,6 +82,23 @@ export const AcademicView: React.FC = () => {
   const [subWritten, setSubWritten] = useState<number>(70);
   const [subMcq, setSubMcq] = useState<number>(30);
   const [subPractical, setSubPractical] = useState<number>(0);
+  const [nctbImportNotice, setNctbImportNotice] = useState<string | null>(null);
+
+  const handleLoadAllNctbSubjects = () => {
+    if (!canEdit) return;
+    const { subjects: updated, addedCount } = StorageService.loadAllNctbSubjects();
+    setSubjects(updated);
+    const msg =
+      addedCount > 0
+        ? language === 'bn'
+          ? `NCTB ১ম–১০ম শ্রেণির ${toBnNumber(addedCount)}টি নতুন বিষয় সফলভাবে যুক্ত হয়েছে।`
+          : `Successfully added ${addedCount} missing NCTB Class 1–10 subjects.`
+        : language === 'bn'
+          ? 'NCTB ১ম–১০ম শ্রেণির সকল বিষয় ইতোমধ্যে তালিকাভুক্ত রয়েছে।'
+          : 'All NCTB Class 1–10 subjects are already loaded in your catalog.';
+    setNctbImportNotice(msg);
+    setTimeout(() => setNctbImportNotice(null), 5000);
+  };
 
   const handleOpenAddSubject = () => {
     setEditingSubject(null);
@@ -538,13 +555,24 @@ export const AcademicView: React.FC = () => {
           )}
 
           {canEdit && activeTab === 'subjects' && (
-            <button
-              onClick={handleOpenAddSubject}
-              className="flex items-center space-x-1 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{language === 'bn' ? 'বিষয় যোগ করুন' : 'Add Subject'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleLoadAllNctbSubjects}
+                className="flex items-center space-x-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors"
+                title={language === 'bn' ? 'NCTB ১ম–১০ম শ্রেণির সকল বিষয় লোড করুন' : 'Load all official NCTB subjects for Class 1–10'}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{language === 'bn' ? 'সকল NCTB বিষয় (১ম–১০ম)' : 'Load NCTB Subjects (1–10)'}</span>
+              </button>
+              <button
+                onClick={handleOpenAddSubject}
+                className="flex items-center space-x-1 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{language === 'bn' ? 'বিষয় যোগ করুন' : 'Add Subject'}</span>
+              </button>
+            </div>
           )}
 
           {canEdit && activeTab === 'holidays' && (
@@ -680,6 +708,21 @@ export const AcademicView: React.FC = () => {
       {/* TAB 2: Subjects Catalog */}
       {activeTab === 'subjects' && (
         <div className="space-y-4">
+          {nctbImportNotice && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{nctbImportNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNctbImportNotice(null)}
+                className="text-emerald-600 hover:text-emerald-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center gap-3 text-xs">
             <div className="flex items-center space-x-2">
               <span className="font-semibold text-slate-700">Filter by Class:</span>

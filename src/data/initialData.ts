@@ -33,6 +33,7 @@ import {
   OnlinePaymentRequest,
 } from '../types';
 import { DEFAULT_SCHOOL_LOGO } from './schoolLogo';
+import { ALL_DEFAULT_SUBJECTS } from '../utils/nctbSubjects';
 
 export const initialSchoolProfile: SchoolProfile = {
   id: 'school_main',
@@ -84,122 +85,7 @@ export const initialClasses: ClassInfo[] = [
   { id: 'c_10', name: 'Class 10', nameBn: '10ম শ্রেণি', order: 11, sections: ['A', 'B', 'C'], shifts: ['Day'], hasGroups: true, isActive: true },
 ];
 
-export const initialSubjects: Subject[] = [
-  // Nursery
-  { id: 'sub_nur_ban', code: '001', nameEn: 'Bangla (Oral & Writing)', nameBn: 'বাংলা (মৌখিক ও লিখন)', className: 'Nursery', fullMarks: 50, passMarks: 17, writtenMarks: 35, oralMarks: 15 },
-  { id: 'sub_nur_eng', code: '002', nameEn: 'English (Alphabet & Rhymes)', nameBn: 'ইংরেজি (বর্ণমালা ও ছড়া)', className: 'Nursery', fullMarks: 50, passMarks: 17, writtenMarks: 35, oralMarks: 15 },
-  { id: 'sub_nur_mat', code: '003', nameEn: 'Elementary Mathematics', nameBn: 'প্রাথমিক গণিত', className: 'Nursery', fullMarks: 50, passMarks: 17, writtenMarks: 35, oralMarks: 15 },
-  { id: 'sub_nur_art', code: '004', nameEn: 'Drawing & Coloring', nameBn: 'অঙ্কন ও রঙ করা', className: 'Nursery', fullMarks: 50, passMarks: 17, writtenMarks: 50 },
-
-  // KG
-  { id: 'sub_kg_ban', code: '011', nameEn: 'Bangla Sahitto', nameBn: 'বাংলা সাহিত্য', className: 'KG', fullMarks: 100, passMarks: 33, writtenMarks: 70, oralMarks: 30 },
-  { id: 'sub_kg_eng', code: '012', nameEn: 'English For Today & Rhymes', nameBn: 'ইংরেজি ও রাইমস', className: 'KG', fullMarks: 100, passMarks: 33, writtenMarks: 70, oralMarks: 30 },
-  { id: 'sub_kg_mat', code: '013', nameEn: 'Mathematics & Mental Math', nameBn: 'গণিত ও নামতা', className: 'KG', fullMarks: 100, passMarks: 33, writtenMarks: 80, oralMarks: 20 },
-  { id: 'sub_kg_gk', code: '014', nameEn: 'General Knowledge & Arabic/Moral', nameBn: 'সাধারণ জ্ঞান ও নৈতিক শিক্ষা', className: 'KG', fullMarks: 50, passMarks: 17, writtenMarks: 30, oralMarks: 20 },
-  { id: 'sub_kg_art', code: '015', nameEn: 'Art & Craft', nameBn: 'চিত্রাঙ্কন', className: 'KG', fullMarks: 50, passMarks: 17, writtenMarks: 50 },
-
-  // Class 1
-  { id: 'sub_1_ban', code: '101', nameEn: 'Amar Bangla Boi', nameBn: 'আমার বাংলা বই', className: 'Class 1', fullMarks: 100, passMarks: 33, writtenMarks: 80, oralMarks: 20 },
-  { id: 'sub_1_eng', code: '102', nameEn: 'English For Today', nameBn: 'ইংলিশ ফর টুডে', className: 'Class 1', fullMarks: 100, passMarks: 33, writtenMarks: 80, oralMarks: 20 },
-  { id: 'sub_1_mat', code: '103', nameEn: 'Prathomik Gonit', nameBn: 'প্রাথমিক গণিত', className: 'Class 1', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-
-  // Class 2
-  { id: 'sub_2_ban', code: '201', nameEn: 'Amar Bangla Boi', nameBn: 'আমার বাংলা বই', className: 'Class 2', fullMarks: 100, passMarks: 33, writtenMarks: 80, oralMarks: 20 },
-  { id: 'sub_2_eng', code: '202', nameEn: 'English For Today', nameBn: 'ইংলিশ ফর টুডে', className: 'Class 2', fullMarks: 100, passMarks: 33, writtenMarks: 80, oralMarks: 20 },
-  { id: 'sub_2_mat', code: '203', nameEn: 'Prathomik Gonit', nameBn: 'প্রাথমিক গণিত', className: 'Class 2', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-
-  // Class 3
-  { id: 'sub_3_ban', code: '301', nameEn: 'Bangla', nameBn: 'বাংলা', className: 'Class 3', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_3_eng', code: '302', nameEn: 'English', nameBn: 'ইংরেজি', className: 'Class 3', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_3_mat', code: '303', nameEn: 'Mathematics', nameBn: 'প্রাথমিক গণিত', className: 'Class 3', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_3_sci', code: '304', nameEn: 'General Science', nameBn: 'প্রাথমিক বিজ্ঞান', className: 'Class 3', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_3_bgs', code: '305', nameEn: 'Bangladesh & Global Studies', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', className: 'Class 3', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_3_rel', code: '306', nameEn: 'Religion & Moral Education', nameBn: 'ধর্ম ও নৈতিক শিক্ষা', className: 'Class 3', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-
-  // Class 4
-  { id: 'sub_4_ban', code: '401', nameEn: 'Bangla', nameBn: 'বাংলা', className: 'Class 4', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_4_eng', code: '402', nameEn: 'English', nameBn: 'ইংরেজি', className: 'Class 4', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_4_mat', code: '403', nameEn: 'Mathematics', nameBn: 'প্রাথমিক গণিত', className: 'Class 4', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_4_sci', code: '404', nameEn: 'General Science', nameBn: 'প্রাথমিক বিজ্ঞান', className: 'Class 4', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_4_bgs', code: '405', nameEn: 'Bangladesh & Global Studies', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', className: 'Class 4', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_4_rel', code: '406', nameEn: 'Religion & Moral Education', nameBn: 'ধর্ম ও নৈতিক শিক্ষা', className: 'Class 4', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-
-  // Class 5
-  { id: 'sub_5_ban', code: '501', nameEn: 'Bangla', nameBn: 'বাংলা', className: 'Class 5', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_5_eng', code: '502', nameEn: 'English', nameBn: 'ইংরেজি', className: 'Class 5', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_5_mat', code: '503', nameEn: 'Mathematics', nameBn: 'প্রাথমিক গণিত', className: 'Class 5', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_5_sci', code: '504', nameEn: 'General Science', nameBn: 'প্রাথমিক বিজ্ঞান', className: 'Class 5', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_5_bgs', code: '505', nameEn: 'Bangladesh & Global Studies', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', className: 'Class 5', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_5_rel', code: '506', nameEn: 'Religion & Moral Education', nameBn: 'ধর্ম ও নৈতিক শিক্ষা', className: 'Class 5', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-
-  // Class 6 General
-  { id: 'sub_6_ban', code: '061', nameEn: 'Bangla', nameBn: 'বাংলা', className: 'Class 6', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_6_eng', code: '062', nameEn: 'English', nameBn: 'ইংরেজি', className: 'Class 6', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_6_mat', code: '063', nameEn: 'Mathematics', nameBn: 'গণিত', className: 'Class 6', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_6_sci', code: '064', nameEn: 'General Science', nameBn: 'বিজ্ঞান (অনুসন্ধানী ও অনুশীলন)', className: 'Class 6', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_6_bgs', code: '065', nameEn: 'History & Social Science', nameBn: 'ইতিহাস ও সামাজিক বিজ্ঞান', className: 'Class 6', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_6_ict', code: '066', nameEn: 'Digital Technology', nameBn: 'ডিজিটাল প্রযুক্তি', className: 'Class 6', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-
-  // Class 7
-  { id: 'sub_7_ban', code: '071', nameEn: 'Bangla', nameBn: 'বাংলা', className: 'Class 7', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_7_eng', code: '072', nameEn: 'English', nameBn: 'ইংরেজি', className: 'Class 7', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_7_mat', code: '073', nameEn: 'Mathematics', nameBn: 'গণিত', className: 'Class 7', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_7_sci', code: '074', nameEn: 'General Science', nameBn: 'বিজ্ঞান', className: 'Class 7', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_7_bgs', code: '075', nameEn: 'History & Social Science', nameBn: 'ইতিহাস ও সামাজিক বিজ্ঞান', className: 'Class 7', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-
-  // Class 8
-  { id: 'sub_8_ban', code: '081', nameEn: 'Bangla', nameBn: 'বাংলা', className: 'Class 8', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_8_eng', code: '082', nameEn: 'English', nameBn: 'ইংরেজি', className: 'Class 8', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_8_mat', code: '083', nameEn: 'Mathematics', nameBn: 'গণিত', className: 'Class 8', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_8_sci', code: '084', nameEn: 'General Science', nameBn: 'বিজ্ঞান', className: 'Class 8', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_8_bgs', code: '085', nameEn: 'Bangladesh & Global Studies', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', className: 'Class 8', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-
-  // Class 9 Compulsory & Science
-  { id: 'sub_9_ban', code: '101', nameEn: 'Bangla 1st Paper', nameBn: 'বাংলা 1ম পত্র', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_9_eng', code: '107', nameEn: 'English 1st Paper', nameBn: 'ইংরেজি 1ম পত্র', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_9_mat', code: '109', nameEn: 'General Mathematics', nameBn: 'সাধারণ গণিত', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_9_bgs', code: '150', nameEn: 'Bangladesh & Global Studies', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_9_ict', code: '154', nameEn: 'ICT', nameBn: 'তথ্য ও যোগাযোগ প্রযুক্তি', className: 'Class 9', fullMarks: 50, passMarks: 17, writtenMarks: 25, practicalMarks: 25 },
-  // Class 9 Science
-  { id: 'sub_9_phy', code: '136', nameEn: 'Physics', nameBn: 'পদার্থবিজ্ঞান', className: 'Class 9', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_9_che', code: '137', nameEn: 'Chemistry', nameBn: 'রসায়ন', className: 'Class 9', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_9_bio', code: '138', nameEn: 'Biology', nameBn: 'জীববিজ্ঞান', className: 'Class 9', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_9_hmt', code: '126', nameEn: 'Higher Mathematics', nameBn: 'উচ্চতর গণিত', className: 'Class 9', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  // Class 9 Business Studies / Commerce
-  { id: 'sub_9_acc', code: '146', nameEn: 'Accounting', nameBn: 'হিসাববিজ্ঞান', className: 'Class 9', group: 'Commerce', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_9_fin', code: '152', nameEn: 'Finance & Banking', nameBn: 'ফিন্যান্স ও ব্যাংকিং', className: 'Class 9', group: 'Commerce', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_9_bue', code: '143', nameEn: 'Business Entrepreneurship', nameBn: 'ব্যবসায় উদ্যোগ', className: 'Class 9', group: 'Commerce', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  // Class 9 Humanities / Arts
-  { id: 'sub_9_his', code: '153', nameEn: 'History of BD & World Civilization', nameBn: 'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা', className: 'Class 9', group: 'Humanities', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_9_civ', code: '140', nameEn: 'Civics & Citizenship', nameBn: 'পৌরনীতি ও নাগরিকতা', className: 'Class 9', group: 'Humanities', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_9_geo', code: '110', nameEn: 'Geography & Environment', nameBn: 'ভূগোল ও পরিবেশ', className: 'Class 9', group: 'Humanities', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  // Class 9 Vocational
-  { id: 'sub_9_tr1', code: '191', nameEn: 'Vocational Trade I (Electrical / IT)', nameBn: 'ট্রেড 1 (ইলেকট্রিক্যাল ও আইটি)', className: 'Class 9', group: 'Vocational', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_9_tr2', code: '192', nameEn: 'Vocational Trade II (Computer Tech)', nameBn: 'ট্রেড 2 (কম্পিউটার টেকনোলজি)', className: 'Class 9', group: 'Vocational', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-
-  // Class 10 Compulsory
-  { id: 'sub_10_ban', code: '101', nameEn: 'Bangla 1st & 2nd', nameBn: 'বাংলা 1ম ও 2য় পত্র', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_10_eng', code: '107', nameEn: 'English 1st & 2nd', nameBn: 'ইংরেজি 1ম ও 2য় পত্র', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 100 },
-  { id: 'sub_10_mat', code: '109', nameEn: 'General Mathematics', nameBn: 'সাধারণ গণিত', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_10_ict', code: '154', nameEn: 'ICT', nameBn: 'তথ্য ও যোগাযোগ প্রযুক্তি', className: 'Class 10', fullMarks: 50, passMarks: 17, writtenMarks: 25, practicalMarks: 25 },
-  { id: 'sub_10_bgs', code: '150', nameEn: 'Bangladesh & Global Studies', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  // Class 10 Science
-  { id: 'sub_10_phy', code: '136', nameEn: 'Physics', nameBn: 'পদার্থবিজ্ঞান', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_10_che', code: '137', nameEn: 'Chemistry', nameBn: 'রসায়ন', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_10_bio', code: '138', nameEn: 'Biology', nameBn: 'জীববিজ্ঞান', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_10_hmt', code: '126', nameEn: 'Higher Mathematics', nameBn: 'উচ্চতর গণিত', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  // Class 10 Business Studies / Commerce
-  { id: 'sub_10_acc', code: '146', nameEn: 'Accounting', nameBn: 'হিসাববিজ্ঞান', className: 'Class 10', group: 'Commerce', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_10_fin', code: '152', nameEn: 'Finance & Banking', nameBn: 'ফিন্যান্স ও ব্যাংকিং', className: 'Class 10', group: 'Commerce', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_10_bue', code: '143', nameEn: 'Business Entrepreneurship', nameBn: 'ব্যবসায় উদ্যোগ', className: 'Class 10', group: 'Commerce', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  // Class 10 Humanities / Arts
-  { id: 'sub_10_his', code: '153', nameEn: 'History of BD & World Civilization', nameBn: 'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা', className: 'Class 10', group: 'Humanities', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_10_civ', code: '140', nameEn: 'Civics & Citizenship', nameBn: 'পৌরনীতি ও নাগরিকতা', className: 'Class 10', group: 'Humanities', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  { id: 'sub_10_geo', code: '110', nameEn: 'Geography & Environment', nameBn: 'ভূগোল ও পরিবেশ', className: 'Class 10', group: 'Humanities', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
-  // Class 10 Vocational
-  { id: 'sub_10_tr1', code: '191', nameEn: 'Vocational Trade I (Electrical / IT)', nameBn: 'ট্রেড 1 (ইলেকট্রিক্যাল ও আইটি)', className: 'Class 10', group: 'Vocational', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_10_tr2', code: '192', nameEn: 'Vocational Trade II (Computer Tech)', nameBn: 'ট্রেড 2 (কম্পিউটার টেকনোলজি)', className: 'Class 10', group: 'Vocational', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-];
+export const initialSubjects: Subject[] = ALL_DEFAULT_SUBJECTS;
 
 export const initialHolidays: SchoolHoliday[] = [];
 

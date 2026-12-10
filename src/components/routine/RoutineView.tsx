@@ -86,7 +86,7 @@ export const RoutineView: React.FC<RoutineViewProps> = ({ initialViewMode, jumpN
   const [newPeriodNum, setNewPeriodNum] = useState<number>(1);
   const [newStartTime, setNewStartTime] = useState<string>('08:30 AM');
   const [newEndTime, setNewEndTime] = useState<string>('09:15 AM');
-  const [newSubject, setNewSubject] = useState<string>('Bangla 1st & 2nd');
+  const [newSubject, setNewSubject] = useState<string>('Bangla 1st Paper');
   const [newTeacherId, setNewTeacherId] = useState<string>(teachers[0]?.id || '');
   const [newRoom, setNewRoom] = useState<string>('Room 301');
   const [conflictWarning, setConflictWarning] = useState<string>('');
@@ -273,7 +273,8 @@ export const RoutineView: React.FC<RoutineViewProps> = ({ initialViewMode, jumpN
     setNewPeriodNum(1);
     setNewStartTime('08:30 AM');
     setNewEndTime('09:15 AM');
-    setNewSubject('Bangla 1st & 2nd');
+    const firstClassSubject = subjects.find((s) => s.className === selectedClass)?.nameEn || 'Bangla 1st Paper';
+    setNewSubject(firstClassSubject);
     setNewTeacherId(teachers[0]?.id || 'st_2');
     setNewRoom('Room 301');
     setConflictWarning('');
