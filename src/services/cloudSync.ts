@@ -127,8 +127,8 @@ export const DATA_SLICES = {
     'school_erp_book_issues',
     'school_erp_routes',
     'school_erp_inventory',
-    'school_erp_notices',
   ],
+  notices: ['school_erp_notices'],
   homework_submissions: ['school_erp_homework_submissions'],
   online_payments: ['school_erp_online_payment_requests'],
 };
@@ -205,6 +205,8 @@ let activeCleanup: (() => void) | null = null;
 const ALL_SLICES = Object.keys(DATA_SLICES) as SliceType[];
 const pulledSlices = new Set<SliceType>();
 const dirtySlices = new Set<SliceType>();
+const inFlightPushSlices = new Set<SliceType>();
+const inFlightPushPromises = new Set<Promise<boolean>>();
 const syncedSliceSignatures = new Map<SliceType, string>();
 let quotaCooldownUntil = 0;
 let pendingDemoCleanupPush = false;
@@ -424,7 +426,18 @@ export const CloudSyncService = {
         const priorityUnique = Array.from(new Set(priority));
         const remaining = ALL_SLICES.filter((s) => !priorityUnique.includes(s));
         const timeoutMs = options?.priorityTimeoutMs ?? 4000;
-        const priorityPull = this.pullFromCloud(priorityUnique);
+        const priorityPull = (async () => {
+          const ok = await this.pullFromCloud(priorityUnique);
+          if (
+            priorityUnique.includes('notices') &&
+            !safeGetLocalStorage('school_erp_sync_notices') &&
+            remaining.includes('finance') &&
+            !pulledSlices.has('finance')
+          ) {
+            await this.pullFromCloud(['finance']).catch(() => false);
+          }
+          return ok;
+        })();
 
         await Promise.race([
           priorityPull.catch(() => false),
@@ -441,7 +454,10 @@ export const CloudSyncService = {
           void (async () => {
             await priorityPull.catch(() => false);
             if (activeSaaSSchoolId !== normalizedNew || !saasAccessAllowed) return;
-            await this.pullFromCloud(remaining).catch(() => false);
+            const pendingRemaining = remaining.filter((s) => !pulledSlices.has(s));
+            if (pendingRemaining.length > 0) {
+              await this.pullFromCloud(pendingRemaining).catch(() => false);
+            }
           })();
         }
       } else {
@@ -462,6 +478,7 @@ export const CloudSyncService = {
     lastPullSucceeded = false;
     pulledSlices.clear();
     dirtySlices.clear();
+    inFlightPushSlices.clear();
     syncedSliceSignatures.clear();
     quotaCooldownUntil = 0;
     pendingDemoCleanupPush = false;
@@ -547,6 +564,10 @@ export const CloudSyncService = {
           continue;
         }
         if (SYNCED_STORAGE_KEYS.includes(key) && value !== undefined) {
+          const targetSlice = KEY_TO_SLICE[key];
+          if (targetSlice && (inFlightPushSlices.has(targetSlice) || dirtySlices.has(targetSlice))) {
+            continue;
+          }
           // Do not overwrite dedicated online_payments slice with legacy finance copy once synced
           if (
             key === 'school_erp_online_payment_requests' &&
@@ -560,6 +581,14 @@ export const CloudSyncService = {
             key === 'school_erp_homework_submissions' &&
             data.slice === 'finance' &&
             safeGetLocalStorage('school_erp_sync_homework_submissions')
+          ) {
+            continue;
+          }
+          // Do not overwrite dedicated notices slice with legacy finance copy once synced or already populated
+          if (
+            key === 'school_erp_notices' &&
+            data.slice === 'finance' &&
+            (safeGetLocalStorage('school_erp_sync_notices') || safeGetLocalStorage('school_erp_notices') !== null)
           ) {
             continue;
           }
@@ -696,22 +725,47 @@ export const CloudSyncService = {
     if (Date.now() < quotaCooldownUntil) {
       return false;
     }
-    if (activePullPromise && !pulledSlices.has(sliceName)) {
-      await activePullPromise.catch(() => false);
-    }
-    if ((!hasCompletedInitialPull || !lastPullSucceeded) && !pulledSlices.has(sliceName)) {
-      if (!force) {
-        return false;
-      }
-      const pulled = await this.pullFromCloud([sliceName]);
-      if (!pulled) {
-        return false;
-      }
+
+    const keys = DATA_SLICES[sliceName];
+    const localSnapshotBeforePull = this.getSlicePayload(keys);
+    if (Object.keys(localSnapshotBeforePull).length === 0) {
+      return false;
     }
 
-    const schoolId = activeSaaSSchoolId;
+    let resolveTracked!: (val: boolean) => void;
+    const trackedPromise = new Promise<boolean>((resolve) => {
+      resolveTracked = resolve;
+    });
+    inFlightPushSlices.add(sliceName);
+    inFlightPushPromises.add(trackedPromise);
+
     try {
-      const keys = DATA_SLICES[sliceName];
+      if (activePullPromise && !pulledSlices.has(sliceName)) {
+        await activePullPromise.catch(() => false);
+      }
+      if ((!hasCompletedInitialPull || !lastPullSucceeded) && !pulledSlices.has(sliceName)) {
+        if (!force) {
+          return false;
+        }
+        const pulled = await this.pullFromCloud([sliceName]);
+        if (!pulled) {
+          return false;
+        }
+      }
+
+      if (!activeSaaSSchoolId || !saasAccessAllowed) {
+        return false;
+      }
+
+      // Restore the dirty local payload captured prior to awaiting any pull so local edits are never clobbered
+      for (const [k, v] of Object.entries(localSnapshotBeforePull)) {
+        const serialized = typeof v === 'string' ? v : JSON.stringify(v);
+        if (safeGetLocalStorage(k) !== serialized) {
+          safeSetLocalStorage(k, serialized);
+        }
+      }
+
+      const schoolId = activeSaaSSchoolId;
       const sliceData = this.getSlicePayload(keys);
       if (Object.keys(sliceData).length === 0) {
         return false;
@@ -745,6 +799,7 @@ export const CloudSyncService = {
         error: null,
         quotaExceeded: false,
       });
+      resolveTracked(true);
       return true;
     } catch (err: any) {
       if (isFirestoreQuotaError(err)) {
@@ -762,15 +817,40 @@ export const CloudSyncService = {
           quotaExceeded: true,
           error: quotaMsg,
         });
+        resolveTracked(false);
         return false;
       }
-      console.warn(`[CloudSync] pushSliceToCloud failed for ${schoolId}/${sliceName}:`, err);
+      console.warn(`[CloudSync] pushSliceToCloud failed for ${activeSaaSSchoolId}/${sliceName}:`, err);
       notifyStatus({
         isSyncing: false,
         error: err?.message || `Cloud sync failed for ${sliceName}`,
       });
+      resolveTracked(false);
       return false;
+    } finally {
+      inFlightPushSlices.delete(sliceName);
+      inFlightPushPromises.delete(trackedPromise);
+      resolveTracked(false);
     }
+  },
+
+  async flushPendingPushes(timeoutMs: number = 3500): Promise<void> {
+    if (syncTimeout) {
+      clearTimeout(syncTimeout);
+      syncTimeout = null;
+    }
+    const pendingDirty = Array.from(dirtySlices);
+    dirtySlices.clear();
+    const newlyTriggered = pendingDirty.map((sliceName) =>
+      this.pushSliceToCloud(sliceName, true).catch(() => false)
+    );
+    const allPending = [...Array.from(inFlightPushPromises), ...newlyTriggered];
+    if (allPending.length === 0) return;
+
+    await Promise.race([
+      Promise.allSettled(allPending),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
   },
 
   async pushLocalToCloud(force: boolean = false): Promise<boolean> {
@@ -911,7 +991,10 @@ export const CloudSyncService = {
             if (!pendingDemoCleanupPush) {
               recordPulledSliceSignature(entry.sliceName, entry.resolvedData);
             }
-            safeSetLocalStorage(`school_erp_sync_${entry.sliceName}`, entry.rawCloudData.updatedAt || '');
+            safeSetLocalStorage(
+              `school_erp_sync_${entry.sliceName}`,
+              entry.rawCloudData.updatedAt || new Date().toISOString()
+            );
           }
         }
 

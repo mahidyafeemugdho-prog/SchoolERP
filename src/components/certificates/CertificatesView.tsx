@@ -5,9 +5,11 @@ import { useSchool } from '../../context/SchoolContext';
 import { StorageService } from '../../services/storage';
 import { ClassInfo, Student } from '../../types';
 import {
+  classHasGroups,
   filterExamRoutinesForStudent,
   formatClassOptionLabel,
   getManagedClassList,
+  resolveEffectiveStudentGroup,
 } from '../../utils/academicClasses';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
@@ -721,6 +723,7 @@ export const CertificatesView: React.FC = () => {
                   pairedStudent={pairedStudent}
                   pairedRoutines={pairedRoutines}
                   language={language}
+                  academicClasses={academicClasses}
                 />
               )
             ) : (
@@ -756,6 +759,7 @@ export const CertificatesView: React.FC = () => {
                           pairedStudent={secondStd}
                           pairedRoutines={secondRoutines}
                           language={language}
+                          academicClasses={academicClasses}
                         />
                       </div>
                     );
@@ -775,6 +779,7 @@ export const CertificatesView: React.FC = () => {
                         density={admitDensity}
                         templateVariant={admitTemplateVariant}
                         language={language}
+                        academicClasses={academicClasses}
                       />
                     </div>
                   ))
@@ -839,6 +844,7 @@ export const CertificatesView: React.FC = () => {
             qrUrl={studentQrUrl}
             language={language}
             certSize={certSize}
+            academicClasses={academicClasses}
           />
         )}
 
@@ -896,8 +902,8 @@ export const CertificatesView: React.FC = () => {
                   <strong className="text-blue-900 font-mono font-black">{student.studentId}</strong> and Class Roll{' '}
                   <strong className="text-slate-950 font-mono font-black">{student.roll}</strong>, was a bonafide student of this institution in{' '}
                   <strong className="text-slate-950 font-bold">{student.className}</strong>
-                  {['Class 9', 'Class 10'].includes(student.className) && (
-                    <span> (বিভাগ / Group: <strong className="text-amber-900 font-bold">{formatGroupName(student.group || 'Science', language)}</strong>)</span>
+                  {classHasGroups(student.className, academicClasses) && (
+                    <span> (বিভাগ / Group: <strong className="text-amber-900 font-bold">{formatGroupName(resolveEffectiveStudentGroup(student, academicClasses) || 'Science', language)}</strong>)</span>
                   )}{' '}, Section <strong className="text-slate-950 font-bold">{student.section}</strong> during the academic session{' '}
                   <strong className="text-slate-950 font-bold">{student.session || school.currentSession || '2026'}</strong>.
                 </p>
@@ -1034,8 +1040,8 @@ export const CertificatesView: React.FC = () => {
                       <td className="p-2.5 font-bold text-slate-700 border-r border-slate-200">6. সর্বশেষ অধ্যয়নরত শ্রেণি ও রোল:</td>
                       <td className="p-2.5 font-bold text-slate-900">
                         {student.className} (রোল: {student.roll}, শাখা: {student.section})
-                        {['Class 9', 'Class 10'].includes(student.className) && (
-                          <span className="text-amber-900 font-bold ml-2">বিভাগ: {formatGroupName(student.group || 'Science', language)}</span>
+                        {classHasGroups(student.className, academicClasses) && (
+                          <span className="text-amber-900 font-bold ml-2">বিভাগ: {formatGroupName(resolveEffectiveStudentGroup(student, academicClasses) || 'Science', language)}</span>
                         )}
                       </td>
                     </tr>
@@ -1162,8 +1168,8 @@ export const CertificatesView: React.FC = () => {
                   <strong className="text-slate-950 font-bold">{student.fatherNameEn}</strong> and{' '}
                   <strong className="text-slate-950 font-bold">{student.motherNameEn}</strong>, is a student of this school in{' '}
                   <strong className="text-slate-950 font-bold">{student.className}</strong>
-                  {['Class 9', 'Class 10'].includes(student.className) && (
-                    <span> (Group: <strong className="text-indigo-900 font-bold">{formatGroupName(student.group || 'Science', language)}</strong>)</span>
+                  {classHasGroups(student.className, academicClasses) && (
+                    <span> (Group: <strong className="text-indigo-900 font-bold">{formatGroupName(resolveEffectiveStudentGroup(student, academicClasses) || 'Science', language)}</strong>)</span>
                   )}{' '}, Section <strong className="text-slate-950 font-bold">{student.section}</strong>, Class Roll <strong className="text-slate-950 font-mono font-bold">{student.roll}</strong>, Student ID <strong className="text-indigo-950 font-mono font-bold">{student.studentId}</strong>.
                 </p>
 
@@ -1282,8 +1288,8 @@ export const CertificatesView: React.FC = () => {
 
                 <p className="indent-10">
                   He / She is presently studying in <strong className="text-slate-950 font-bold">{student.className}</strong>
-                  {['Class 9', 'Class 10'].includes(student.className) && (
-                    <span> (Group: <strong className="text-emerald-900 font-bold">{formatGroupName(student.group || 'Science', language)}</strong>)</span>
+                  {classHasGroups(student.className, academicClasses) && (
+                    <span> (Group: <strong className="text-emerald-900 font-bold">{formatGroupName(resolveEffectiveStudentGroup(student, academicClasses) || 'Science', language)}</strong>)</span>
                   )}{' '}, Section <strong className="text-slate-950 font-bold">{student.section}</strong>, Class Roll <strong className="text-slate-950 font-mono font-bold">{student.roll}</strong>, Student ID <strong className="text-emerald-950 font-mono font-bold">{student.studentId}</strong> for the current academic session <strong className="text-slate-950 font-bold">{student.session || school.currentSession || '2026'}</strong>.
                 </p>
 

@@ -253,5 +253,86 @@ describe('CloudSyncService safety against empty-cache overwrites', () => {
     expect(secondAttempt).toBe(false);
     expect(mockState.setDocSpy).not.toHaveBeenCalled();
   });
+
+  it('hydrates notices immediately on login via dedicated notices slice or legacy finance fallback', async () => {
+    mockState.firestoreDocs.set('schools/SCH001/slices/profile', {
+      school_erp_profile: { id: 'SCH001', nameEn: 'Dhakas School' },
+      updatedAt: '2026-12-10T08:00:00.000Z',
+    });
+    mockState.firestoreDocs.set('schools/SCH001/slices/finance', {
+      slice: 'finance',
+      school_erp_notices: [{ id: 'not_legacy', title: 'Pinned Legacy Notice', isPinned: true }],
+      updatedAt: '2026-12-10T08:00:00.000Z',
+    });
+
+    await CloudSyncService.setActiveSaaSTenant('SCH001', true, {
+      prioritySlices: ['profile', 'notices', 'staff'],
+      backgroundRemainingPull: true,
+    });
+
+    // Legacy notice from finance slice is immediately available right after priority pull
+    expect(JSON.parse(mockLocalMap['school_erp_notices'] || '[]')).toEqual([
+      { id: 'not_legacy', title: 'Pinned Legacy Notice', isPinned: true },
+    ]);
+
+    // When dedicated notices slice is written, older finance snapshot does not overwrite it
+    CloudSyncService.clearTenantSession();
+    mockState.firestoreDocs.set('schools/SCH001/slices/notices', {
+      slice: 'notices',
+      school_erp_notices: [{ id: 'not_new', title: 'New Pinned Notice', isPinned: true }],
+      updatedAt: '2026-12-10T09:00:00.000Z',
+    });
+
+    await CloudSyncService.setActiveSaaSTenant('SCH001', true, {
+      prioritySlices: ['profile', 'notices', 'staff'],
+      backgroundRemainingPull: true,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(JSON.parse(mockLocalMap['school_erp_notices'] || '[]')).toEqual([
+      { id: 'not_new', title: 'New Pinned Notice', isPinned: true },
+    ]);
+  });
+
+  it('preserves local pinned notice edits across pre-push pulls and flushes in-flight pushes before logout', async () => {
+    // Cloud currently has an unpinned notice in Firestore and legacy finance snapshot
+    mockState.firestoreDocs.set('schools/SCH003/slices/notices', {
+      slice: 'notices',
+      school_erp_notices: [{ id: 'pop_1', title: 'Pop up', isPinned: false, showAsPopup: true }],
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    });
+    mockState.firestoreDocs.set('schools/SCH003/slices/finance', {
+      slice: 'finance',
+      school_erp_notices: [{ id: 'pop_1', title: 'Pop up', isPinned: false, showAsPopup: true }],
+      updatedAt: '2026-12-10T09:00:00.000Z',
+    });
+
+    // Activate tenant with only profile/staff pulled initially (notices not pulled yet)
+    await CloudSyncService.setActiveSaaSTenant('SCH003', true, {
+      prioritySlices: ['profile', 'staff'],
+      backgroundRemainingPull: false,
+    });
+    mockState.setDocSpy.mockClear();
+
+    // Admin pins the notice locally and pushes before notices was in pulledSlices, then logs out immediately
+    const pinnedNotice = [{ id: 'pop_1', title: 'Pop up', isPinned: true, showAsPopup: true }];
+    mockLocalMap['school_erp_notices'] = JSON.stringify(pinnedNotice);
+
+    void CloudSyncService.pushSliceToCloud('notices', true);
+    await CloudSyncService.flushPendingPushes(2000);
+    CloudSyncService.clearTenantSession();
+
+    // Firestore must hold the pinned version (not overwritten by pre-push pull)
+    const saved = mockState.firestoreDocs.get('schools/SCH003/slices/notices');
+    expect(saved?.school_erp_notices).toEqual(pinnedNotice);
+
+    // Subsequent Guardian login pulls the pinned notice intact even after finance background pull runs
+    await CloudSyncService.setActiveSaaSTenant('SCH003', true, {
+      prioritySlices: ['profile', 'notices', 'students'],
+      backgroundRemainingPull: true,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.parse(mockLocalMap['school_erp_notices'] || '[]')).toEqual(pinnedNotice);
+  });
 });
 

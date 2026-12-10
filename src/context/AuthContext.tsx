@@ -19,7 +19,7 @@ import { StorageService } from '../services/storage';
 import { onAuthStateChanged, User, IdTokenResult } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { safeSetLocalStorage, safeRemoveLocalStorage } from '../utils/storageHelper';
-import { CloudSyncService } from '../services/cloudSync';
+import { CloudSyncService, SliceType } from '../services/cloudSync';
 import {
   SaaSApi,
   SaaSComputedSubscription,
@@ -37,6 +37,7 @@ import {
 } from '../utils/transactionAuth';
 import { formatFirebaseAuthErrorMessage } from '../utils/firebaseAuthErrors';
 import { isAndroidWebView } from '../utils/cameraPermissionHelper';
+import { clearSessionDismissedNotices } from '../utils/noticePopupHelper';
 
 export interface LoginResult {
   success: boolean;
@@ -368,6 +369,7 @@ interface AuthContextType {
   updateUserAvatar: (avatarUrl: string) => Promise<void>;
   redirectAuthError: string | null;
   clearRedirectAuthError: () => void;
+  loginSessionNonce: number;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -379,6 +381,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loggedInUser, setLoggedInUser] = useState<UserProfile | null>(null);
   const [saasSession, setSaasSession] = useState<SaaSMeResponse | null>(null);
   const [redirectAuthError, setRedirectAuthError] = useState<string | null>(null);
+  const [loginSessionNonce, setLoginSessionNonce] = useState<number>(0);
 
   const [systemAccessControl, setSystemAccessControl] = useState<SystemAccessControl>(() => {
     return StorageService.getSystemAccessControl();
@@ -433,18 +436,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           Boolean(me.principal.isMasterAdmin)
         );
 
-        // Pull only essential bootstrap slices before mounting UI; pull remaining heavy slices in background
+        // Pull only essential bootstrap slices (including notices) before mounting UI; pull remaining heavy slices in background
         if (me.principal.schoolId) {
-          const prioritySlices: ('profile' | 'staff' | 'students')[] =
+          const prioritySlices: SliceType[] =
             resolvedRole === 'student' || resolvedRole === 'guardian' || Boolean(me.principal.linkedStudentId)
-              ? ['profile', 'students']
+              ? ['profile', 'notices', 'students']
               : resolvedRole === 'gatekeeper'
               ? ['profile', 'students', 'staff']
-              : ['profile', 'staff'];
+              : ['profile', 'notices', 'staff'];
           await CloudSyncService.setActiveSaaSTenant(me.principal.schoolId, me.accessAllowed, {
             prioritySlices,
             backgroundRemainingPull: true,
-            priorityTimeoutMs: 4000,
+            priorityTimeoutMs: 5000,
           });
         } else {
           await CloudSyncService.setActiveSaaSTenant(null, false);
@@ -546,6 +549,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         permissions: matchedStaff?.permissions || defaultProfiles[resolvedRole].permissions,
       };
 
+      if (isExplicitLoginInProgressRef.current) {
+        clearSessionDismissedNotices();
+        setLoginSessionNonce((n) => n + 1);
+      }
       setLoggedInUser(userProfile);
       setActiveRole(resolvedRole);
       setIsAuthenticated(true);
@@ -712,6 +719,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.warn('Role switching blocked for non-master admin accounts');
       return;
     }
+    clearSessionDismissedNotices();
+    setLoginSessionNonce((n) => n + 1);
     setActiveRole(role);
     safeSetLocalStorage('school_erp_role', role);
   };
@@ -979,6 +988,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const handleLogout = async () => {
     hasExplicitLoginThisLoadRef.current = false;
+    await CloudSyncService.flushPendingPushes(3500).catch(() => {});
     setIsAuthenticated(false);
     setActiveRole('super_admin');
     setLoggedInUser(null);
@@ -987,6 +997,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     safeRemoveLocalStorage('school_erp_role');
     safeRemoveLocalStorage('school_erp_user');
     CloudSyncService.clearTenantSession();
+    clearSessionDismissedNotices();
     clearSessionPasswordVerifier();
     lockTransactionSession();
     await logoutUser().catch(console.error);
@@ -1096,6 +1107,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateUserAvatar,
         redirectAuthError,
         clearRedirectAuthError: () => setRedirectAuthError(null),
+        loginSessionNonce,
       }}
     >
       {children}

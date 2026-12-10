@@ -10,6 +10,7 @@ import {
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { SchoolProfile, Staff, Student } from '../../types';
 import { StorageService } from '../../services/storage';
+import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import { isValidSignatureSrc } from './PrincipalSignatureDisplay';
 
 export type IDCardTheme =
@@ -122,13 +123,13 @@ function resolveExpiryDate(session?: string): string {
 }
 
 function formatStudentGroupLabel(student: Student): string {
-  const g = student.group;
-  if (!g || g === 'General') {
-    return ['Class 9', 'Class 10'].includes(student.className) ? 'Science' : 'General';
+  const effective = resolveEffectiveStudentGroup(student, StorageService.getClasses());
+  if (!effective) {
+    return 'General';
   }
-  if (g === 'Commerce') return 'Business Studies';
-  if (g === 'Arts') return 'Humanities';
-  return g;
+  if (effective === 'Commerce') return 'Business Studies';
+  if (effective === 'Arts') return 'Humanities';
+  return effective;
 }
 
 /**

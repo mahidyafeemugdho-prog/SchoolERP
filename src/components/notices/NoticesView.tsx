@@ -7,7 +7,8 @@ import { canManageNotices } from '../../utils/permissions';
 import { getManagedClassNames } from '../../utils/academicClasses';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
 import { sanitizeSafeMediaUrl } from '../../utils/htmlSanitizer';
-import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
+import { getTodayDateISO, isNoticeExpired, sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
+import { subscribeToSyncStatus, SyncStatus } from '../../services/cloudSync';
 import { NoticePopupModal } from './NoticePopupModal';
 import { CommunicationDispatchModal } from '../common/CommunicationDispatchModal';
 import {
@@ -29,7 +30,6 @@ import {
   Trash2,
   Pin,
   PinOff,
-  Megaphone,
   Eye,
   Image as ImageIcon,
   Send,
@@ -41,6 +41,7 @@ export const NoticesView: React.FC = () => {
   const { language, toBnNumber } = useLanguage();
   const [notices, setNotices] = useState<Notice[]>(() => StorageService.getNotices());
   const [academicClasses, setAcademicClasses] = useState(() => StorageService.getClasses());
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
 
   useEffect(() => {
     const handleSync = () => {
@@ -48,9 +49,11 @@ export const NoticesView: React.FC = () => {
       setAcademicClasses(StorageService.getClasses());
     };
     const handleClassesUpdated = () => setAcademicClasses(StorageService.getClasses());
+    const unsubStatus = subscribeToSyncStatus((status) => setSyncStatus(status));
     window.addEventListener('school_cloud_data_synced', handleSync);
     window.addEventListener('school_classes_updated', handleClassesUpdated);
     return () => {
+      unsubStatus();
       window.removeEventListener('school_cloud_data_synced', handleSync);
       window.removeEventListener('school_classes_updated', handleClassesUpdated);
     };
@@ -79,7 +82,6 @@ export const NoticesView: React.FC = () => {
   const [targetClass, setTargetClass] = useState<string>('');
   const [isImportant, setIsImportant] = useState<boolean>(false);
   const [isPinned, setIsPinned] = useState<boolean>(false);
-  const [showAsPopup, setShowAsPopup] = useState<boolean>(true);
   const [bannerImageUrl, setBannerImageUrl] = useState<string>('');
   const [expiresAt, setExpiresAt] = useState<string>('');
 
@@ -95,7 +97,6 @@ export const NoticesView: React.FC = () => {
     setTargetClass(managedClassNames[0] || '');
     setIsImportant(false);
     setIsPinned(false);
-    setShowAsPopup(true);
     setBannerImageUrl('');
     setExpiresAt('');
     setShowAddModal(true);
@@ -111,7 +112,6 @@ export const NoticesView: React.FC = () => {
     setTargetClass(notice.targetClass || managedClassNames[0] || '');
     setIsImportant(!!notice.isImportant);
     setIsPinned(!!notice.isPinned);
-    setShowAsPopup(notice.showAsPopup !== false);
     setBannerImageUrl(notice.bannerImageUrl || '');
     setExpiresAt(notice.expiresAt || '');
     setShowAddModal(true);
@@ -139,7 +139,8 @@ export const NoticesView: React.FC = () => {
     const updated: Notice = {
       ...notice,
       isPinned: nextPinned,
-      showAsPopup: nextPinned ? true : notice.showAsPopup,
+      showAsPopup: nextPinned,
+      expiresAt: nextPinned && isNoticeExpired(notice) ? undefined : notice.expiresAt,
       publishedAt: nextPinned ? new Date().toISOString() : notice.publishedAt,
     };
     StorageService.updateNotice(updated);
@@ -164,6 +165,8 @@ export const NoticesView: React.FC = () => {
     if (!title.trim() || !content.trim()) return;
 
     const nowIso = new Date().toISOString();
+    const todayDate = getTodayDateISO();
+    const trimmedExpiresAt = expiresAt.trim() || undefined;
     const resolvedTargetClass =
       targetAudience === 'Class' && targetClass ? (targetClass as ClassLevel) : undefined;
 
@@ -177,9 +180,9 @@ export const NoticesView: React.FC = () => {
         targetClass: resolvedTargetClass,
         isImportant,
         isPinned,
-        showAsPopup: isPinned ? true : showAsPopup,
+        showAsPopup: isPinned,
         bannerImageUrl: bannerImageUrl || undefined,
-        expiresAt: expiresAt.trim() || undefined,
+        expiresAt: trimmedExpiresAt,
         publishedAt: nowIso,
       };
       StorageService.updateNotice(updated);
@@ -188,7 +191,7 @@ export const NoticesView: React.FC = () => {
         id: `not_${Date.now()}`,
         title: title.trim(),
         content: content.trim(),
-        date: nowIso.split('T')[0],
+        date: todayDate,
         publishedAt: nowIso,
         category,
         targetAudience,
@@ -196,9 +199,9 @@ export const NoticesView: React.FC = () => {
         author: currentUser.name,
         isImportant,
         isPinned,
-        showAsPopup: isPinned ? true : showAsPopup,
+        showAsPopup: isPinned,
         bannerImageUrl: bannerImageUrl || undefined,
-        expiresAt: expiresAt.trim() || undefined,
+        expiresAt: trimmedExpiresAt,
       };
       StorageService.addNotice(newNotice);
     }
@@ -289,7 +292,7 @@ export const NoticesView: React.FC = () => {
   ];
 
   const popupEligibleNotices = useMemo(
-    () => sortedNotices.filter((n) => n.isPinned || n.showAsPopup),
+    () => sortedNotices.filter((n) => Boolean(n.isPinned) && !isNoticeExpired(n)),
     [sortedNotices]
   );
 
@@ -305,8 +308,8 @@ export const NoticesView: React.FC = () => {
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {language === 'bn'
-              ? 'প্রকাশিত ও পিন করা নোটিশ সবাই লগইন করার সাথে সাথেই পপ-আপ হিসেবে আগে পড়তে পারবে'
-              : 'Published and pinned notices appear as priority pop-ups for everyone on entry'}
+              ? 'শুধুমাত্র পিন করা নোটিশ প্রতিবার লগইনে সবার আগে পপ-আপ হিসেবে দেখাবে; পিন না থাকলে সরাসরি লগইন করা যাবে'
+              : 'Only pinned notices appear as login pop-ups to read first; unpinned notices allow direct login'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -335,6 +338,18 @@ export const NoticesView: React.FC = () => {
           )}
         </div>
       </div>
+
+      {canPost && syncStatus?.error && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <div>
+            <strong className="font-bold">
+              {language === 'bn' ? 'ক্লাউড সিঙ্ক সতর্কতা:' : 'Cloud Sync Alert:'}
+            </strong>{' '}
+            <span>{syncStatus.error}</span>
+          </div>
+        </div>
+      )}
 
       {/* Filter and Search */}
       <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row gap-3 text-xs">
@@ -391,18 +406,21 @@ export const NoticesView: React.FC = () => {
                     {notice.isPinned && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
+                        <span
+                          className={`inline-flex items-center gap-1 font-bold ${
+                            isNoticeExpired(notice) ? 'text-rose-600' : 'text-indigo-700'
+                          }`}
+                        >
                           <Pin className="w-3 h-3" />
-                          <span>{language === 'bn' ? 'পিন করা পপ-আপ' : 'Pinned Pop-Up Ad'}</span>
-                        </span>
-                      </>
-                    )}
-                    {!notice.isPinned && notice.showAsPopup && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                          <Megaphone className="w-3 h-3" />
-                          <span>{language === 'bn' ? 'পপ-আপ সক্রিয়' : 'Pop-Up on Publish'}</span>
+                          <span>
+                            {isNoticeExpired(notice)
+                              ? language === 'bn'
+                                ? 'পিন করা (মেয়াদ শেষ · পপ-আপ বন্ধ)'
+                                : 'Pinned (Expired · Pop-Up Off)'
+                              : language === 'bn'
+                              ? 'পিন করা পপ-আপ'
+                              : 'Pinned Pop-Up Ad'}
+                          </span>
                         </span>
                       </>
                     )}
@@ -428,8 +446,9 @@ export const NoticesView: React.FC = () => {
                     <Calendar className="w-3.5 h-3.5" />
                     <span>{notice.date}</span>
                     {notice.expiresAt && (
-                      <span className="text-slate-500">
-                        ({language === 'bn' ? 'মেয়াদ:' : 'Exp:'} {notice.expiresAt})
+                      <span className={isNoticeExpired(notice) ? 'text-rose-600 font-bold' : 'text-slate-500'}>
+                        ({language === 'bn' ? (isNoticeExpired(notice) ? 'মেয়াদ শেষ:' : 'মেয়াদ:') : isNoticeExpired(notice) ? 'Expired:' : 'Exp:'}{' '}
+                        {notice.expiresAt})
                       </span>
                     )}
                   </div>
@@ -687,47 +706,27 @@ export const NoticesView: React.FC = () => {
                     onChange={(e) => {
                       const checked = e.target.checked;
                       setIsPinned(checked);
-                      if (checked) setShowAsPopup(true);
+                      if (checked && expiresAt && isNoticeExpired({ expiresAt })) {
+                        setExpiresAt('');
+                      }
                     }}
                     className="w-4 h-4 mt-0.5 text-indigo-600 rounded"
                   />
                   <div>
                     <span className="font-bold text-indigo-950 block">
                       {language === 'bn'
-                        ? 'নোটিশটি পিন করুন (Pop-Up Ad হিসেবে ভাসবে)'
-                        : 'Pin Notice (Displays as Pop-Up Ad on Login)'}
+                        ? 'নোটিশটি পিন করুন (লগইনে Pop-Up Ad হিসেবে ভাসবে)'
+                        : 'Pin Notice (Displays as Pop-Up Ad on Every Login)'}
                     </span>
                     <span className="text-[11px] text-indigo-700 block">
                       {language === 'bn'
-                        ? 'পিন করা নোটিশ বোর্ডের সবার উপরে থাকবে এবং প্রতিবার পোর্টালে ঢুকলে পপ-আপ বিজ্ঞাপনের মতো সবার আগে দেখাবে।'
-                        : 'Stays pinned at the top and pops up on entry for your target audience until unpinned.'}
+                        ? 'পিন করা থাকলে মেয়াদ শেষ না হওয়া পর্যন্ত যতবার লগইন করবে ততবার সবাইকে আগে পড়তে হবে। পিন না করলে সরাসরি লগইন করে কাজ করা যাবে।'
+                        : 'Appears first on every login until unpinned or the end date passes. Unpinned notices allow direct login.'}
                     </span>
                   </div>
                 </label>
 
-                <label className="flex items-start space-x-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isPinned || showAsPopup}
-                    disabled={isPinned}
-                    onChange={(e) => setShowAsPopup(e.target.checked)}
-                    className="w-4 h-4 mt-0.5 text-blue-600 rounded"
-                  />
-                  <div>
-                    <span className="font-semibold text-slate-800 block">
-                      {language === 'bn'
-                        ? 'প্রকাশ করলে সবাই আগে পপ-আপ হিসেবে পড়বে'
-                        : 'Show as Read-First Pop-Up on Publish'}
-                    </span>
-                    <span className="text-[11px] text-slate-500 block">
-                      {language === 'bn'
-                        ? 'যারা এখনো এই নোটিশটি পড়েনি, তাদের স্ক্রিনে পপ-আপ নোটিশ আসবে।'
-                        : 'Unread users will see a pop-up prompt to read the notice first.'}
-                    </span>
-                  </div>
-                </label>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-indigo-200/70">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-indigo-200/70">
                   <label className="flex items-center space-x-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -741,7 +740,7 @@ export const NoticesView: React.FC = () => {
                   </label>
                   <div className="flex items-center space-x-1.5">
                     <span className="text-[11px] text-slate-600 font-medium">
-                      {language === 'bn' ? 'মেয়াদ (ঐচ্ছিক):' : 'Pop-Up Until:'}
+                      {language === 'bn' ? 'পপ-আপ শেষ তারিখ (ঐচ্ছিক):' : 'Auto-Stop After Date:'}
                     </span>
                     <input
                       type="date"

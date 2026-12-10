@@ -2,6 +2,7 @@ import { SchoolProfile, Staff, Student } from '../types';
 import { escapeHtml, sanitizeSafeMediaUrl } from './htmlSanitizer';
 import { formatSchoolScopedId } from './schoolIdFormatter';
 import { buildPrincipalSignatureHtml } from './signatureHelper';
+import { resolveEffectiveStudentGroup } from './academicClasses';
 
 const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const BN_MONTHS = ['জানু', 'ফেব্রু', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টে', 'অক্টো', 'নভে', 'ডিসে'];
@@ -61,7 +62,8 @@ export function buildStudentAdmissionPrintHtml({
   const safeClass = escapeHtml(student.className || '-');
   const safeSection = escapeHtml(student.section || 'A');
   const safeShift = escapeHtml(student.shift || 'Day');
-  const safeGroup = escapeHtml(student.group || (language === 'bn' ? 'সাধারণ' : 'General'));
+  const effectiveGroup = resolveEffectiveStudentGroup(student);
+  const safeGroup = escapeHtml(effectiveGroup || (language === 'bn' ? 'সাধারণ' : 'General'));
   const safeRoll = escapeHtml(language === 'bn' ? toBnNumStr(student.roll || '-') : student.roll || '-');
   const safeGender = escapeHtml(student.gender || '-');
   const safeDob = escapeHtml(formatRecordDate(student.dob, language));

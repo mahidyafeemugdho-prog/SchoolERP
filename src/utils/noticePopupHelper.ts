@@ -4,7 +4,11 @@ const READ_STORAGE_PREFIX = 'school_erp_read_notices_v1_';
 const SESSION_DISMISSED_PREFIX = 'school_erp_session_dismissed_notices_v1_';
 
 export function getTodayDateISO(): string {
-  return new Date().toISOString().split('T')[0];
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 export function getNoticeVersionKey(notice: Pick<Notice, 'id' | 'publishedAt' | 'date'>): string {
@@ -19,7 +23,7 @@ export function isNoticeExpired(notice: Pick<Notice, 'expiresAt'>, todayDate = g
 
 export function doesNoticeMatchViewer(
   notice: Pick<Notice, 'targetAudience' | 'targetClass'>,
-  viewer: { role: UserRole; studentClassName?: string | null }
+  viewer: { role: UserRole; studentClassName?: string | null; studentClassNames?: string[] }
 ): boolean {
   const role = viewer.role;
   if (role === 'gatekeeper' || role === 'master_admin') {
@@ -53,8 +57,16 @@ export function doesNoticeMatchViewer(
     if (role === 'student' || role === 'guardian') {
       const targetClass = (notice.targetClass || '').trim().toLowerCase();
       if (!targetClass) return true;
-      const studentCls = (viewer.studentClassName || '').trim().toLowerCase();
-      return Boolean(studentCls && studentCls === targetClass);
+      const viewerClasses = new Set<string>();
+      if (viewer.studentClassName && viewer.studentClassName.trim()) {
+        viewerClasses.add(viewer.studentClassName.trim().toLowerCase());
+      }
+      if (Array.isArray(viewer.studentClassNames)) {
+        viewer.studentClassNames.forEach((c) => {
+          if (c && c.trim()) viewerClasses.add(c.trim().toLowerCase());
+        });
+      }
+      return viewerClasses.has(targetClass);
     }
     return false;
   }
@@ -80,6 +92,7 @@ export function getPendingPopupNotices({
   notices,
   role,
   studentClassName,
+  studentClassNames,
   readKeys,
   sessionDismissedKeys,
   todayDate = getTodayDateISO(),
@@ -87,6 +100,7 @@ export function getPendingPopupNotices({
   notices: Notice[];
   role: UserRole;
   studentClassName?: string | null;
+  studentClassNames?: string[];
   readKeys: Set<string>;
   sessionDismissedKeys: Set<string>;
   todayDate?: string;
@@ -96,21 +110,13 @@ export function getPendingPopupNotices({
 
   const eligible = notices.filter((notice) => {
     if (!notice || !notice.id) return false;
+    if (!notice.isPinned) return false;
     if (isNoticeExpired(notice, todayDate)) return false;
-    if (!doesNoticeMatchViewer(notice, { role, studentClassName })) return false;
+    if (!doesNoticeMatchViewer(notice, { role, studentClassName, studentClassNames })) return false;
 
     const versionKey = getNoticeVersionKey(notice);
-    if (notice.isPinned) {
-      // Pinned notices behave like pop-up ads: appear each fresh session unless closed for the session
-      return !sessionDismissedKeys.has(versionKey);
-    }
-
-    // Newly published non-pinned notices with popup enabled appear once per user until marked as read
-    if (notice.showAsPopup) {
-      return !readKeys.has(versionKey) && !sessionDismissedKeys.has(versionKey);
-    }
-
-    return false;
+    // Pinned notices behave like login pop-up ads: appear on every login session until read/dismissed for that session
+    return !sessionDismissedKeys.has(versionKey);
   });
 
   return sortNoticesWithPinnedFirst(eligible);
@@ -164,4 +170,22 @@ export function dismissNoticeForSession(
     }
   } catch {}
   return next;
+}
+
+export function clearSessionDismissedNotices(userScope?: string): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (userScope) {
+      sessionStorage.removeItem(`${SESSION_DISMISSED_PREFIX}${userScope}`);
+      return;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith(SESSION_DISMISSED_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+  } catch {}
 }

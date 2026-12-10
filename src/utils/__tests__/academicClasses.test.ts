@@ -15,6 +15,8 @@ import {
   filterExamRoutinesForStudent,
   getSubjectsForStudentProfile,
   sortSubjectsWithOptionalLast,
+  resolveEffectiveStudentGroup,
+  sanitizeStudentGroupForClass,
 } from '../academicClasses';
 import { ALL_DEFAULT_SUBJECTS } from '../nctbSubjects';
 import { ClassInfo, ExamScheduleItem, Staff, Student, Subject } from '../../types';
@@ -327,6 +329,37 @@ describe('academicClasses helper', () => {
     );
     expect(directSorted.filter((s) => s.code === '151')).toHaveLength(1);
     expect(directSorted[directSorted.length - 1].id).toBe('sub_10_hom');
+  });
+
+  it('ignores and strips stale academic groups on Play through Class 8 while preserving Class 9-10 groups', () => {
+    const fullClasses: ClassInfo[] = [
+      ...sampleClasses,
+      { id: 'c_1', name: 'Class 1', nameBn: '১ম', order: 3, sections: ['A'], shifts: ['Day'], hasGroups: false, isActive: true },
+      { id: 'c_2', name: 'Class 2', nameBn: '২য়', order: 4, sections: ['A'], shifts: ['Day'], hasGroups: false, isActive: true },
+      { id: 'c_8', name: 'Class 8', nameBn: '৮ম', order: 9, sections: ['A'], shifts: ['Day'], hasGroups: false, isActive: true },
+      { id: 'c_10', name: 'Class 10', nameBn: '১০ম', order: 11, sections: ['A'], shifts: ['Day'], hasGroups: true, isActive: true },
+    ];
+
+    for (const cls of ['Play', 'Play nursery', 'Nursery', 'kg', 'KG', 'Class 1', 'Class 2', 'Class 8']) {
+      expect(resolveEffectiveStudentGroup({ className: cls, group: 'Science' }, fullClasses)).toBeUndefined();
+      const cleaned = sanitizeStudentGroupForClass(
+        { id: 's1', className: cls as Student['className'], group: 'Science', optionalSubjectId: 'sub_10_hmt' },
+        fullClasses
+      );
+      expect(cleaned.group).toBeUndefined();
+      expect(cleaned.optionalSubjectId).toBeUndefined();
+    }
+
+    expect(resolveEffectiveStudentGroup({ className: 'Class 9', group: 'Science' }, fullClasses)).toBe('Science');
+    expect(resolveEffectiveStudentGroup({ className: 'Class 10', group: 'Business Studies' }, fullClasses)).toBe('Business Studies');
+    expect(resolveEffectiveStudentGroup({ className: 'Class 10', group: 'General' }, fullClasses)).toBeUndefined();
+
+    const kept = sanitizeStudentGroupForClass(
+      { id: 's10', className: 'Class 10', group: 'Science', optionalSubjectId: 'sub_10_hmt' },
+      fullClasses
+    );
+    expect(kept.group).toBe('Science');
+    expect(kept.optionalSubjectId).toBe('sub_10_hmt');
   });
 });
 

@@ -4,7 +4,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { useSchool } from '../../context/SchoolContext';
 import { StorageService } from '../../services/storage';
 import { ClassInfo, FeeInvoice, FeePayment, Expense, ExpenseLineItem, Student, FeeItem, ClassFeeConfig, OnlinePaymentRequest, MfsPaymentSettings, IncomeVoucher } from '../../types';
-import { formatClassOptionLabel, getManagedClassList } from '../../utils/academicClasses';
+import { formatClassOptionLabel, getManagedClassList, resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import { ClassFeeSetupTab } from './ClassFeeSetupTab';
 import { ScheduledFeesTab } from './ScheduledFeesTab';
 import { TransportStudentsTab } from './TransportStudentsTab';
@@ -2823,12 +2823,16 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
 
                         {/* Class 9 & 10 Group + New/Old Admission Type Badges */}
                         <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
-                          {(selectedStudent.className === 'Class 9' || selectedStudent.className === 'Class 10') && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-400 text-slate-950 shadow-2xs">
-                              <Award className="w-3 h-3 mr-1 text-slate-950" />
-                              <span>{formatGroupName(selectedStudent.group, language)}</span>
-                            </span>
-                          )}
+                          {(() => {
+                            const grp = resolveEffectiveStudentGroup(selectedStudent, academicClasses);
+                            if (!grp) return null;
+                            return (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-400 text-slate-950 shadow-2xs">
+                                <Award className="w-3 h-3 mr-1 text-slate-950" />
+                                <span>{formatGroupName(grp, language)}</span>
+                              </span>
+                            );
+                          })()}
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${
                               isNewAdmissionStudent(selectedStudent, academicYear)

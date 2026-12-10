@@ -1,7 +1,11 @@
-import { Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../types';
+import { ClassInfo, Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../types';
 import { SingleExamMeritResult, formatBnOrdinal, formatEnOrdinal } from './examMeritHelper';
 import { calculateExamResultFromSubjects } from './grading';
-import { isStudentOptionalSubject, sortSubjectsWithOptionalLast } from './academicClasses';
+import {
+  isStudentOptionalSubject,
+  resolveEffectiveStudentGroup,
+  sortSubjectsWithOptionalLast,
+} from './academicClasses';
 import { getMarksheetRowBreakdown } from './marksheetBreakdown';
 import { buildClassTeacherSignatureHtml, buildPrincipalSignatureHtml } from './signatureHelper';
 import { toEnNumber } from './i18n';
@@ -329,6 +333,7 @@ export interface BuildMarksheetsHtmlParams {
   highestMarksBySubject?: Record<string, number>;
   meritMap: Map<string, SingleExamMeritResult>;
   title?: string;
+  academicClasses?: ClassInfo[];
 }
 
 export function buildMarksheetsPrintableHtml({
@@ -344,6 +349,7 @@ export function buildMarksheetsPrintableHtml({
   highestMarksBySubject,
   meritMap,
   title,
+  academicClasses,
 }: BuildMarksheetsHtmlParams): string {
   const texts = getMarksheetTexts(langMode, exam, school.currentSession || '2026');
   const logoSrc = escapeHtml(school.logoUrl || defaultLogoUrl);
@@ -523,7 +529,7 @@ export function buildMarksheetsPrintableHtml({
             <div><span class="lbl">${escapeHtml(texts.rollLabel)}</span> <strong>${escapeHtml(std.roll)}</strong></div>
             <div><span class="lbl">${escapeHtml(texts.classSectionLabel)}</span> <strong>${escapeHtml(std.className)} (${escapeHtml(std.section)})</strong></div>
             <div><span class="lbl">${escapeHtml(texts.groupLabel)}</span> <strong style="color:#3730a3;">${escapeHtml(
-              formatGroupLabelForMarksheet(std.group, langMode)
+              formatGroupLabelForMarksheet(resolveEffectiveStudentGroup(std, academicClasses), langMode)
             )}</strong></div>
             <div><span class="lbl">${escapeHtml(texts.fatherLabel)}</span> <span>${escapeHtml(
               formatParentDisplayName(std.fatherNameBn, std.fatherNameEn, langMode)

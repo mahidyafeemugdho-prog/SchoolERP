@@ -1,7 +1,8 @@
 import React from 'react';
-import { SchoolProfile, Student, Exam, ExamScheduleItem } from '../../types';
+import { ClassInfo, SchoolProfile, Student, Exam, ExamScheduleItem } from '../../types';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
+import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 
 export type AdmitCardFormat = 'a4_full' | 'half_a4' | 'two_per_page';
@@ -21,6 +22,7 @@ interface AdmitCardTemplateProps {
   templateVariant?: AdmitCardVariant;
   copyLabel?: string; // e.g. "STUDENT COPY" or "OFFICE COPY"
   language?: 'bn' | 'en';
+  academicClasses?: ClassInfo[];
 }
 
 export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
@@ -35,7 +37,9 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
   templateVariant = 'with_routine',
   copyLabel,
   language = 'bn',
+  academicClasses,
 }) => {
+  const effectiveGroup = resolveEffectiveStudentGroup(student, academicClasses);
   const subjectCount = routines.length;
   const isHighSubjectCount = subjectCount >= 8;
   const isUltraHigh = subjectCount >= 11;
@@ -185,10 +189,7 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
                 Group & Shift (বিভাগ ও শিফট)
               </span>
               <strong className="text-slate-900 font-bold block">
-                {['Class 9', 'Class 10'].includes(student.className)
-                  ? formatGroupName(student.group || 'Science', language)
-                  : 'General'}{' '}
-                · {student.shift || 'Day'}
+                {effectiveGroup ? formatGroupName(effectiveGroup, language) : 'General'} · {student.shift || 'Day'}
               </strong>
             </div>
 
@@ -436,9 +437,9 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
           </div>
           <div>
             <span className="text-[9px] text-slate-500 uppercase block font-semibold">Group / Dept:</span>
-            {['Class 9', 'Class 10'].includes(student.className) || (student.group && student.group !== 'General') ? (
+            {effectiveGroup ? (
               <span className="inline-block px-1.5 py-0.2 bg-amber-400 text-slate-950 font-black text-[10px] rounded uppercase border border-amber-500 print:border-black print:bg-transparent">
-                {formatGroupName(student.group || 'Science', language)}
+                {formatGroupName(effectiveGroup, language)}
               </span>
             ) : (
               <strong className="text-slate-800 block font-semibold">General</strong>
@@ -479,9 +480,7 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
         <div className="flex items-center justify-between mb-1">
           <h3 className={`font-extrabold text-slate-900 uppercase tracking-wider ${isHalfA4 ? 'text-[10px]' : 'text-xs'}`}>
             Routine for {student.className}{' '}
-            {['Class 9', 'Class 10'].includes(student.className) || (student.group && student.group !== 'General')
-              ? `(${formatGroupName(student.group || 'Science', 'en')})`
-              : ''}{' '}
+            {effectiveGroup ? `(${formatGroupName(effectiveGroup, 'en')})` : ''}{' '}
             (পরীক্ষার সময়সূচি)
           </h3>
           <span className="text-[9px] font-semibold text-slate-500">
@@ -642,6 +641,7 @@ export const AdmitCardTemplate: React.FC<{
   pairedStudent?: Student;
   pairedRoutines?: ExamScheduleItem[];
   language?: 'bn' | 'en';
+  academicClasses?: ClassInfo[];
 }> = ({
   school,
   student,
@@ -656,6 +656,7 @@ export const AdmitCardTemplate: React.FC<{
   pairedStudent,
   pairedRoutines,
   language = 'bn',
+  academicClasses,
 }) => {
   // Case 1: Standard A4 Full Page
   if (format === 'a4_full') {
@@ -672,6 +673,7 @@ export const AdmitCardTemplate: React.FC<{
           density={density}
           templateVariant={templateVariant}
           language={language}
+          academicClasses={academicClasses}
         />
       </div>
     );

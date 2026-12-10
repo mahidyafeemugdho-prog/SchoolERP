@@ -4,7 +4,13 @@ import { useLanguage } from '../../context/LanguageContext';
 import { useSchool } from '../../context/SchoolContext';
 import { StorageService } from '../../services/storage';
 import { AdmissionEnquiry, ClassInfo, ClassLevel, GroupType, Student } from '../../types';
-import { formatClassOptionLabel, getManagedClassList, getManagedClassNames, isEarlyChildhoodClass } from '../../utils/academicClasses';
+import {
+  classHasGroups,
+  formatClassOptionLabel,
+  getManagedClassList,
+  getManagedClassNames,
+  isEarlyChildhoodClass,
+} from '../../utils/academicClasses';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
 import { resolveSchoolCode, formatSchoolScopedId } from '../../utils/schoolIdFormatter';
 import { toEnNumber } from '../../utils/i18n';
@@ -246,7 +252,7 @@ export const AdmissionsView: React.FC = () => {
     setEnrollRoll(nextRoll);
     setEnrollSection('A');
     setEnrollShift(isEarlyChildhoodClass(enq.applyingClass) ? 'Morning' : 'Day');
-    setEnrollGroup(['Class 9', 'Class 10'].includes(enq.applyingClass) ? 'Science' : 'General');
+    setEnrollGroup(classHasGroups(enq.applyingClass, academicClasses) ? 'Science' : 'General');
     setEnrollBloodGroup(enq.bloodGroup || 'Unknown');
     setEnrollPhotoUrl(enq.photoUrl || '');
     setEnrollAdmissionDate(new Date().toISOString().split('T')[0]);
@@ -277,7 +283,7 @@ export const AdmissionsView: React.FC = () => {
         fatherNidUrl,
         motherNidUrl,
         transferCertificateUrl,
-        group: ['Class 9', 'Class 10'].includes(targetEnquiry.applyingClass) ? enrollGroup : 'General',
+        group: classHasGroups(targetEnquiry.applyingClass, academicClasses) ? enrollGroup : undefined,
         admissionDate: enrollAdmissionDate,
       }
     );
@@ -1044,7 +1050,7 @@ export const AdmissionsView: React.FC = () => {
                 />
               </div>
 
-              {['Class 9', 'Class 10'].includes(targetEnquiry.applyingClass) && (
+              {classHasGroups(targetEnquiry.applyingClass, academicClasses) && (
                 <div>
                   <label className="block font-semibold mb-1 text-slate-700">
                     {language === 'bn' ? 'বিভাগ / গ্রুপ (Class 9-10 Group) *' : 'Academic Group (Class 9-10) *'}

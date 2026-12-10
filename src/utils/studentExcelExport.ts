@@ -3,6 +3,7 @@ import { AdmissionEnquiry, Student } from '../types';
 import { compareStudentsByClassAndRoll } from './studentSort';
 import { formatSchoolScopedId } from './schoolIdFormatter';
 import { computeClassWiseDemographics } from './studentDemographics';
+import { resolveEffectiveStudentGroup } from './academicClasses';
 
 export interface StudentAdmissionExportRow {
   'SL': number;
@@ -72,7 +73,7 @@ export const buildStudentAdmissionExportRows = (
     'Class': s.className || '',
     'Section': s.section || '',
     'Shift': s.shift || '',
-    'Group': s.group || 'General',
+    'Group': resolveEffectiveStudentGroup(s) || 'General',
     'Roll No': s.roll || '',
     'Student Name (English)': s.nameEn || '',
     'Student Name (Bangla)': s.nameBn || '',

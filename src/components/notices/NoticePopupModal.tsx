@@ -86,19 +86,32 @@ export const NoticePopupModal: React.FC<NoticePopupModalProps> = ({
       : 'All School';
 
   const handlePrimaryAction = () => {
+    if (isPreview) {
+      onCloseAll();
+      return;
+    }
     if (isPinnedAd) {
       onDismissSession(notice);
     } else {
       onAcknowledge(notice);
     }
-    if (safeIdx >= notices.length - 1) {
+  };
+
+  const handleCloseCurrent = () => {
+    if (isPreview) {
       onCloseAll();
+      return;
+    }
+    if (isPinnedAd) {
+      onDismissSession(notice);
+    } else {
+      onAcknowledge(notice);
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-[210] flex items-center justify-center p-3 sm:p-5 bg-slate-950/75 backdrop-blur-sm overflow-y-auto print:hidden"
+      className="fixed inset-0 z-[210] flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-sm overflow-y-auto print:hidden"
       role="dialog"
       aria-modal="true"
       aria-label={notice.title}
@@ -117,7 +130,7 @@ export const NoticePopupModal: React.FC<NoticePopupModalProps> = ({
               )}
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-white/85 flex items-center gap-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-white/90 flex items-center gap-1.5">
                 <span>
                   {isPreview
                     ? language === 'bn'
@@ -125,11 +138,11 @@ export const NoticePopupModal: React.FC<NoticePopupModalProps> = ({
                       : 'Pop-Up Notice Preview'
                     : isPinnedAd
                     ? language === 'bn'
-                      ? 'পিন করা ঘোষণা · বিশেষ বিজ্ঞপ্তি'
-                      : 'Pinned Announcement'
+                      ? 'পিন করা ঘোষণা · আগে পড়ুন'
+                      : 'Pinned Pop-Up Ad · Read First'
                     : language === 'bn'
-                    ? 'নতুন প্রকাশিত নোটিশ'
-                    : 'New Published Notice'}
+                    ? 'নতুন নোটিশ · আগে পড়ুন'
+                    : 'New Notice · Read First'}
                 </span>
                 {notices.length > 1 && (
                   <span className="text-white/75 tabular-nums">
@@ -145,10 +158,7 @@ export const NoticePopupModal: React.FC<NoticePopupModalProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              onDismissSession(notice);
-              onCloseAll();
-            }}
+            onClick={handleCloseCurrent}
             className="w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors shrink-0"
             aria-label="Close notice popup"
           >
@@ -231,7 +241,11 @@ export const NoticePopupModal: React.FC<NoticePopupModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onDismissSession(notice);
+                  if (isPinnedAd) {
+                    onDismissSession(notice);
+                  } else {
+                    onAcknowledge(notice);
+                  }
                   onCloseAll();
                   onOpenNoticeBoard();
                 }}
@@ -247,7 +261,7 @@ export const NoticePopupModal: React.FC<NoticePopupModalProps> = ({
           <button
             type="button"
             onClick={handlePrimaryAction}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs transition-colors cursor-pointer ${
               isPinnedAd
                 ? 'bg-indigo-600 hover:bg-indigo-700'
                 : 'bg-emerald-600 hover:bg-emerald-700'
@@ -259,13 +273,17 @@ export const NoticePopupModal: React.FC<NoticePopupModalProps> = ({
                 ? language === 'bn'
                   ? 'প্রিভিউ বন্ধ করুন'
                   : 'Close Preview'
+                : notices.length > 1
+                ? language === 'bn'
+                  ? 'পড়েছি · পরবর্তী নোটিশ'
+                  : 'Read · Next Notice'
                 : isPinnedAd
                 ? language === 'bn'
-                  ? 'পড়েছি · বন্ধ করুন'
-                  : 'Got It · Close'
+                  ? 'পড়েছি · কাজে প্রবেশ করুন'
+                  : 'Got It · Enter Workspace'
                 : language === 'bn'
-                ? 'পড়েছি ও বুঝেছি'
-                : 'I Have Read This'}
+                ? 'পড়েছি ও কাজে প্রবেশ করুন'
+                : 'I Have Read · Continue'}
             </span>
           </button>
         </div>
@@ -283,7 +301,7 @@ export const NoticePopupOverlay: React.FC<NoticePopupOverlayProps> = ({
   activeTab,
   onNavigateToNotices,
 }) => {
-  const { isAuthenticated, activeRole, currentUser, saasSession } = useAuth();
+  const { isAuthenticated, activeRole, currentUser, saasSession, loginSessionNonce } = useAuth();
   const [notices, setNotices] = useState<Notice[]>(() => StorageService.getNotices());
   const [syncTick, setSyncTick] = useState(0);
   const [manuallyClosed, setManuallyClosed] = useState(false);
@@ -298,31 +316,102 @@ export const NoticePopupOverlay: React.FC<NoticePopupOverlayProps> = ({
   );
 
   useEffect(() => {
+    setNotices(StorageService.getNotices());
     setReadKeys(getReadNoticeKeys(userScope));
     setSessionDismissedKeys(getSessionDismissedNoticeKeys(userScope));
     setManuallyClosed(false);
-  }, [userScope]);
+  }, [userScope, loginSessionNonce]);
 
   useEffect(() => {
     const handleSync = () => {
-      setNotices(StorageService.getNotices());
+      const latest = StorageService.getNotices();
+      setNotices(latest);
       setManuallyClosed(false);
       setSyncTick((t) => t + 1);
     };
     window.addEventListener('school_cloud_data_synced', handleSync);
-    return () => window.removeEventListener('school_cloud_data_synced', handleSync);
+    window.addEventListener('storage', handleSync);
+    return () => {
+      window.removeEventListener('school_cloud_data_synced', handleSync);
+      window.removeEventListener('storage', handleSync);
+    };
   }, []);
 
-  const studentClassName = useMemo(() => {
-    if (activeRole !== 'student' && activeRole !== 'guardian') return null;
+  const studentClassNames = useMemo(() => {
+    if (activeRole !== 'student' && activeRole !== 'guardian') return [];
     const students = StorageService.getStudents();
-    const match = students.find(
-      (s) =>
-        (currentUser?.linkedStudentId && s.id === currentUser.linkedStudentId) ||
-        (currentUser?.username && s.studentId?.toLowerCase() === currentUser.username.toLowerCase()) ||
-        (currentUser?.email && s.email?.toLowerCase() === currentUser.email.toLowerCase())
-    );
-    return match?.className || null;
+    const normalizePhone = (p?: string) => (p || '').replace(/\D/g, '').slice(-10);
+    const userPhoneNorm = normalizePhone(currentUser?.phone);
+    const isValidUserPhone = userPhoneNorm.length >= 10 && userPhoneNorm !== '1700000000';
+    const userEmail = (currentUser?.email || '').trim().toLowerCase();
+    const userUsername = (currentUser?.username || '').trim().toLowerCase();
+    const userName = (currentUser?.name || '').trim().toLowerCase();
+
+    const matched: typeof students = [];
+    const pushUnique = (s: (typeof students)[number]) => {
+      if (s && !matched.some((x) => x.id === s.id)) {
+        matched.push(s);
+      }
+    };
+
+    students.forEach((s) => {
+      if (!s) return;
+      if (
+        currentUser?.linkedStudentId &&
+        (s.id === currentUser.linkedStudentId || s.studentId === currentUser.linkedStudentId)
+      ) {
+        pushUnique(s);
+        return;
+      }
+      if (currentUser?.authUid && s.authUid && s.authUid === currentUser.authUid) {
+        pushUnique(s);
+        return;
+      }
+      if (
+        userUsername &&
+        ((s.studentId && s.studentId.trim().toLowerCase() === userUsername) ||
+          (s.id && s.id.toLowerCase() === userUsername))
+      ) {
+        pushUnique(s);
+        return;
+      }
+      if (userEmail && s.email && s.email.trim().toLowerCase() === userEmail) {
+        pushUnique(s);
+      }
+    });
+
+    if (activeRole === 'guardian') {
+      const primaryGuardianPhone = normalizePhone(matched[0]?.guardianPhone || matched[0]?.fatherPhone);
+      const matchPhones = new Set<string>();
+      if (isValidUserPhone) matchPhones.add(userPhoneNorm);
+      if (primaryGuardianPhone.length >= 10 && primaryGuardianPhone !== '1700000000') {
+        matchPhones.add(primaryGuardianPhone);
+      }
+      if (matchPhones.size > 0) {
+        students.forEach((s) => {
+          if (!s) return;
+          if (
+            matchPhones.has(normalizePhone(s.guardianPhone)) ||
+            matchPhones.has(normalizePhone(s.fatherPhone)) ||
+            matchPhones.has(normalizePhone(s.motherPhone))
+          ) {
+            pushUnique(s);
+          }
+        });
+      }
+      if (matched.length === 0 && userName && userName !== 'guardian' && userName !== 'guardian portal') {
+        students.forEach((s) => {
+          if (s?.guardianName && s.guardianName.trim().toLowerCase() === userName) {
+            pushUnique(s);
+          }
+        });
+      }
+    } else if (matched.length === 0 && userName && userName !== 'student' && userName !== 'student portal') {
+      const byName = students.find((s) => s?.nameEn && s.nameEn.trim().toLowerCase() === userName);
+      if (byName) pushUnique(byName);
+    }
+
+    return Array.from(new Set(matched.map((s) => s.className).filter(Boolean)));
   }, [activeRole, currentUser, syncTick]);
 
   const pendingNotices = useMemo(() => {
@@ -330,11 +419,12 @@ export const NoticePopupOverlay: React.FC<NoticePopupOverlayProps> = ({
     return getPendingPopupNotices({
       notices,
       role: activeRole,
-      studentClassName,
+      studentClassName: studentClassNames[0] || null,
+      studentClassNames,
       readKeys,
       sessionDismissedKeys,
     });
-  }, [isAuthenticated, activeTab, notices, activeRole, studentClassName, readKeys, sessionDismissedKeys]);
+  }, [isAuthenticated, activeTab, notices, activeRole, studentClassNames, readKeys, sessionDismissedKeys]);
 
   if (!isAuthenticated || manuallyClosed || pendingNotices.length === 0) {
     return null;

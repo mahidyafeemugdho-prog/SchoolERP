@@ -3,7 +3,14 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
 import { ClassInfo, Student, StudentDocument, ClassLevel, ShiftType, GroupType, Subject } from '../../types';
-import { classHasGroups, formatClassOptionLabel, getManagedClassList, getManagedClassNames } from '../../utils/academicClasses';
+import {
+  classHasGroups,
+  formatClassOptionLabel,
+  getManagedClassList,
+  getManagedClassNames,
+  resolveEffectiveStudentGroup,
+  sanitizeStudentGroupForClass,
+} from '../../utils/academicClasses';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName, toEnNumber } from '../../utils/i18n';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
@@ -559,8 +566,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     if (selectedSection !== 'all' && s.section !== selectedSection) return false;
     if (selectedShift !== 'all' && s.shift !== selectedShift) return false;
     if (selectedGroup !== 'all') {
+      const effectiveGroup = resolveEffectiveStudentGroup(s, academicClasses);
+      if (!effectiveGroup) return false;
       const normalizedSelected = selectedGroup === 'Commerce' ? 'Business Studies' : selectedGroup === 'Arts' ? 'Humanities' : selectedGroup;
-      const normalizedStudent = s.group === 'Commerce' ? 'Business Studies' : s.group === 'Arts' ? 'Humanities' : s.group;
+      const normalizedStudent = effectiveGroup === 'Commerce' ? 'Business Studies' : effectiveGroup === 'Arts' ? 'Humanities' : effectiveGroup;
       if (normalizedStudent !== normalizedSelected) return false;
     }
     if (searchTerm.trim() !== '') {
@@ -780,8 +789,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
   const handleOpenAdd = () => {
     const curSession = school.currentSession || '2026';
+    const defaultClass = (managedClassNames.includes('Class 10')
+      ? 'Class 10'
+      : managedClassNames[0] || 'Class 10') as ClassLevel;
     const autoId = StorageService.generateNextStudentId(curSession, activeSchoolCode);
-    const nextRoll = String(students.filter((s) => s.className === 'Class 10').length + 1).padStart(2, '0');
+    const nextRoll = String(students.filter((s) => s.className === defaultClass).length + 1).padStart(2, '0');
     setStudentEntryMode('new');
     setFormData({
       studentId: autoId,
@@ -793,10 +805,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       dob: '2012-05-10',
       bloodGroup: 'Unknown',
       religion: 'Islam',
-      className: 'Class 10',
+      className: defaultClass,
       section: 'A',
       shift: 'Day',
-      group: 'Science',
+      group: classHasGroups(defaultClass, academicClasses) ? 'Science' : undefined,
       roll: nextRoll,
       session: curSession,
       admissionDate: new Date().toISOString().split('T')[0],
@@ -822,6 +834,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
   const handleOpenAddOld = () => {
     const curSessionNum = parseInt(school.currentSession || '2026', 10) || 2026;
     const prevSession = String(curSessionNum - 1);
+    const defaultClass = (managedClassNames.includes('Class 10')
+      ? 'Class 10'
+      : managedClassNames[0] || 'Class 10') as ClassLevel;
     const autoId = StorageService.generateNextStudentId(prevSession, activeSchoolCode);
     setStudentEntryMode('old');
     setFormData({
@@ -834,10 +849,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       dob: `${curSessionNum - 16}-05-10`,
       bloodGroup: 'Unknown',
       religion: 'Islam',
-      className: 'Class 10',
+      className: defaultClass,
       section: 'A',
       shift: 'Day',
-      group: 'Science',
+      group: classHasGroups(defaultClass, academicClasses) ? 'Science' : undefined,
       roll: '',
       session: prevSession,
       admissionDate: `${prevSession}-01-10`,
@@ -895,13 +910,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
     if (formData.id) {
       // Update
-      const updated: Student = {
-        ...(formData as Student),
-        session: targetSession,
-        status: targetStatus,
-        admissionType: studentEntryMode,
-        admissionDate: resolvedAdmissionDate,
-      };
+      const updated: Student = sanitizeStudentGroupForClass(
+        {
+          ...(formData as Student),
+          session: targetSession,
+          status: targetStatus,
+          admissionType: studentEntryMode,
+          admissionDate: resolvedAdmissionDate,
+        },
+        academicClasses
+      );
       StorageService.updateStudent(updated);
       setStudents(StorageService.getStudents());
       if (printAdmissionAfterSaveRef.current) {
@@ -922,16 +940,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       // Create New Admission or Old Student Record
       const curSes = targetSession;
       const autoId = formData.studentId?.trim() || StorageService.generateNextStudentId(curSes, activeSchoolCode);
-      const newStudent: Student = {
-        ...(formData as Student),
-        id: `std_${Date.now()}`,
-        studentId: autoId,
-        admissionNo: autoId,
-        session: curSes,
-        status: targetStatus,
-        admissionType: studentEntryMode,
-        admissionDate: resolvedAdmissionDate,
-      };
+      const newStudent: Student = sanitizeStudentGroupForClass(
+        {
+          ...(formData as Student),
+          id: `std_${Date.now()}`,
+          studentId: autoId,
+          admissionNo: autoId,
+          session: curSes,
+          status: targetStatus,
+          admissionType: studentEntryMode,
+          admissionDate: resolvedAdmissionDate,
+        },
+        academicClasses
+      );
       StorageService.addStudent(newStudent);
       setStudents(StorageService.getStudents());
       setShowAddModal(false);
@@ -1731,21 +1752,25 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     </td>
                     <td className="py-3 px-4">
                       <div className="text-slate-700 font-medium">{s.shift} Shift</div>
-                      {s.group && (
-                        <div
-                          className={`text-[10px] font-bold mt-0.5 px-2 py-0.5 inline-block rounded border ${
-                            s.group === 'Vocational'
-                              ? 'bg-purple-50 text-purple-700 border-purple-200'
-                              : s.group === 'Science'
-                              ? 'bg-blue-50 text-blue-700 border-blue-200'
-                              : s.group === 'Commerce' || s.group === 'Business Studies'
-                              ? 'bg-amber-50 text-amber-700 border-amber-200'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          }`}
-                        >
-                          {formatGroupName(s.group, 'en')} Group
-                        </div>
-                      )}
+                      {(() => {
+                        const effectiveGroup = resolveEffectiveStudentGroup(s, academicClasses);
+                        if (!effectiveGroup) return null;
+                        return (
+                          <div
+                            className={`text-[10px] font-bold mt-0.5 px-2 py-0.5 inline-block rounded border ${
+                              effectiveGroup === 'Vocational'
+                                ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                : effectiveGroup === 'Science'
+                                ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                : effectiveGroup === 'Commerce' || effectiveGroup === 'Business Studies'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            {formatGroupName(effectiveGroup, 'en')} Group
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-800">{s.guardianName}</div>
@@ -1864,11 +1889,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                                 ? 'new'
                                 : 'old';
                               setStudentEntryMode(resolvedMode);
-                              setFormData({
-                                ...s,
-                                admissionType: resolvedMode,
-                                admissionDate: s.admissionDate || new Date().toISOString().split('T')[0],
-                              });
+                              setFormData(
+                                sanitizeStudentGroupForClass(
+                                  {
+                                    ...s,
+                                    admissionType: resolvedMode,
+                                    admissionDate: s.admissionDate || new Date().toISOString().split('T')[0],
+                                  },
+                                  academicClasses
+                                )
+                              );
                               printAdmissionAfterSaveRef.current = false;
                               setFormError('');
                               setFormSuccess('');
@@ -2437,7 +2467,20 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                   <label className="block font-semibold text-slate-700 mb-1">Class *</label>
                   <select
                     value={formData.className || managedClassNames[0] || 'Class 10'}
-                    onChange={(e) => setFormData({ ...formData, className: e.target.value as any })}
+                    onChange={(e) => {
+                      const nextClass = e.target.value as ClassLevel;
+                      const nextHasGroups = classHasGroups(nextClass, academicClasses);
+                      setFormData((prev) => ({
+                        ...prev,
+                        className: nextClass,
+                        group: nextHasGroups
+                          ? prev.group && prev.group !== 'General'
+                            ? prev.group
+                            : 'Science'
+                          : undefined,
+                        optionalSubjectId: nextHasGroups ? prev.optionalSubjectId : undefined,
+                      }));
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   >
                     {managedClassList.map((cls) => (
@@ -2885,7 +2928,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     <p className="font-bold text-slate-800">
                       {selectedStudent.className} - {selectedStudent.section} ({selectedStudent.shift} Shift)
                     </p>
-                    {selectedStudent.optionalSubjectId && (() => {
+                    {classHasGroups(selectedStudent.className, academicClasses) && selectedStudent.optionalSubjectId && (() => {
                       const optSub = allSubjects.find((sub) => sub.id === selectedStudent.optionalSubjectId);
                       if (!optSub) return null;
                       return (

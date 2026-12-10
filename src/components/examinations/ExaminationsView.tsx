@@ -26,6 +26,7 @@ import {
   normalizeAcademicGroup,
   doesAcademicGroupMatch,
   filterExamRoutinesForStudent,
+  resolveEffectiveStudentGroup,
 } from '../../utils/academicClasses';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { ClassTeacherSignatureDisplay } from '../common/ClassTeacherSignatureDisplay';
@@ -2251,6 +2252,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         pairedStudent={pairedStd}
                         pairedRoutines={pairedRoutines}
                         language={language}
+                        academicClasses={academicClasses}
                       />
                     );
                   })()
@@ -2285,6 +2287,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               pairedStudent={secondStd}
                               pairedRoutines={secondRoutines}
                               language={language}
+                              academicClasses={academicClasses}
                             />
                           </div>
                         );
@@ -2305,6 +2308,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               density={admitDensity}
                               templateVariant={admitTemplateVariant}
                               language={language}
+                              academicClasses={academicClasses}
                             />
                           </div>
                         );
@@ -3260,7 +3264,10 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           if (s.status !== 'active') return false;
           if (meritSection !== 'all' && s.section !== meritSection) return false;
           if (meritShift !== 'all' && s.shift !== meritShift) return false;
-          if (meritGroup !== 'all' && !doesAcademicGroupMatch(s.group || 'Science', meritGroup)) return false;
+          if (meritGroup !== 'all') {
+            const effectiveGroup = resolveEffectiveStudentGroup(s, academicClasses);
+            if (!effectiveGroup || !doesAcademicGroupMatch(effectiveGroup, meritGroup)) return false;
+          }
           return true;
         });
 
@@ -4067,7 +4074,10 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                                 {language === 'bn' ? item.student.nameBn || item.student.nameEn : item.student.nameEn}
                               </div>
                               <div className="text-[10px] text-slate-500">
-                                {item.student.group ? `${item.student.group} • ` : ''}
+                                {(() => {
+                                  const grp = resolveEffectiveStudentGroup(item.student, academicClasses);
+                                  return grp ? `${grp} • ` : '';
+                                })()}
                                 {item.student.nameEn}
                               </div>
                             </td>
@@ -4527,7 +4537,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                           return `<tr>
                             <td style="text-align:center;font-weight:800;">${rank}</td>
                             <td><strong>${escapeHtml(item.student.roll)}</strong><br/><span style="font-size:9px;color:#64748b;">${escapeHtml(item.student.studentId)}</span></td>
-                            <td><strong>${escapeHtml(item.student.nameBn || item.student.nameEn)}</strong><br/><span style="font-size:9px;color:#475569;">${escapeHtml(item.student.nameEn)}${item.student.group ? ` • ${escapeHtml(item.student.group)}` : ''}</span></td>
+                            <td><strong>${escapeHtml(item.student.nameBn || item.student.nameEn)}</strong><br/><span style="font-size:9px;color:#475569;">${escapeHtml(item.student.nameEn)}${(() => { const grp = resolveEffectiveStudentGroup(item.student, academicClasses); return grp ? ` • ${escapeHtml(grp)}` : ''; })()}</span></td>
                             <td style="text-align:center;">Sec ${escapeHtml(item.student.section)}<br/><span style="font-size:9px;color:#64748b;">${escapeHtml(item.student.shift)}</span></td>
                             ${examCells}
                             <td style="text-align:center;font-weight:700;">${item.totalObtained}<span style="font-size:9px;color:#64748b;">/${item.fullMarks}</span></td>
@@ -4741,7 +4751,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                     item.student.className,
                     item.student.section,
                     item.student.shift,
-                    item.student.group || 'General',
+                    resolveEffectiveStudentGroup(item.student, academicClasses) || 'General',
                     ...(isCombinedMode
                       ? item.examBreakdowns.map((eb) => (!eb.hasData ? '-' : eb.hasFail ? '0.00 (F)' : eb.gpa.toFixed(2)))
                       : []),
@@ -4764,7 +4774,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                       item.student.className,
                       item.student.section,
                       item.student.shift,
-                      item.student.group || 'General',
+                      resolveEffectiveStudentGroup(item.student, academicClasses) || 'General',
                       ...(isCombinedMode
                         ? item.examBreakdowns.map((eb) => (!eb.hasData ? '-' : eb.hasFail ? '0.00 (F)' : eb.gpa.toFixed(2)))
                         : []),
@@ -5048,7 +5058,10 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                                     </div>
                                     <div className="text-[9px] text-slate-600">
                                       {item.student.nameEn}
-                                      {item.student.group ? ` • ${item.student.group}` : ''}
+                                      {(() => {
+                                        const grp = resolveEffectiveStudentGroup(item.student, academicClasses);
+                                        return grp ? ` • ${grp}` : '';
+                                      })()}
                                     </div>
                                   </td>
                                   <td className="py-2 px-2 border border-slate-800 text-center">
@@ -5247,6 +5260,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             title: marksheetBulkMode
               ? `${transcriptStudent.className} - All Marksheets`
               : `${transcriptStudent.nameEn} - Marksheet`,
+            academicClasses,
           });
 
           const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8;' });
@@ -5292,9 +5306,9 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         ? 'অফিসিয়াল মার্কশিট ও গ্রেড ট্রান্সক্রিপ্ট'
                         : 'Official Academic Transcript'}
                     </h3>
-                    {!marksheetBulkMode && transcriptStudent.group && (
+                    {!marksheetBulkMode && resolveEffectiveStudentGroup(transcriptStudent, academicClasses) && (
                       <span className="px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded-full text-[10px] font-bold">
-                        {language === 'bn' ? 'গ্রুপ' : 'Group'}: {transcriptStudent.group}
+                        {language === 'bn' ? 'গ্রুপ' : 'Group'}: {resolveEffectiveStudentGroup(transcriptStudent, academicClasses)}
                       </span>
                     )}
                   </div>
@@ -5629,6 +5643,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         highestMarksBySubject={highestMarksBySubject}
                         meritResult={meritRes}
                         isBulkPage={marksheetBulkMode && idx < studentsToRender.length - 1}
+                        academicClasses={academicClasses}
                       />
                     </React.Fragment>
                   );

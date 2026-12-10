@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { SchoolProfile, Student } from '../../types';
+import { ClassInfo, SchoolProfile, Student } from '../../types';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
+import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { ClassTeacherSignatureDisplay } from '../common/ClassTeacherSignatureDisplay';
 import { StorageService } from '../../services/storage';
@@ -19,6 +20,7 @@ interface LandscapeCertificate3x2Props {
   qrUrl: string;
   language: 'bn' | 'en';
   certSize: 'a4_landscape' | 'fourteen_by_eleven';
+  academicClasses?: ClassInfo[];
 }
 
 const BASE_WIDTH = 1050; // Exact 3:2 ratio matching 1536 x 1024 px (1536 / 1024 = 1.5)
@@ -55,7 +57,9 @@ export const LandscapeCertificate3x2: React.FC<LandscapeCertificate3x2Props> = (
   qrUrl,
   language,
   certSize,
+  academicClasses,
 }) => {
+  const effectiveGroup = resolveEffectiveStudentGroup(student, academicClasses);
   const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number>(1);
 
@@ -607,8 +611,8 @@ export const LandscapeCertificate3x2: React.FC<LandscapeCertificate3x2Props> = (
                       <td className="font-bold" style={{ color: t.primary }}>:</td>
                       <td className="font-bold">
                         {student.className} (Sec: {student.section})
-                        {['Class 9', 'Class 10'].includes(student.className) && student.group
-                          ? ` · ${formatGroupName(student.group, language)}`
+                        {effectiveGroup
+                          ? ` · ${formatGroupName(effectiveGroup, language)}`
                           : ''}
                       </td>
                     </tr>

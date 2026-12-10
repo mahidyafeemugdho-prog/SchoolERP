@@ -1,10 +1,14 @@
 import React from 'react';
 import { Trophy, User } from 'lucide-react';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
-import { Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../../types';
+import { ClassInfo, Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../../types';
 import { SingleExamMeritResult } from '../../utils/examMeritHelper';
 import { calculateExamResultFromSubjects } from '../../utils/grading';
-import { isStudentOptionalSubject, sortSubjectsWithOptionalLast } from '../../utils/academicClasses';
+import {
+  isStudentOptionalSubject,
+  resolveEffectiveStudentGroup,
+  sortSubjectsWithOptionalLast,
+} from '../../utils/academicClasses';
 import { getMarksheetRowBreakdown } from '../../utils/marksheetBreakdown';
 import {
   MarksheetLanguageMode,
@@ -29,6 +33,7 @@ export interface OfficialMarksheetSheetProps {
   highestMarksBySubject?: Record<string, number>;
   meritResult: SingleExamMeritResult;
   isBulkPage?: boolean;
+  academicClasses?: ClassInfo[];
 }
 
 export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
@@ -43,7 +48,9 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
   highestMarksBySubject,
   meritResult,
   isBulkPage = false,
+  academicClasses,
 }) => {
+  const effectiveGroup = resolveEffectiveStudentGroup(student, academicClasses);
   const texts = getMarksheetTexts(langMode, exam, school.currentSession || '2026');
   const studentSubjects = sortSubjectsWithOptionalLast(
     student,
@@ -282,8 +289,8 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
           </div>
           <div>
             <span className="text-slate-500">{texts.groupLabel} </span>
-            <strong className={student.group ? 'text-indigo-800 font-bold' : 'text-slate-600'}>
-              {formatGroupLabelForMarksheet(student.group, langMode)}
+            <strong className={effectiveGroup ? 'text-indigo-800 font-bold' : 'text-slate-600'}>
+              {formatGroupLabelForMarksheet(effectiveGroup, langMode)}
             </strong>
           </div>
           <div>

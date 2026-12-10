@@ -140,15 +140,19 @@ export const AIAgentChatModal: React.FC<AIAgentChatModalProps> = ({
   const handleExecuteAction = (action: { actionType: string; title?: string; content?: string; category?: string }, msgId: string) => {
     if (action.actionType === 'CREATE_NOTICE' && action.title && action.content) {
       if (!canManageNotices(activeRole)) return;
+      const nowIso = new Date().toISOString();
       const newNotice: Notice = {
         id: `not_${Date.now()}`,
         title: action.title,
         content: action.content,
-        date: new Date().toISOString().split('T')[0],
+        date: nowIso.split('T')[0],
+        publishedAt: nowIso,
         category: (action.category as any) || 'General',
         targetAudience: 'All',
         author: currentUser.name || 'Super Admin (via AI Agent)',
         isImportant: true,
+        isPinned: false,
+        showAsPopup: false,
       };
 
       StorageService.addNotice(newNotice);

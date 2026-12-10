@@ -52,7 +52,12 @@ import {
   buildSuperAdminRejectMeta,
 } from '../utils/approvalWorkflow';
 import { canEditOrDeleteInvoice, canEditOrDeleteFinanceRecord } from '../utils/permissions';
-import { applyClassTeachersForClass, classHasGroups, normalizeAcademicGroup } from '../utils/academicClasses';
+import {
+  applyClassTeachersForClass,
+  classHasGroups,
+  normalizeAcademicGroup,
+  sanitizeStudentGroupForClass,
+} from '../utils/academicClasses';
 import { DEFAULT_TRANSACTION_SECURITY_CONFIG } from '../utils/transactionAuth';
 import { getFreshIdToken } from './firebase';
 import {
@@ -266,6 +271,21 @@ function setStored<T>(key: string, value: T, skipGlobalSyncSchedule: boolean = f
   }
 }
 
+function readClassesPassive(): ClassInfo[] {
+  const raw = safeGetLocalStorage(STORAGE_KEYS.CLASSES);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    } catch {
+      // fall back to initialClasses
+    }
+  }
+  return initialClasses;
+}
+
 export const StorageService = {
   // School
   getSchoolProfile(): SchoolProfile {
@@ -454,12 +474,13 @@ export const StorageService = {
     });
     if (subjectsChanged) this.saveSubjects(nextSubjects);
 
+    const classes = this.getClasses();
     const students = this.getStudents();
     let studentsChanged = false;
     const nextStudents = students.map((st) => {
       if (st.className === from) {
         studentsChanged = true;
-        return { ...st, className: to as ClassLevel };
+        return sanitizeStudentGroupForClass({ ...st, className: to as ClassLevel }, classes);
       }
       return st;
     });
@@ -681,12 +702,25 @@ export const StorageService = {
   // Students
   getStudents(): Student[] {
     const list = getStored<Student[]>(STORAGE_KEYS.STUDENTS, initialStudents || []);
-    return (list || [])
-      .map((s) => ({
-        ...s,
-        ...(s.authUid ? {} : { password: s.password || '1234' }),
-      }))
-      .sort(compareStudentsByClassAndRoll);
+    if (!Array.isArray(list) || list.length === 0) {
+      return [];
+    }
+    const classes = readClassesPassive();
+    let sanitizedAny = false;
+    const normalized = list.map((s) => {
+      const clean = sanitizeStudentGroupForClass(s, classes);
+      if (clean !== s) {
+        sanitizedAny = true;
+      }
+      return {
+        ...clean,
+        ...(clean.authUid ? {} : { password: clean.password || '1234' }),
+      };
+    });
+    if (sanitizedAny && typeof window !== 'undefined') {
+      safeSetLocalStorage(STORAGE_KEYS.STUDENTS, JSON.stringify(normalized));
+    }
+    return normalized.sort(compareStudentsByClassAndRoll);
   },
   updateStudentPassword(studentId: string, newPassword: string): boolean {
     const students = this.getStudents();
@@ -748,18 +782,22 @@ export const StorageService = {
     const current = this.getStudents();
     let updatedCount = 0;
 
+    const classes = this.getClasses();
     const updatedStudents = current.map((s) => {
       const u = updateMap.get(s.id);
       if (!u) return s;
       updatedCount++;
-      const nextStudent: Student = {
-        ...s,
-        className: u.className,
-        roll: u.roll,
-        session: u.session,
-        status: u.status ?? s.status,
-        admissionType: 'old',
-      };
+      const nextStudent: Student = sanitizeStudentGroupForClass(
+        {
+          ...s,
+          className: u.className,
+          roll: u.roll,
+          session: u.session,
+          status: u.status ?? s.status,
+          admissionType: 'old',
+        },
+        classes
+      );
       return nextStudent;
     });
 
@@ -783,10 +821,14 @@ export const StorageService = {
   },
   addStudent(student: Student): void {
     const current = this.getStudents();
-    const studentToSave: Student = {
-      ...student,
-      ...(student.authUid ? {} : { password: student.password || '1234' }),
-    };
+    const classes = this.getClasses();
+    const studentToSave: Student = sanitizeStudentGroupForClass(
+      {
+        ...student,
+        ...(student.authUid ? {} : { password: student.password || '1234' }),
+      },
+      classes
+    );
     if (studentToSave.authUid) {
       delete studentToSave.password;
     }
@@ -799,10 +841,14 @@ export const StorageService = {
   },
   updateStudent(student: Student): void {
     const current = this.getStudents();
-    const studentToSave: Student = {
-      ...student,
-      ...(student.authUid ? {} : { password: student.password || '1234' }),
-    };
+    const classes = this.getClasses();
+    const studentToSave: Student = sanitizeStudentGroupForClass(
+      {
+        ...student,
+        ...(student.authUid ? {} : { password: student.password || '1234' }),
+      },
+      classes
+    );
     if (studentToSave.authUid) {
       delete studentToSave.password;
     }
@@ -828,9 +874,11 @@ export const StorageService = {
   },
   bulkAddStudents(newStudents: Student[]): void {
     const current = this.getStudents();
+    const classes = this.getClasses();
+    const sanitizedNew = newStudents.map((s) => sanitizeStudentGroupForClass(s, classes));
     setStored(
       STORAGE_KEYS.STUDENTS,
-      [...current, ...newStudents].sort(compareStudentsByClassAndRoll)
+      [...current, ...sanitizedNew].sort(compareStudentsByClassAndRoll)
     );
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {
@@ -4145,8 +4193,8 @@ export const StorageService = {
   },
   addNotice(notice: Notice): void {
     const current = this.getNotices();
-    setStored(STORAGE_KEYS.NOTICES, [notice, ...current]);
-    CloudSyncService.pushSliceToCloud('finance', true);
+    setStored(STORAGE_KEYS.NOTICES, [notice, ...current], true);
+    void CloudSyncService.pushSliceToCloud('notices', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
     }
@@ -4154,16 +4202,16 @@ export const StorageService = {
   updateNotice(notice: Notice): void {
     const current = this.getNotices();
     const updated = current.map((n) => (n.id === notice.id ? notice : n));
-    setStored(STORAGE_KEYS.NOTICES, updated);
-    CloudSyncService.pushSliceToCloud('finance', true);
+    setStored(STORAGE_KEYS.NOTICES, updated, true);
+    void CloudSyncService.pushSliceToCloud('notices', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
     }
   },
   deleteNotice(id: string): void {
     const current = this.getNotices();
-    setStored(STORAGE_KEYS.NOTICES, current.filter((n) => n.id !== id));
-    CloudSyncService.pushSliceToCloud('finance', true);
+    setStored(STORAGE_KEYS.NOTICES, current.filter((n) => n.id !== id), true);
+    void CloudSyncService.pushSliceToCloud('notices', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
     }
@@ -4292,7 +4340,7 @@ export const StorageService = {
       className: enq.applyingClass,
       section: section || 'A',
       shift: shift || 'Day',
-      group: docDetails?.group || (['Class 9', 'Class 10'].includes(enq.applyingClass) ? 'Science' : undefined),
+      group: classHasGroups(enq.applyingClass, this.getClasses()) ? (docDetails?.group || 'Science') : undefined,
       roll: roll || '15',
       session: effectiveSession,
       fatherNameEn: enq.guardianName,

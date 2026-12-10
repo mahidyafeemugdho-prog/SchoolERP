@@ -225,4 +225,33 @@ describe('Storage & Quota Split-Brain Prevention', () => {
     expect(pushSliceMock).toHaveBeenCalledWith('finance', true);
     expect(pushLocalMock).not.toHaveBeenCalled();
   });
+
+  it('strips stale Science group from Play through Class 8 students on read, add, and update while preserving Class 9-10', () => {
+    // Seed legacy corrupted records (e.g. Play nursery, kg, Class 1, Class 2 with Science group) plus Class 10 Science
+    localStorageMock.setItem(
+      'school_erp_students',
+      JSON.stringify([
+        makeStudent({ id: 'std_kg', studentId: 'SCH003-S-2026-1008', className: 'kg' as any, group: 'Science' }),
+        makeStudent({ id: 'std_c1', studentId: '20270002', className: 'Class 1', group: 'Science' }),
+        makeStudent({ id: 'std_pn', studentId: 'SCH003-00320271001', className: 'Play nursery' as any, group: 'Science' }),
+        makeStudent({ id: 'std_c10', studentId: 'SCH003-S-2026-1001', className: 'Class 10', group: 'Science' }),
+      ])
+    );
+
+    const readStudents = StorageService.getStudents();
+    expect(readStudents.find((s) => s.id === 'std_kg')?.group).toBeUndefined();
+    expect(readStudents.find((s) => s.id === 'std_c1')?.group).toBeUndefined();
+    expect(readStudents.find((s) => s.id === 'std_pn')?.group).toBeUndefined();
+    expect(readStudents.find((s) => s.id === 'std_c10')?.group).toBe('Science');
+
+    // Adding a Class 2 student with accidental group: 'Science' must sanitize before persisting
+    StorageService.addStudent(makeStudent({ id: 'std_c2', studentId: '20250001', className: 'Class 2', group: 'Science' }));
+    const afterAdd = StorageService.getStudents();
+    expect(afterAdd.find((s) => s.id === 'std_c2')?.group).toBeUndefined();
+
+    // Moving a Class 10 student down to Class 8 must also strip group
+    StorageService.updateStudent(makeStudent({ id: 'std_c10', studentId: 'SCH003-S-2026-1001', className: 'Class 8', group: 'Science' }));
+    const afterUpdate = StorageService.getStudents();
+    expect(afterUpdate.find((s) => s.id === 'std_c10')?.group).toBeUndefined();
+  });
 });

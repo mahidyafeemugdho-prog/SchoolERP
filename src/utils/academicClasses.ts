@@ -1,4 +1,4 @@
-import { ClassInfo, ClassLevel, ExamScheduleItem, Staff, Student, Subject } from '../types';
+import { ClassInfo, ClassLevel, ExamScheduleItem, GroupType, Staff, Student, Subject } from '../types';
 import { NormalizedReligion, normalizeStudentReligion } from './studentDemographics';
 
 export const DEFAULT_CLASS_LEVELS: ClassLevel[] = [
@@ -74,13 +74,51 @@ export function getSectionsForClass(className: string, classes: ClassInfo[]): st
   return ['A', 'B', 'C'];
 }
 
-export function classHasGroups(className: string, classes: ClassInfo[]): boolean {
+export function classHasGroups(className: string, classes: ClassInfo[] = []): boolean {
   const clean = (className || '').trim().toLowerCase();
-  const matched = classes.find((c) => (c.name || '').trim().toLowerCase() === clean);
+  if (!clean) return false;
+  const matched = (classes || []).find((c) => (c.name || '').trim().toLowerCase() === clean);
   if (matched) {
     return Boolean(matched.hasGroups);
   }
-  return ['Class 9', 'Class 10'].includes(className);
+  return clean === 'class 9' || clean === 'class 10';
+}
+
+export function resolveEffectiveStudentGroup(
+  student: (Pick<Student, 'className'> & Partial<Pick<Student, 'group'>>) | null | undefined,
+  academicClasses: ClassInfo[] = []
+): GroupType | undefined {
+  if (!student || !classHasGroups(student.className, academicClasses)) {
+    return undefined;
+  }
+  const raw = (student.group || '').trim();
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === 'general' || raw === 'সাধারণ') {
+    return undefined;
+  }
+  return raw as GroupType;
+}
+
+export function sanitizeStudentGroupForClass<T extends Partial<Student>>(
+  student: T,
+  academicClasses: ClassInfo[] = []
+): T {
+  const cls = (student.className || '').trim();
+  if (!cls || classHasGroups(cls, academicClasses)) {
+    return student;
+  }
+  const hasStaleGroup = Boolean(student.group && String(student.group).trim() !== '');
+  const hasStaleOptional = Boolean(
+    student.optionalSubjectId && String(student.optionalSubjectId).trim() !== ''
+  );
+  if (!hasStaleGroup && !hasStaleOptional) {
+    return student;
+  }
+  const cleaned = { ...student };
+  delete cleaned.group;
+  delete cleaned.optionalSubjectId;
+  return cleaned;
 }
 
 export function isEarlyChildhoodClass(className: string): boolean {

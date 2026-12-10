@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
 import { Student, Staff, AttendanceRecord, AttendanceStatus, AttendanceRuleConfig } from '../../types';
+import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import {
   QrCode,
   Camera,
@@ -2732,11 +2733,18 @@ export const SmartQRScannerTab: React.FC<SmartQRScannerTabProps> = ({
                           <span className="px-2.5 py-1 bg-indigo-100 text-indigo-800 rounded-lg font-bold">
                             {lastScanResult.student.className} • শাখা: {lastScanResult.student.section}
                           </span>
-                          {lastScanResult.student.group && lastScanResult.student.group !== 'General' && (
-                            <span className="px-2.5 py-1 bg-amber-100 text-amber-800 rounded-lg font-bold">
-                              {lastScanResult.student.group}
-                            </span>
-                          )}
+                          {(() => {
+                            const grp = resolveEffectiveStudentGroup(
+                              lastScanResult.student,
+                              StorageService.getClasses()
+                            );
+                            if (!grp) return null;
+                            return (
+                              <span className="px-2.5 py-1 bg-amber-100 text-amber-800 rounded-lg font-bold">
+                                {grp}
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] text-slate-600 font-medium">
