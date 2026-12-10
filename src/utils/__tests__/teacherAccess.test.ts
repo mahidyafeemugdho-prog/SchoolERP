@@ -7,8 +7,23 @@ import {
   canTeacherEditExamMarks,
 } from '../../utils/permissions';
 import { resolveTeacherStaffProfile } from '../../utils/teacherResolver';
+import {
+  buildClassTeacherFeeSummary,
+  buildTeacherYearlySalaryReport,
+  filterSalaryPaymentsForStaff,
+  filterStudentsForClassTeacher,
+} from '../../utils/teacherFinanceHelper';
 import { StorageService } from '../../services/storage';
-import { Exam, MarksEntry, Staff, UserProfile } from '../../types';
+import {
+  Exam,
+  FeeItem,
+  FeePayment,
+  MarksEntry,
+  Staff,
+  StaffSalaryPayment,
+  Student,
+  UserProfile,
+} from '../../types';
 
 const memStore: Record<string, string> = {};
 if (typeof globalThis.localStorage === 'undefined') {
@@ -267,5 +282,278 @@ describe('Teacher RBAC & Strict Privacy Isolation', () => {
       { actorRole: 'super_admin' }
     );
     expect(StorageService.getMarks().find((m) => m.id === 'm_pub_1')?.total).toBe(90);
+  });
+
+  it('scopes personal salary payments and yearly report strictly to the logged-in teacher', () => {
+    const teacherStaff: Staff = {
+      id: 'stf_1',
+      schoolId: 'SCH01',
+      employeeId: 'EMP001',
+      nameEn: 'Karim Uddin',
+      nameBn: 'করিম উদ্দিন',
+      gender: 'Male',
+      designation: 'Senior Teacher',
+      department: 'Mathematics',
+      role: 'teacher',
+      phone: '01700000001',
+      email: 'karim@school.edu.bd',
+      qualification: 'M.Sc',
+      joiningDate: '2025-01-01',
+      basicSalary: 20000,
+      houseRentAllowance: 5000,
+      medicalAllowance: 1500,
+      otherAllowance: 500,
+      providentFundDeduction: 1000,
+      status: 'active',
+    };
+
+    const allSalaryPayments: StaffSalaryPayment[] = [
+      {
+        id: 'sal_1',
+        voucherNo: 'SAL-001',
+        staffId: 'stf_1',
+        employeeId: 'EMP001',
+        staffNameEn: 'Karim Uddin',
+        staffNameBn: 'করিম উদ্দিন',
+        designation: 'Senior Teacher',
+        department: 'Mathematics',
+        month: '2026-01',
+        basicSalary: 20000,
+        houseRentAllowance: 5000,
+        medicalAllowance: 1500,
+        otherAllowance: 500,
+        bonus: 0,
+        providentFundDeduction: 1000,
+        otherDeduction: 0,
+        grossSalary: 27000,
+        netPayable: 26000,
+        paidAmount: 26000,
+        dueAmount: 0,
+        paymentDate: '2026-02-01',
+        paymentMethod: 'Bank',
+        paidBy: 'Accountant',
+        status: 'Paid',
+        createdAt: '2026-02-01T10:00:00Z',
+      },
+      {
+        id: 'sal_other',
+        voucherNo: 'SAL-002',
+        staffId: 'stf_other',
+        employeeId: 'EMP002',
+        staffNameEn: 'Other Teacher',
+        staffNameBn: 'অন্য শিক্ষক',
+        designation: 'Teacher',
+        department: 'Science',
+        month: '2026-01',
+        basicSalary: 30000,
+        houseRentAllowance: 5000,
+        medicalAllowance: 1500,
+        otherAllowance: 0,
+        bonus: 0,
+        providentFundDeduction: 1000,
+        otherDeduction: 0,
+        grossSalary: 36500,
+        netPayable: 35500,
+        paidAmount: 35500,
+        dueAmount: 0,
+        paymentDate: '2026-02-01',
+        paymentMethod: 'Bank',
+        paidBy: 'Accountant',
+        status: 'Paid',
+        createdAt: '2026-02-01T10:05:00Z',
+      },
+    ];
+
+    expect(filterSalaryPaymentsForStaff(null, allSalaryPayments)).toEqual([]);
+    expect(buildTeacherYearlySalaryReport(null, '2026', allSalaryPayments, '2026-02')).toBeNull();
+
+    const scopedPayments = filterSalaryPaymentsForStaff(teacherStaff, allSalaryPayments);
+    expect(scopedPayments).toHaveLength(1);
+    expect(scopedPayments[0].id).toBe('sal_1');
+
+    const report = buildTeacherYearlySalaryReport(teacherStaff, '2026', allSalaryPayments, '2026-02');
+    expect(report).not.toBeNull();
+    expect(report!.salaryStructure.grossSalary).toBe(27000);
+    expect(report!.salaryStructure.netMonthlyPayable).toBe(26000);
+    expect(report!.yearPaid).toBe(26000);
+    expect(report!.yearDue).toBe(26000); // Feb 2026 is currentYm and unpaid
+    expect(report!.paymentHistory.map((p) => p.id)).toEqual(['sal_1']);
+  });
+
+  it('scopes student fee ledger strictly to the class teacher assigned classes only', () => {
+    const classTeacher: Staff = {
+      id: 'stf_ct_10',
+      schoolId: 'SCH01',
+      employeeId: 'EMP010',
+      nameEn: 'Karim Uddin',
+      nameBn: 'করিম উদ্দিন',
+      gender: 'Male',
+      designation: 'Senior Teacher',
+      department: 'Science',
+      role: 'teacher',
+      assignedClasses: ['Class 10'],
+      phone: '01700000010',
+      email: 'karim@school.edu.bd',
+      qualification: 'M.Sc',
+      joiningDate: '2021-01-01',
+      basicSalary: 25000,
+      houseRentAllowance: 0,
+      medicalAllowance: 0,
+      otherAllowance: 0,
+      providentFundDeduction: 0,
+      status: 'active',
+    };
+
+    const nonClassTeacher: Staff = {
+      ...classTeacher,
+      id: 'stf_no_cls',
+      assignedClasses: [],
+    };
+
+    const baseStudentFields = {
+      dob: '2010-01-01',
+      bloodGroup: 'O+',
+      session: '2026',
+      fatherNameEn: 'Father Name',
+      fatherNameBn: 'পিতার নাম',
+      motherNameEn: 'Mother Name',
+      motherNameBn: 'মাতার নাম',
+      guardianRelation: 'Father',
+      presentAddress: 'Dhaka',
+      permanentAddress: 'Dhaka',
+    };
+
+    const students: Student[] = [
+      {
+        ...baseStudentFields,
+        id: 'std_10_1',
+        studentId: '2026-10-01',
+        nameEn: 'Amina',
+        nameBn: 'আমিনা',
+        className: 'Class 10',
+        section: 'A',
+        shift: 'Day',
+        roll: '01',
+        gender: 'Female',
+        religion: 'Islam',
+        guardianName: 'Rahim',
+        guardianPhone: '01711111111',
+        admissionDate: '2026-01-01',
+        status: 'active',
+      },
+      {
+        ...baseStudentFields,
+        id: 'std_10_inactive',
+        studentId: '2026-10-02',
+        nameEn: 'Old Student',
+        nameBn: 'পুরানো শিক্ষার্থী',
+        className: 'Class 10',
+        section: 'A',
+        shift: 'Day',
+        roll: '02',
+        gender: 'Male',
+        religion: 'Islam',
+        guardianName: 'Karim',
+        guardianPhone: '01722222222',
+        admissionDate: '2026-01-01',
+        status: 'inactive',
+      },
+      {
+        ...baseStudentFields,
+        id: 'std_9_1',
+        studentId: '2026-09-01',
+        nameEn: 'Nabil',
+        nameBn: 'নাবিল',
+        className: 'Class 9',
+        section: 'A',
+        shift: 'Day',
+        roll: '01',
+        gender: 'Male',
+        religion: 'Islam',
+        guardianName: 'Jamal',
+        guardianPhone: '01733333333',
+        admissionDate: '2026-01-01',
+        status: 'active',
+      },
+    ];
+
+    const payments: FeePayment[] = [
+      {
+        id: 'pay_1',
+        receiptNo: 'RCP-101',
+        invoiceId: 'inv_101',
+        studentId: 'std_10_1',
+        studentName: 'Amina',
+        className: 'Class 10',
+        roll: '01',
+        amount: 1500,
+        paidDate: '2026-02-05',
+        paymentMethod: 'Cash',
+        collectedBy: 'Accountant',
+        items: [{ id: 'f_1', headName: 'Tuition Feb', amount: 1500 }],
+      },
+      {
+        id: 'pay_9',
+        receiptNo: 'RCP-901',
+        invoiceId: 'inv_901',
+        studentId: 'std_9_1',
+        studentName: 'Nabil',
+        className: 'Class 9',
+        roll: '01',
+        amount: 5000,
+        paidDate: '2026-02-05',
+        paymentMethod: 'Cash',
+        collectedBy: 'Accountant',
+        items: [{ id: 'f_9', headName: 'Tuition Feb', amount: 5000 }],
+      },
+    ];
+
+    const getDueFees = (st: Student): FeeItem[] =>
+      st.id === 'std_10_1'
+        ? [
+            {
+              id: 'due_10_1',
+              headName: 'Tuition March',
+              amount: 1000,
+              dueDate: '2026-03-10',
+            },
+          ]
+        : [
+            {
+              id: 'due_9_1',
+              headName: 'Tuition March',
+              amount: 2000,
+              dueDate: '2026-03-10',
+            },
+          ];
+
+    expect(filterStudentsForClassTeacher(nonClassTeacher, students)).toEqual([]);
+    const emptySummary = buildClassTeacherFeeSummary({
+      staff: nonClassTeacher,
+      students,
+      payments,
+      getDueFees,
+    });
+    expect(emptySummary.entries).toEqual([]);
+    expect(emptySummary.totals.totalAssessed).toBe(0);
+
+    const scoped = filterStudentsForClassTeacher(classTeacher, students);
+    expect(scoped.map((s) => s.id)).toEqual(['std_10_1']);
+
+    const summary = buildClassTeacherFeeSummary({
+      staff: classTeacher,
+      students,
+      payments,
+      getDueFees,
+    });
+    expect(summary.assignedClasses).toEqual(['Class 10']);
+    expect(summary.entries).toHaveLength(1);
+    expect(summary.entries[0].totalPaid).toBe(1500);
+    expect(summary.entries[0].totalDue).toBe(1000);
+    expect(summary.entries[0].totalAssessed).toBe(2500);
+    expect(summary.totals.totalPaid).toBe(1500);
+    expect(summary.totals.totalDue).toBe(1000);
+    expect(summary.totals.totalAssessed).toBe(2500);
+    expect(summary.totals.studentCount).toBe(1);
   });
 });

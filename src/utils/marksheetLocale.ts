@@ -34,6 +34,7 @@ export interface MarksheetTextPack {
   colGrade: string;
   colGp: string;
   grandTotalPrefix: string;
+  optionalSectionHeading: string;
   resultEvaluationLabel: string;
   statusPending: string;
   statusPassed: string;
@@ -87,6 +88,7 @@ export function getMarksheetTexts(
       colGrade: 'Letter Grade',
       colGp: 'Grade Point',
       grandTotalPrefix: 'Grand Total Marks',
+      optionalSectionHeading: '4th / Additional Subject (GP above 2.00 is added as bonus)',
       resultEvaluationLabel: 'Result Status:',
       statusPending: 'Pending Marks Entry',
       statusPassed: 'PASSED',
@@ -136,6 +138,7 @@ export function getMarksheetTexts(
       colGrade: 'গ্রেড / Grade',
       colGp: 'জিপিএ / GP',
       grandTotalPrefix: 'সর্বমোট নম্বর / Grand Total',
+      optionalSectionHeading: 'চতুর্থ / ঐচ্ছিক বিষয় (4th / Additional Subject — GP ২.০০ এর অতিরিক্ত যোগ হবে)',
       resultEvaluationLabel: 'ফলাফল (Result):',
       statusPending: 'নম্বর এন্ট্রি হয়নি (Pending)',
       statusPassed: 'উত্তীর্ণ (PASSED)',
@@ -180,6 +183,7 @@ export function getMarksheetTexts(
     colGrade: 'লেটার গ্রেড',
     colGp: 'গ্রেড পয়েন্ট',
     grandTotalPrefix: 'সর্বমোট নম্বর',
+    optionalSectionHeading: 'চতুর্থ / ঐচ্ছিক বিষয় (GP ২.০০ এর অতিরিক্ত যোগ হবে)',
     resultEvaluationLabel: 'ফলাফল মূল্যায়ন:',
     statusPending: 'নম্বর এন্ট্রি হয়নি (Pending)',
     statusPassed: 'উত্তীর্ণ (PASSED)',
@@ -358,10 +362,20 @@ export function buildMarksheetsPrintableHtml({
       let totalFullMarks = 0;
       const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
 
+      const firstEnteredOptionalIdx = enteredEntries.findIndex(({ sub }) =>
+        isStudentOptionalSubject(std, sub)
+      );
+      const firstPendingOptionalIdx = studentSubjects.findIndex((sub) =>
+        isStudentOptionalSubject(std, sub)
+      );
+      const optionalDividerRowHtml = `<tr style="background:#fffbeb;border-top:1.5px solid #f59e0b;border-bottom:1px solid #fcd34d;">
+        <td colspan="9" style="text-align:left;padding:4px 6px;font-size:9.8px;font-weight:800;color:#92400e;">${escapeHtml(texts.optionalSectionHeading)}</td>
+      </tr>`;
+
       const rowsHtml =
         enteredEntries.length > 0
           ? enteredEntries
-              .map(({ sub, mark }) => {
+              .map(({ sub, mark }, idx) => {
                 const breakdown = getMarksheetRowBreakdown(mark, sub);
                 const isOpt = isStudentOptionalSubject(std, sub);
                 grandTotal += breakdown.total;
@@ -369,13 +383,14 @@ export function buildMarksheetsPrintableHtml({
                 gpaItems.push({ gpa: mark.gpa, isFail: mark.grade === 'F', isOptional: isOpt });
                 const subName = formatSubjectDisplayName(sub, langMode);
                 const optTag = isOpt
-                  ? `<span style="margin-left:5px;padding:1px 4px;border-radius:3px;font-size:8.5px;font-weight:700;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;">${
-                      langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ / 4th'
+                  ? `<span style="margin-left:5px;padding:1px 5px;border-radius:3px;font-size:8.5px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">${
+                      langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'
                     }</span>`
                   : '';
 
                 const highestVal = highestMarksBySubject?.[sub.id];
-                return `<tr>
+                const dividerHtml = idx === firstEnteredOptionalIdx ? optionalDividerRowHtml : '';
+                return `${dividerHtml}<tr>
                   <td style="text-align:left;font-weight:600;">
                     <span style="font-family:monospace;color:#64748b;margin-right:4px;">${escapeHtml(sub.code)}</span>
                     ${escapeHtml(subName.primary)}${
@@ -396,16 +411,17 @@ export function buildMarksheetsPrintableHtml({
               })
               .join('')
           : studentSubjects
-              .map((sub) => {
+              .map((sub, idx) => {
                 const subName = formatSubjectDisplayName(sub, langMode);
                 const isOpt = isStudentOptionalSubject(std, sub);
                 const highestVal = highestMarksBySubject?.[sub.id];
                 const optTag = isOpt
-                  ? `<span style="margin-left:5px;padding:1px 4px;border-radius:3px;font-size:8.5px;font-weight:700;background:#eef2ff;color:#4338ca;">${
-                      langMode === 'en' ? '4th / Optional' : '৪র্থ বিষয়'
+                  ? `<span style="margin-left:5px;padding:1px 5px;border-radius:3px;font-size:8.5px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">${
+                      langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'
                     }</span>`
                   : '';
-                return `<tr style="color:#94a3b8;">
+                const dividerHtml = idx === firstPendingOptionalIdx ? optionalDividerRowHtml : '';
+                return `${dividerHtml}<tr style="color:#94a3b8;">
                   <td style="text-align:left;font-weight:500;">
                     <span style="font-family:monospace;margin-right:4px;">${escapeHtml(sub.code)}</span>
                     ${escapeHtml(subName.primary)}${

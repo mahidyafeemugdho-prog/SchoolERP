@@ -23,6 +23,7 @@ import { LiveCameraModal } from '../common/LiveCameraModal';
 import { buildPrincipalSignatureHtml } from '../../utils/signatureHelper';
 import { escapeHtml, sanitizeSafeMediaUrl } from '../../utils/htmlSanitizer';
 import { printStudentAdmissionForm } from '../../utils/admissionPrintHelper';
+import { isNewAdmissionStudent } from '../../utils/classFeePresets';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import {
   Search,
@@ -810,6 +811,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       presentAddress: 'Mirpur, Dhaka',
       permanentAddress: 'Mirpur, Dhaka',
       status: 'active',
+      admissionType: 'new',
     });
     printAdmissionAfterSaveRef.current = false;
     setFormError('');
@@ -850,6 +852,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       presentAddress: school.addressEn || school.addressBn || 'Mirpur, Dhaka',
       permanentAddress: school.addressEn || school.addressBn || 'Mirpur, Dhaka',
       status: 'active',
+      admissionType: 'old',
     });
     printAdmissionAfterSaveRef.current = false;
     setFormError('');
@@ -896,6 +899,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
         ...(formData as Student),
         session: targetSession,
         status: targetStatus,
+        admissionType: studentEntryMode,
         admissionDate: resolvedAdmissionDate,
       };
       StorageService.updateStudent(updated);
@@ -925,6 +929,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
         admissionNo: autoId,
         session: curSes,
         status: targetStatus,
+        admissionType: studentEntryMode,
         admissionDate: resolvedAdmissionDate,
       };
       StorageService.addStudent(newStudent);
@@ -1852,9 +1857,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                         {canEdit && (
                           <button
                             onClick={() => {
-                              setStudentEntryMode(s.status && s.status !== 'active' ? 'old' : 'new');
+                              const resolvedMode: 'new' | 'old' = isNewAdmissionStudent(
+                                s,
+                                school.currentSession
+                              )
+                                ? 'new'
+                                : 'old';
+                              setStudentEntryMode(resolvedMode);
                               setFormData({
                                 ...s,
+                                admissionType: resolvedMode,
                                 admissionDate: s.admissionDate || new Date().toISOString().split('T')[0],
                               });
                               printAdmissionAfterSaveRef.current = false;
@@ -1934,6 +1946,60 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
             )}
 
             <form onSubmit={handleSaveStudent} className="mt-4 space-y-4 text-xs">
+              {/* Admission Category Selector: New Admission vs Old Student */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">
+                    {language === 'bn' ? 'শিক্ষার্থীর ভর্তির ধরন (Admission Category)' : 'Student Admission Category'}
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    {language === 'bn'
+                      ? 'ভর্তি ফি শুধুমাত্র নতুন ভর্তিতে প্রযোজ্য'
+                      : 'Admission Fee applies to New Admissions only'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudentEntryMode('new');
+                      setFormData((prev) => ({ ...prev, admissionType: 'new' }));
+                    }}
+                    className={`px-3 py-2 rounded-lg border text-left transition-all ${
+                      studentEntryMode === 'new'
+                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-bold text-[11px]">
+                      {language === 'bn' ? 'নতুন ভর্তি (New Admission)' : 'New Admission'}
+                    </div>
+                    <div className={`text-[9px] ${studentEntryMode === 'new' ? 'text-emerald-100' : 'text-slate-500'}`}>
+                      {language === 'bn' ? 'ফি কাউন্টারে নতুন ভর্তি ফি দেখাবে' : 'Admission fee enabled in Counter'}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudentEntryMode('old');
+                      setFormData((prev) => ({ ...prev, admissionType: 'old' }));
+                    }}
+                    className={`px-3 py-2 rounded-lg border text-left transition-all ${
+                      studentEntryMode === 'old'
+                        ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-bold text-[11px]">
+                      {language === 'bn' ? 'পুরাতন শিক্ষার্থী (Old Student)' : 'Old / Continuing Student'}
+                    </div>
+                    <div className={`text-[9px] ${studentEntryMode === 'old' ? 'text-amber-100' : 'text-slate-500'}`}>
+                      {language === 'bn' ? 'পুরাতন শিক্ষার্থী — ভর্তি ফি প্রযোজ্য নয়' : 'No admission fee charged'}
+                    </div>
+                  </button>
+                </div>
+              </div>
+
               {(studentEntryMode === 'old' || formData.id) && (
                 <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
                   <div className="flex items-center justify-between">
@@ -3388,15 +3454,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
               {/* Toolbars: Template Switcher & Side Switcher */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                {/* 3 Template Themes Selector */}
-                <div className="flex items-center space-x-1 p-0.5 bg-slate-100 rounded-lg border border-slate-200 text-xs">
-                  <span className="text-[10px] font-bold text-slate-500 px-1.5">থিম:</span>
+                {/* 8 Template Themes Selector */}
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200 text-xs">
+                  <span className="text-[10px] font-bold text-slate-500 px-1.5 whitespace-nowrap">থিম:</span>
                   {ID_CARD_THEME_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => setIdCardTemplate(opt.id)}
-                      className={`px-2.5 py-1 rounded font-bold text-xs transition-colors ${
+                      className={`px-2.5 py-1 rounded font-bold text-xs transition-colors whitespace-nowrap shrink-0 ${
                         idCardTemplate === opt.id
                           ? opt.activeClass
                           : 'text-slate-600 hover:text-slate-900 bg-white/70'

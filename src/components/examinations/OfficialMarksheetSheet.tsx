@@ -57,9 +57,24 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
   let totalFullMarks = 0;
   const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
 
+  const firstEnteredOptionalIdx = enteredSubjectEntries.findIndex(({ sub }) =>
+    isStudentOptionalSubject(student, sub)
+  );
+  const firstPendingOptionalIdx = studentSubjects.findIndex((sub) =>
+    isStudentOptionalSubject(student, sub)
+  );
+
+  const renderOptionalSectionDivider = (key: string) => (
+    <tr key={key} className="bg-amber-50 border-y border-amber-300">
+      <td colSpan={9} className="py-1 px-2 text-[10px] font-bold text-amber-800 text-left">
+        {texts.optionalSectionHeading}
+      </td>
+    </tr>
+  );
+
   const rows =
     enteredSubjectEntries.length > 0
-      ? enteredSubjectEntries.map(({ sub, mark: m }) => {
+      ? enteredSubjectEntries.map(({ sub, mark: m }, idx) => {
           const breakdown = getMarksheetRowBreakdown(m, sub);
           const isOpt = isStudentOptionalSubject(student, sub);
           grandTotal += breakdown.total;
@@ -69,90 +84,91 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
           const highestVal = highestMarksBySubject?.[sub.id];
 
           return (
-            <tr key={sub.id} className="border-b border-slate-300 hover:bg-slate-50/50">
-              <td className="py-1 px-2 border-r border-slate-300 font-medium">
-                <span className="font-mono text-slate-500 mr-1">{sub.code}</span>
-                <span>{subName.primary}</span>
-                {subName.secondary && (
-                  <span className="text-slate-500 font-normal text-[10px] ml-1">/ {subName.secondary}</span>
-                )}
-                {isOpt && (
-                  <span className="ml-1.5 px-1.5 py-0.2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold">
-                    {langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ / 4th'}
-                  </span>
-                )}
-                {sub.group && (
-                  <span className="ml-1.5 px-1 py-0.2 bg-slate-100 text-slate-600 rounded text-[9px]">
-                    {sub.group}
-                  </span>
-                )}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center text-slate-700 tabular-nums">
-                {breakdown.fullMarks}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center font-semibold text-slate-700 tabular-nums">
-                {highestVal !== undefined ? highestVal : '—'}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
-                {breakdown.hasWritten ? breakdown.written : '—'}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
-                {breakdown.hasMcq ? breakdown.mcq : '—'}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
-                {breakdown.hasPractical ? breakdown.practical : '—'}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center font-bold text-slate-900 tabular-nums">
-                {breakdown.total}
-              </td>
-              <td
-                className={`py-1 px-1.5 border-r border-slate-300 text-center font-black ${
-                  m.grade === 'F' ? 'text-rose-600' : 'text-emerald-700'
-                }`}
-              >
-                {m.grade}
-              </td>
-              <td
-                className={`py-1 px-1.5 text-center font-bold tabular-nums ${
-                  m.grade === 'F' ? 'text-rose-600' : 'text-slate-800'
-                }`}
-              >
-                {m.gpa.toFixed(2)}
-              </td>
-            </tr>
+            <React.Fragment key={sub.id}>
+              {idx === firstEnteredOptionalIdx && renderOptionalSectionDivider(`opt-div-${sub.id}`)}
+              <tr className="border-b border-slate-300 hover:bg-slate-50/50">
+                <td className="py-1 px-2 border-r border-slate-300 font-medium">
+                  <span className="font-mono text-slate-500 mr-1">{sub.code}</span>
+                  <span>{subName.primary}</span>
+                  {subName.secondary && (
+                    <span className="text-slate-500 font-normal text-[10px] ml-1">/ {subName.secondary}</span>
+                  )}
+                  {isOpt && (
+                    <span className="ml-1.5 px-1.5 py-0.2 bg-amber-50 text-amber-800 border border-amber-300 rounded text-[9px] font-bold">
+                      {langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'}
+                    </span>
+                  )}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center text-slate-700 tabular-nums">
+                  {breakdown.fullMarks}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center font-semibold text-slate-700 tabular-nums">
+                  {highestVal !== undefined ? highestVal : '—'}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
+                  {breakdown.hasWritten ? breakdown.written : '—'}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
+                  {breakdown.hasMcq ? breakdown.mcq : '—'}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
+                  {breakdown.hasPractical ? breakdown.practical : '—'}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center font-bold text-slate-900 tabular-nums">
+                  {breakdown.total}
+                </td>
+                <td
+                  className={`py-1 px-1.5 border-r border-slate-300 text-center font-black ${
+                    m.grade === 'F' ? 'text-rose-600' : 'text-emerald-700'
+                  }`}
+                >
+                  {m.grade}
+                </td>
+                <td
+                  className={`py-1 px-1.5 text-center font-bold tabular-nums ${
+                    m.grade === 'F' ? 'text-rose-600' : 'text-slate-800'
+                  }`}
+                >
+                  {m.gpa.toFixed(2)}
+                </td>
+              </tr>
+            </React.Fragment>
           );
         })
-      : studentSubjects.map((sub) => {
+      : studentSubjects.map((sub, idx) => {
           const subName = formatSubjectDisplayName(sub, langMode);
           const isOpt = isStudentOptionalSubject(student, sub);
           const highestVal = highestMarksBySubject?.[sub.id];
           return (
-            <tr key={sub.id} className="border-b border-slate-300 text-slate-400">
-              <td className="py-1 px-2 border-r border-slate-300 font-medium">
-                <span className="font-mono mr-1">{sub.code}</span>
-                <span>{subName.primary}</span>
-                {subName.secondary && <span className="text-[10px] ml-1">/ {subName.secondary}</span>}
-                {isOpt && (
-                  <span className="ml-1.5 px-1 py-0.2 bg-indigo-50 text-indigo-600 rounded text-[9px] font-bold">
-                    {langMode === 'en' ? '4th / Optional' : '৪র্থ বিষয়'}
-                  </span>
-                )}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">{sub.fullMarks}</td>
-              <td
-                className={`py-1 px-1.5 border-r border-slate-300 text-center tabular-nums ${
-                  highestVal !== undefined ? 'font-semibold text-slate-600' : ''
-                }`}
-              >
-                {highestVal !== undefined ? highestVal : '—'}
-              </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-              <td className="py-1 px-1.5 text-center">—</td>
-            </tr>
+            <React.Fragment key={sub.id}>
+              {idx === firstPendingOptionalIdx && renderOptionalSectionDivider(`opt-div-pending-${sub.id}`)}
+              <tr className="border-b border-slate-300 text-slate-400">
+                <td className="py-1 px-2 border-r border-slate-300 font-medium">
+                  <span className="font-mono mr-1">{sub.code}</span>
+                  <span>{subName.primary}</span>
+                  {subName.secondary && <span className="text-[10px] ml-1">/ {subName.secondary}</span>}
+                  {isOpt && (
+                    <span className="ml-1.5 px-1.5 py-0.2 bg-amber-50 text-amber-800 border border-amber-300 rounded text-[9px] font-bold">
+                      {langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'}
+                    </span>
+                  )}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">{sub.fullMarks}</td>
+                <td
+                  className={`py-1 px-1.5 border-r border-slate-300 text-center tabular-nums ${
+                    highestVal !== undefined ? 'font-semibold text-slate-600' : ''
+                  }`}
+                >
+                  {highestVal !== undefined ? highestVal : '—'}
+                </td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
+                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
+                <td className="py-1 px-1.5 text-center">—</td>
+              </tr>
+            </React.Fragment>
           );
         });
 

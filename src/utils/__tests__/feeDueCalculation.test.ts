@@ -70,6 +70,13 @@ vi.mock('../../services/cloudSync', () => ({
 }));
 
 import { StorageService } from '../../services/storage';
+import {
+  buildClassFeePresetItems,
+  CUSTOM_FEE_COLUMNS_KEY,
+  HIDDEN_FEE_COLUMNS_KEY,
+  isNewAdmissionStudent,
+  STANDARD_FEE_DEADLINES_KEY,
+} from '../classFeePresets';
 
 const createTestStudent = (): Student => ({
   id: 'stu_mahid_1',
@@ -536,4 +543,251 @@ describe('StorageService.getStudentDueFees — 2027 Session Deferred Billing (Af
     expect(feb1Dues[0].id).toBe('due_inv_inv_adm_2027');
   });
 });
+
+describe('Class-wise Fee Presets & Last Date Due List Integration', () => {
+  beforeEach(() => {
+    setupClassFeeAndCleanState(1200);
+  });
+
+  it('syncs deleted standard columns, edited rates, and newly added custom fee items into Counter presets while preserving Admission & Tuition', () => {
+    const class10Fee: ClassFeeConfig = {
+      className: 'Class 10',
+      classNameBn: '10ম শ্রেণি',
+      admissionFee: 2500,
+      tuitionFee: 1200,
+      sessionFee: 5000,
+      examFee1stModelTest: 0,
+      examFee1stSemester: 0,
+      examFee2ndModelTest: 0,
+      examFee2ndSemester: 0,
+      examFee3rdModelTest: 700,
+      examFee3rdSemester: 900,
+      customFees: {
+        fee_science_fair: 650,
+        fee_zero_nursery_only: 0,
+      },
+    };
+
+    const hidden = [
+      'examFee1stModelTest',
+      'examFee1stSemester',
+      'examFee2ndModelTest',
+      'examFee2ndSemester',
+    ];
+
+    const customColumns = [
+      {
+        id: 'fee_science_fair',
+        nameEn: 'Science Fair Fee',
+        nameBn: 'বিজ্ঞান মেলা ফি',
+        defaultAmount: 500,
+        dueDate: '2026-12-10',
+      },
+      {
+        id: 'fee_zero_nursery_only',
+        nameEn: 'Drawing Kit',
+        nameBn: 'ড্রয়িং কিট',
+        defaultAmount: 200,
+      },
+    ];
+
+    const presets = buildClassFeePresetItems({
+      classFee: class10Fee,
+      hiddenStandardColumns: hidden,
+      customColumns,
+    });
+
+    const ids = presets.map((p) => p.id);
+    // Admission & Tuition stay intact
+    expect(presets.find((p) => p.id === 'admission')?.defaultAmount).toBe(2500);
+    expect(presets.find((p) => p.id === 'tuition')?.defaultAmount).toBe(1200);
+    // Deleted standard columns MUST NOT appear with 0৳
+    expect(ids).not.toContain('exam_mt1');
+    expect(ids).not.toContain('exam_sem1');
+    expect(ids).not.toContain('exam_mt2');
+    expect(ids).not.toContain('exam_sem2');
+    // Active exam columns appear with updated rates
+    expect(presets.find((p) => p.id === 'exam_mt3')?.defaultAmount).toBe(700);
+    expect(presets.find((p) => p.id === 'exam_sem3')?.defaultAmount).toBe(900);
+    // Added custom column appears with Class 10 override (650), while 0-rate custom column for this class is omitted
+    expect(presets.find((p) => p.id === 'custom_fee_science_fair')?.defaultAmount).toBe(650);
+    expect(ids).not.toContain('custom_fee_zero_nursery_only');
+    // Removed Tour & Sports default presets do not appear, while Transport remains
+    expect(ids).not.toContain('tour');
+    expect(ids).not.toContain('sports');
+    expect(ids).toContain('transport');
+  });
+
+  it('shows Admission Fee ONLY for new admission students and excludes it for old/promoted students', () => {
+    const class10Fee: ClassFeeConfig = {
+      className: 'Class 10',
+      classNameBn: 'দশম শ্রেণি',
+      admissionFee: 2500,
+      tuitionFee: 1200,
+      sessionFee: 5000,
+    };
+
+    const newStudent: Student = {
+      ...createTestStudent(),
+      id: 'stu_new_1',
+      studentId: 'SCH003-S-2026-2001',
+      session: '2026',
+      admissionDate: '2026-01-15',
+      admissionType: 'new',
+    };
+
+    const explicitOldStudent: Student = {
+      ...createTestStudent(),
+      id: 'stu_old_1',
+      studentId: 'SCH003-S-2026-1003',
+      session: '2026',
+      admissionDate: '2026-01-10',
+      admissionType: 'old',
+    };
+
+    const priorYearOldStudent: Student = {
+      ...createTestStudent(),
+      id: 'stu_old_2025',
+      studentId: 'SCH003-S-2025-1005',
+      session: '2025',
+      admissionDate: '2025-01-10',
+    };
+
+    expect(isNewAdmissionStudent(newStudent, '2026')).toBe(true);
+    expect(isNewAdmissionStudent(explicitOldStudent, '2026')).toBe(false);
+    expect(isNewAdmissionStudent(priorYearOldStudent, '2026')).toBe(false);
+
+    // Promoted student becomes old automatically
+    globalThis.localStorage.setItem('school_erp_students', JSON.stringify([newStudent]));
+    StorageService.promoteStudentsBatch(
+      [{ studentId: newStudent.id, className: 'Class 10', roll: '01', session: '2027' }],
+      '2027'
+    );
+    const promoted = StorageService.getStudents().find((s) => s.id === newStudent.id)!;
+    expect(promoted.admissionType).toBe('old');
+    expect(isNewAdmissionStudent(promoted, '2027')).toBe(false);
+
+    // Preset items check: New student gets admission + tuition + session; Old student does NOT get admission
+    const newPresets = buildClassFeePresetItems({
+      classFee: class10Fee,
+      isNewAdmission: isNewAdmissionStudent(newStudent, '2026'),
+    });
+    expect(newPresets.map((p) => p.id)).toContain('admission');
+    expect(newPresets.map((p) => p.id)).toContain('tuition');
+
+    const oldPresets = buildClassFeePresetItems({
+      classFee: class10Fee,
+      isNewAdmission: isNewAdmissionStudent(explicitOldStudent, '2026'),
+    });
+    expect(oldPresets.map((p) => p.id)).not.toContain('admission');
+    expect(oldPresets.map((p) => p.id)).toContain('tuition');
+    expect(oldPresets.map((p) => p.id)).toContain('session');
+  });
+
+  it('adds unpaid custom and standard class fees to Due List on/after their Last Date (with late fine when overdue) and clears when paid', () => {
+    const student = createTestStudent();
+    const class10Fee: ClassFeeConfig = {
+      className: 'Class 10',
+      classNameBn: 'দশম শ্রেণি',
+      admissionFee: 2500,
+      tuitionFee: 1200,
+      sessionFee: 0,
+      examFee1stModelTest: 0,
+      examFee1stSemester: 0,
+      examFee2ndModelTest: 0,
+      examFee2ndSemester: 0,
+      examFee3rdModelTest: 700,
+      examFee3rdSemester: 900,
+      customFees: {
+        fee_lab_2026: 450,
+      },
+    };
+    globalThis.localStorage.setItem('school_erp_class_fees', JSON.stringify([class10Fee]));
+    globalThis.localStorage.setItem(
+      HIDDEN_FEE_COLUMNS_KEY,
+      JSON.stringify(['examFee1stModelTest', 'examFee1stSemester', 'examFee2ndModelTest', 'examFee2ndSemester'])
+    );
+    globalThis.localStorage.setItem(
+      CUSTOM_FEE_COLUMNS_KEY,
+      JSON.stringify([
+        {
+          id: 'fee_lab_2026',
+          nameEn: 'Science Lab Fee',
+          nameBn: 'বিজ্ঞান ল্যাব ফি',
+          defaultAmount: 300,
+          dueDate: '2026-01-20',
+          lateFee: 50,
+        },
+      ])
+    );
+    globalThis.localStorage.setItem(
+      STANDARD_FEE_DEADLINES_KEY,
+      JSON.stringify({
+        examFee3rdModelTest: { dueDate: '2026-01-25', lateFee: 100 },
+        // Even if someone left a deadline on a hidden column, deleted columns never charge
+        examFee1stModelTest: { dueDate: '2026-01-05', lateFee: 50 },
+      })
+    );
+
+    // 1. Before Jan 10: neither tuition nor Jan 20/Jan 25 fees are due yet
+    expect(StorageService.getStudentDueFees(student, '2026-01-09')).toEqual([]);
+
+    // 2. On Jan 15: January Tuition (due 10th) IS due, while Jan 20 custom fee & Jan 25 exam fee are NOT due yet
+    const jan15Dues = StorageService.getStudentDueFees(student, '2026-01-15');
+    expect(jan15Dues.some((d) => d.month === 'January 2026' && d.amount === 1200)).toBe(true);
+    expect(jan15Dues.some((d) => d.id.includes('fee_lab_2026'))).toBe(false);
+    expect(jan15Dues.some((d) => d.id.includes('examFee3rdModelTest'))).toBe(false);
+
+    // 3. On Jan 20 (exact last date for Science Lab Fee): appears in Due List without late fine yet
+    const jan20Dues = StorageService.getStudentDueFees(student, '2026-01-20');
+    const labOnDueDate = jan20Dues.find((d) => d.id === `due_custom_fee_lab_2026_${student.id}`);
+    expect(labOnDueDate).toBeDefined();
+    expect(labOnDueDate?.amount).toBe(450);
+    expect(labOnDueDate?.isOverdue).toBe(false);
+
+    // 4. On Jan 26 (past both Jan 20 and Jan 25): both Science Lab Fee (450+50=500) and 3rd Model Test (700+100=800) are overdue; deleted 1st Model Test stays excluded
+    const jan26Dues = StorageService.getStudentDueFees(student, '2026-01-26');
+    const labOverdue = jan26Dues.find((d) => d.id === `due_custom_fee_lab_2026_${student.id}`);
+    const mt3Overdue = jan26Dues.find((d) => d.id === `due_std_examFee3rdModelTest_${student.id}`);
+    expect(labOverdue?.amount).toBe(500);
+    expect(labOverdue?.isOverdue).toBe(true);
+    expect(mt3Overdue?.amount).toBe(800);
+    expect(mt3Overdue?.isOverdue).toBe(true);
+    expect(jan26Dues.some((d) => d.id.includes('examFee1stModelTest'))).toBe(false);
+
+    // 5. After student pays Science Lab Fee & 3rd Model Test Fee via invoice, both disappear from Due List
+    const paidInv: FeeInvoice = {
+      id: 'inv_paid_fees',
+      invoiceNo: 'INV-2026-777',
+      studentId: student.id,
+      studentNameEn: student.nameEn,
+      studentNameBn: student.nameBn,
+      className: 'Class 10',
+      section: 'A',
+      roll: '01',
+      session: '2026',
+      feeType: 'Science Lab Fee + 3rd Model Test Fee',
+      month: '2026 Session',
+      items: [
+        { id: 'it1', headName: 'Science Lab Fee (বিজ্ঞান ল্যাব ফি)', month: '2026 Session', amount: 450 },
+        { id: 'it2', headName: '3rd Model Test Fee (3য় মডেল টেস্ট ফি)', month: '2026 Session', amount: 700 },
+      ],
+      amount: 1150,
+      discount: 0,
+      netAmount: 1150,
+      paidAmount: 1150,
+      dueAmount: 0,
+      dueDate: '2026-01-26',
+      status: 'Paid',
+    };
+    globalThis.localStorage.setItem('school_erp_invoices', JSON.stringify([paidInv]));
+
+    const afterPayDues = StorageService.getStudentDueFees(student, '2026-01-26');
+    expect(afterPayDues.some((d) => d.id.includes('fee_lab_2026'))).toBe(false);
+    expect(afterPayDues.some((d) => d.id.includes('examFee3rdModelTest'))).toBe(false);
+    // January tuition still intact in Due List
+    expect(afterPayDues.some((d) => d.month === 'January 2026')).toBe(true);
+  });
+});
+
 

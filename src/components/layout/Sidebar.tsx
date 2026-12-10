@@ -27,6 +27,7 @@ import {
   LogOut,
   X,
   FileSignature,
+  Banknote,
 } from 'lucide-react';
 
 import { isTabAuthorized } from '../../utils/permissions';
@@ -41,6 +42,7 @@ import { SupportTicketDTO } from '../../services/saasApi';
 
 interface SidebarProps {
   activeTab: string;
+  dashboardSubTab?: 'overview' | 'my_salary' | 'class_fees';
   setActiveTab: (tab: string) => void;
   isOpen: boolean;
   onClose: () => void;
@@ -53,7 +55,13 @@ interface NavItem {
   roles: string[];
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpen, onClose }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  dashboardSubTab = 'overview',
+  setActiveTab,
+  isOpen,
+  onClose,
+}) => {
   const { activeRole, currentUser, saasSession, firebaseUser, logout } = useAuth();
   const { t, language, toBnNumber } = useLanguage();
   const { schoolProfile } = useSchool();
@@ -328,7 +336,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
         <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto custom-scrollbar">
           {visibleItems.map((item, idx) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const isActive =
+              item.id === 'dashboard' && activeRole === 'teacher'
+                ? activeTab === 'dashboard' && dashboardSubTab === 'overview'
+                : activeTab === item.id;
             const isFirstHrItem =
               (item.id === 'staff' || item.id === 'staff_documents') &&
               !visibleItems.slice(0, idx).some((prev) => prev.id === 'staff' || prev.id === 'staff_documents');
@@ -341,6 +352,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
                 activeRole === 'accountant' ||
                 activeRole === 'master_admin');
             const showSupportBadge = item.id === 'support' && unreadSupportCount > 0;
+            const isMySalaryActive = activeTab === 'dashboard' && dashboardSubTab === 'my_salary';
+            const isClassFeesActive = activeTab === 'dashboard' && dashboardSubTab === 'class_fees';
             return (
               <React.Fragment key={item.id}>
                 {isFirstHrItem && (
@@ -374,6 +387,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, isOpe
                   </span>
                 )}
               </button>
+              {item.id === 'dashboard' && activeRole === 'teacher' && (
+                <>
+                  <button
+                    onClick={() => {
+                      setActiveTab('dashboard:my_salary');
+                      onClose();
+                    }}
+                    className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all ${
+                      isMySalaryActive
+                        ? 'bg-teal-600 text-white shadow-sm shadow-teal-500/20 font-semibold'
+                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <Banknote className={`w-4 h-4 shrink-0 ${isMySalaryActive ? 'text-white' : 'text-slate-400'}`} />
+                    <span className="truncate">{t('mySalary')}</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setActiveTab('dashboard:class_fees');
+                      onClose();
+                    }}
+                    className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all ${
+                      isClassFeesActive
+                        ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20 font-semibold'
+                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <Wallet className={`w-4 h-4 shrink-0 ${isClassFeesActive ? 'text-white' : 'text-slate-400'}`} />
+                    <span className="truncate">{t('classStudentFees')}</span>
+                  </button>
+                </>
+              )}
               </React.Fragment>
             );
           })}

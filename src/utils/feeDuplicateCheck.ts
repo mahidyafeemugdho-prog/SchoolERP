@@ -249,9 +249,19 @@ function matchSingleEntry(
   // Custom fee name matching
   return targetCleans.some(
     (tc) =>
+      tc === existingClean ||
       (tc.length > 3 && existingClean.includes(tc)) ||
       (existingClean.length > 3 && tc.includes(existingClean))
   );
+}
+
+export function matchesFeeHeadTitle(
+  targetTitles: string[],
+  targetPeriod: string,
+  existingTitle: string,
+  existingPeriod: string
+): boolean {
+  return matchSingleEntry(targetTitles, targetPeriod, existingTitle, existingPeriod);
 }
 
 /**

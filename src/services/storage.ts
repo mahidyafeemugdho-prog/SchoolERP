@@ -104,6 +104,12 @@ import {
 import { compareStudentsByClassAndRoll } from '../utils/studentSort';
 import { mergeHomeworkSubmissions } from '../utils/homeworkPortal';
 import { mergeMissingNctbSubjects } from '../utils/nctbSubjects';
+import {
+  collectClassFeeColumnDues,
+  getCustomFeeColumns,
+  getHiddenStandardFeeColumns,
+  getStandardFeeDeadlines,
+} from '../utils/classFeePresets';
 
 const STORAGE_KEYS = {
   SCHOOL: 'school_erp_profile',
@@ -752,6 +758,7 @@ export const StorageService = {
         roll: u.roll,
         session: u.session,
         status: u.status ?? s.status,
+        admissionType: 'old',
       };
       return nextStudent;
     });
@@ -2119,78 +2126,25 @@ export const StorageService = {
       }
     });
 
-    // 4. Custom Fee Items & Columns with Due Date (যেমন ল্যাব ফি, স্পোর্টস ফি, সেশন ফি ইত্যাদি)
+    // 4. Class-wise Standard (Exam / Session) & Custom Fee Columns with Last Date (জমার শেষ তারিখসহ শ্রেণিভিত্তিক ফি)
+    // Admission Fee and Monthly Tuition Fee keep their dedicated logic above.
     try {
-      if (!isBeforeSessionBillingStart && typeof window !== 'undefined' && window.localStorage) {
-        const customColsRaw = localStorage.getItem('school_erp_custom_class_fee_columns');
-        if (customColsRaw) {
-          const customCols: any[] = JSON.parse(customColsRaw);
-          customCols.forEach((col) => {
-            if (!col || !col.id) return;
-            // If due date is specified
-            if (col.dueDate) {
-              const colDueYear = parseInt(String(col.dueDate).slice(0, 4), 10);
-              if (Number.isFinite(studentSessionNum) && Number.isFinite(colDueYear) && colDueYear < studentSessionNum) {
-                return;
-              }
-              const isOverdue = todayStr > col.dueDate;
-              // Fee is due if today is past or on due date, or if overdue
-              if (!isOverdue && todayStr < col.dueDate) {
-                // Not reached deadline yet, but if compulsory, can still be due
-              }
-
-              // Check if student has already paid this fee
-              const colNameEn = (col.nameEn || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-              const colNameBn = (col.nameBn || '').normalize('NFC').replace(/\s+/g, '');
-
-              const hasPaid = invoices.some((inv) => {
-                const isPaid = isInvoiceSettled(inv);
-                const invTypeClean = (inv.feeType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                const invTypeBnClean = (inv.feeType || '').normalize('NFC').replace(/\s+/g, '');
-                const matchesInv =
-                  (colNameEn.length > 0 && invTypeClean.includes(colNameEn)) ||
-                  (colNameBn.length > 0 && invTypeBnClean.includes(colNameBn));
-                const matchesItem =
-                  inv.items &&
-                  inv.items.some((it) => {
-                    const itNameClean = (it.headName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                    const itNameBnClean = (it.headName || '').normalize('NFC').replace(/\s+/g, '');
-                    return (
-                      (colNameEn.length > 0 && itNameClean.includes(colNameEn)) ||
-                      (colNameBn.length > 0 && itNameBnClean.includes(colNameBn))
-                    );
-                  });
-                return isPaid && (matchesInv || matchesItem);
-              });
-
-              const alreadyInDues = dues.some((d) => {
-                const dNameClean = d.headName.toLowerCase().replace(/[^a-z0-9]/g, '');
-                const dNameBnClean = d.headName.normalize('NFC').replace(/\s+/g, '');
-                return (
-                  (colNameEn.length > 0 && dNameClean.includes(colNameEn)) ||
-                  (colNameBn.length > 0 && dNameBnClean.includes(colNameBn))
-                );
-              });
-
-              if (!hasPaid && !alreadyInDues) {
-                const amount = (classFee?.customFees && classFee.customFees[col.id] !== undefined)
-                  ? classFee.customFees[col.id]
-                  : (col.defaultAmount || 0);
-
-                if (amount > 0) {
-                  const lateFine = (isOverdue && col.lateFee) ? Number(col.lateFee) : 0;
-                  dues.push({
-                    id: `due_custom_${col.id}_${student.id}`,
-                    headName: `${col.nameBn || col.nameEn} (জমার শেষ তারিখ: ${col.dueDate})${lateFine > 0 ? ` [বিলম্ব ফি: ৳${lateFine}]` : ''}`,
-                    dueDate: col.dueDate,
-                    isOverdue: isOverdue,
-                    amount: amount + lateFine,
-                  });
-                }
-              }
-            }
-          });
-        }
+      const classColumnDues = collectClassFeeColumnDues({
+        student,
+        classFee,
+        todayStr,
+        isBeforeSessionBillingStart,
+        studentSessionNum,
+        invoices,
+        payments: studentPayments,
+        approvedOnlineRequests,
+        existingDues: dues,
+        customColumns: getCustomFeeColumns(),
+        hiddenStandardColumns: getHiddenStandardFeeColumns(),
+        standardDeadlines: getStandardFeeDeadlines(),
+      });
+      if (classColumnDues.length > 0) {
+        dues.push(...classColumnDues);
       }
     } catch {}
 
@@ -4363,6 +4317,7 @@ export const StorageService = {
       previousSchool: enq.previousSchool,
       photoUrl: photoUrl || enq.photoUrl || '',
       status: 'active',
+      admissionType: 'new',
       admissionDate: docDetails?.admissionDate?.trim() || new Date().toISOString().split('T')[0],
     };
 

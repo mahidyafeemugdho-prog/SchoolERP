@@ -2,42 +2,44 @@ import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
 import { CloudSyncService } from '../../services/cloudSync';
-import { safeSetLocalStorage } from '../../utils/storageHelper';
+import { initialClassFeeConfigs } from '../../data/initialData';
 import { ClassFeeConfig, ClassLevel } from '../../types';
 import { DigitInput } from '../common/DigitInput';
+import {
+  CustomFeeColumn,
+  StandardFeeDeadline,
+  STANDARD_FEE_COLUMN_DEFS,
+  getCustomFeeColumns,
+  saveCustomFeeColumns,
+  getHiddenStandardFeeColumns,
+  saveHiddenStandardFeeColumns,
+  getStandardFeeDeadlines,
+  saveStandardFeeDeadlines,
+  notifyClassFeesUpdated,
+} from '../../utils/classFeePresets';
 import {
   Save,
   RotateCcw,
   CheckCircle2,
-  DollarSign,
   Layers,
   Sparkles,
   Info,
   Calendar,
-  Award,
-  Wallet,
   Plus,
   Trash2,
   X,
   UserPlus,
+  Edit2,
 } from 'lucide-react';
 
 interface ClassFeeSetupTabProps {
   onConfigsUpdated?: (configs: ClassFeeConfig[]) => void;
 }
 
-export interface CustomFeeColumn {
-  id: string;
-  nameEn: string;
-  nameBn: string;
-  defaultAmount: number;
-  category?: 'activity' | 'exam' | 'session' | 'monthly' | 'one_time';
-  dueDate?: string; // Last date of fee submission (জমার শেষ তারিখ)
-  lateFee?: number; // Late fine amount after due date passes (বিলম্ব ফি)
-}
+export type { CustomFeeColumn };
 
 export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpdated }) => {
-  const { language, formatTaka, toBnNumber } = useLanguage();
+  const { language, toBnNumber } = useLanguage();
   const [configs, setConfigs] = useState<ClassFeeConfig[]>(() => {
     const list = StorageService.getClassFeeConfigs();
     return list.map((c) => ({
@@ -46,6 +48,19 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
       customFees: c.customFees ?? { computer_fee: 300 },
     }));
   });
+
+  // Custom Fee Items / Dynamic Columns State
+  const [customColumns, setCustomColumns] = useState<CustomFeeColumn[]>(() => getCustomFeeColumns());
+
+  // Hidden/Removed Standard Columns State (Allow deleting exam fee or other fee items)
+  const [hiddenStandardColumns, setHiddenStandardColumns] = useState<string[]>(() =>
+    getHiddenStandardFeeColumns()
+  );
+
+  // Deadlines (Last Date & Late Fine) for Standard Exam & Session Columns
+  const [standardDeadlines, setStandardDeadlines] = useState<Record<string, StandardFeeDeadline>>(() =>
+    getStandardFeeDeadlines()
+  );
 
   useEffect(() => {
     const handleSync = () => {
@@ -57,6 +72,9 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
           customFees: c.customFees ?? { computer_fee: 300 },
         }))
       );
+      setCustomColumns(getCustomFeeColumns());
+      setHiddenStandardColumns(getHiddenStandardFeeColumns());
+      setStandardDeadlines(getStandardFeeDeadlines());
     };
     window.addEventListener('school_cloud_data_synced', handleSync);
     window.addEventListener('school_classes_updated', handleSync);
@@ -67,26 +85,6 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
   }, []);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const [activePreset, setActivePreset] = useState<string>('custom');
-
-  // Custom Fee Items / Dynamic Columns State
-  const [customColumns, setCustomColumns] = useState<CustomFeeColumn[]>(() => {
-    try {
-      const saved = localStorage.getItem('school_erp_custom_class_fee_columns');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [
-      { id: 'computer_fee', nameEn: 'Computer Lab Fee', nameBn: 'কম্পিউটার ল্যাব ফি', defaultAmount: 300 },
-    ];
-  });
-
-  // Hidden/Removed Standard Columns State (Allow deleting exam fee or other fee items)
-  const [hiddenStandardColumns, setHiddenStandardColumns] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('school_erp_hidden_class_fee_columns');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [];
-  });
 
   const [showManageColumnsModal, setShowManageColumnsModal] = useState<boolean>(false);
 
@@ -103,6 +101,16 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
   });
   const [newFeeLateFee, setNewFeeLateFee] = useState<number>(0);
 
+  // Modal to Edit Last Date / Details for a Standard or Custom Fee Column
+  const [deadlineModalTarget, setDeadlineModalTarget] = useState<{
+    type: 'standard' | 'custom';
+    id: string;
+    nameBn: string;
+    nameEn: string;
+    dueDate: string;
+    lateFee: number;
+  } | null>(null);
+
   const [columnToDelete, setColumnToDelete] = useState<{
     type: 'standard' | 'custom';
     id: string;
@@ -110,17 +118,7 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
   } | null>(null);
   const [actionNotice, setActionNotice] = useState<string>('');
 
-  const standardFeeColumnDefs = [
-    { id: 'admissionFee', nameEn: 'Admission Fee', nameBn: 'ভর্তি ফি', color: 'teal' },
-    { id: 'tuitionFee', nameEn: 'Monthly Tuition', nameBn: 'মাসিক বেতন', color: 'blue' },
-    { id: 'examFee1stModelTest', nameEn: '1st Model Test', nameBn: '1ম মডেল টেস্ট', color: 'amber' },
-    { id: 'examFee1stSemester', nameEn: '1st Semester', nameBn: '1ম সেমিস্টার', color: 'purple' },
-    { id: 'examFee2ndModelTest', nameEn: '2nd Model Test', nameBn: '2য় মডেল টেস্ট', color: 'amber' },
-    { id: 'examFee2ndSemester', nameEn: '2nd Semester', nameBn: '2য় সেমিস্টার', color: 'indigo' },
-    { id: 'examFee3rdModelTest', nameEn: '3rd Model Test', nameBn: '3য় মডেল টেস্ট', color: 'amber' },
-    { id: 'examFee3rdSemester', nameEn: '3rd Semester', nameBn: '3য় সেমিস্টার', color: 'emerald' },
-    { id: 'sessionFee', nameEn: 'Session Charge', nameBn: 'সেশন চার্জ', color: 'slate' },
-  ];
+  const standardFeeColumnDefs = STANDARD_FEE_COLUMN_DEFS;
 
   const requestDeleteStandardColumn = (colId: string, colName: string) => {
     setColumnToDelete({
@@ -143,11 +141,9 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
     const { type, id, name } = columnToDelete;
 
     if (type === 'standard') {
-      const updatedHidden = [...hiddenStandardColumns, id];
+      const updatedHidden = Array.from(new Set([...hiddenStandardColumns, id]));
       setHiddenStandardColumns(updatedHidden);
-      try {
-        safeSetLocalStorage('school_erp_hidden_class_fee_columns', JSON.stringify(updatedHidden));
-      } catch {}
+      saveHiddenStandardFeeColumns(updatedHidden);
 
       // Also set the value to 0 across classes so it won't charge in future calculations
       const updatedConfigs = configs.map((c) => ({
@@ -158,18 +154,14 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
       StorageService.saveClassFeeConfigs(updatedConfigs);
       if (onConfigsUpdated) onConfigsUpdated(updatedConfigs);
       CloudSyncService.pushSliceToCloud('finance', true);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('school_profile_updated'));
-      }
+      notifyClassFeesUpdated();
 
       setActionNotice(language === 'bn' ? `"${name}" কলামটি শ্রেণি কাঠামো থেকে মুছে ফেলা হয়েছে!` : `Column "${name}" removed successfully!`);
     } else {
       // Custom dynamic column deletion
       const updatedCols = customColumns.filter((c) => c.id !== id);
       setCustomColumns(updatedCols);
-      try {
-        safeSetLocalStorage('school_erp_custom_class_fee_columns', JSON.stringify(updatedCols));
-      } catch {}
+      saveCustomFeeColumns(updatedCols);
 
       const updatedConfigs = configs.map((c) => {
         const current = { ...(c.customFees || {}) };
@@ -180,9 +172,7 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
       StorageService.saveClassFeeConfigs(updatedConfigs);
       if (onConfigsUpdated) onConfigsUpdated(updatedConfigs);
       CloudSyncService.pushSliceToCloud('finance', true);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('school_profile_updated'));
-      }
+      notifyClassFeesUpdated();
 
       setActionNotice(language === 'bn' ? `"${name}" ফি আইটেমটি সফলভাবে মুছে ফেলা হয়েছে!` : `Fee item "${name}" deleted successfully!`);
     }
@@ -194,12 +184,98 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
   const handleRestoreStandardColumn = (colId: string) => {
     const updated = hiddenStandardColumns.filter((id) => id !== colId);
     setHiddenStandardColumns(updated);
-    try {
-      safeSetLocalStorage('school_erp_hidden_class_fee_columns', JSON.stringify(updated));
-    } catch {}
+    saveHiddenStandardFeeColumns(updated);
+
+    // If all classes currently have 0 for this restored column, restore baseline rates from initialClassFeeConfigs
+    const allZero = configs.every((c) => Number((c as any)[colId] || 0) === 0);
+    let updatedConfigs = configs;
+    if (allZero) {
+      updatedConfigs = configs.map((c) => {
+        const init = initialClassFeeConfigs.find((ic) => ic.className === c.className);
+        const restoredVal = init ? Number((init as any)[colId] ?? 0) : 0;
+        return restoredVal > 0 ? { ...c, [colId]: restoredVal } : c;
+      });
+      setConfigs(updatedConfigs);
+      StorageService.saveClassFeeConfigs(updatedConfigs);
+    }
+
+    if (onConfigsUpdated) onConfigsUpdated(updatedConfigs);
     CloudSyncService.pushSliceToCloud('finance', true);
+    notifyClassFeesUpdated();
     setActionNotice(language === 'bn' ? 'কলাম সফলভাবে পুনরুদ্ধার করা হয়েছে!' : 'Column restored successfully!');
     setTimeout(() => setActionNotice(''), 3000);
+  };
+
+  const handleOpenStandardDeadlineModal = (colId: string) => {
+    const def = standardFeeColumnDefs.find((d) => d.id === colId);
+    if (!def || !def.supportsDeadline) return;
+    const existing = standardDeadlines[colId] || {};
+    setDeadlineModalTarget({
+      type: 'standard',
+      id: colId,
+      nameBn: def.nameBn,
+      nameEn: def.nameEn,
+      dueDate: existing.dueDate || '',
+      lateFee: existing.lateFee || 0,
+    });
+  };
+
+  const handleOpenCustomDeadlineModal = (col: CustomFeeColumn) => {
+    setDeadlineModalTarget({
+      type: 'custom',
+      id: col.id,
+      nameBn: col.nameBn,
+      nameEn: col.nameEn,
+      dueDate: col.dueDate || '',
+      lateFee: col.lateFee || 0,
+    });
+  };
+
+  const handleSaveDeadlineModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deadlineModalTarget) return;
+    const trimmedDate = deadlineModalTarget.dueDate.trim();
+    const safeLateFee = Math.max(0, Number(deadlineModalTarget.lateFee) || 0);
+
+    if (deadlineModalTarget.type === 'standard') {
+      const nextDeadlines = { ...standardDeadlines };
+      if (trimmedDate) {
+        nextDeadlines[deadlineModalTarget.id] = { dueDate: trimmedDate, lateFee: safeLateFee };
+      } else {
+        delete nextDeadlines[deadlineModalTarget.id];
+      }
+      setStandardDeadlines(nextDeadlines);
+      saveStandardFeeDeadlines(nextDeadlines);
+    } else {
+      const updatedCols = customColumns.map((col) =>
+        col.id === deadlineModalTarget.id
+          ? {
+              ...col,
+              nameBn: deadlineModalTarget.nameBn.trim() || col.nameBn,
+              nameEn: deadlineModalTarget.nameEn.trim() || col.nameEn,
+              dueDate: trimmedDate || undefined,
+              lateFee: safeLateFee,
+            }
+          : col
+      );
+      setCustomColumns(updatedCols);
+      saveCustomFeeColumns(updatedCols);
+    }
+
+    if (onConfigsUpdated) onConfigsUpdated(configs);
+    CloudSyncService.pushSliceToCloud('finance', true);
+    notifyClassFeesUpdated();
+    setDeadlineModalTarget(null);
+    setActionNotice(
+      language === 'bn'
+        ? trimmedDate
+          ? `জমার শেষ তারিখ (${trimmedDate}) সফলভাবে সংরক্ষণ করা হয়েছে!`
+          : 'শেষ তারিখ সরানো হয়েছে!'
+        : trimmedDate
+        ? `Last date (${trimmedDate}) saved successfully!`
+        : 'Last date cleared!'
+    );
+    setTimeout(() => setActionNotice(''), 3500);
   };
 
   const handleFieldChange = (
@@ -253,9 +329,7 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
 
     const updatedCols = [...customColumns, newCol];
     setCustomColumns(updatedCols);
-    try {
-      localStorage.setItem('school_erp_custom_class_fee_columns', JSON.stringify(updatedCols));
-    } catch {}
+    saveCustomFeeColumns(updatedCols);
 
     // Populate into each class's customFees
     const updatedConfigs = configs.map((c) => ({
@@ -268,6 +342,8 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
     setConfigs(updatedConfigs);
     StorageService.saveClassFeeConfigs(updatedConfigs);
     if (onConfigsUpdated) onConfigsUpdated(updatedConfigs);
+    CloudSyncService.pushSliceToCloud('finance', true);
+    notifyClassFeesUpdated();
 
     setNewFeeNameEn('');
     setNewFeeNameBn('');
@@ -281,10 +357,12 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     StorageService.saveClassFeeConfigs(configs);
-    try {
-      localStorage.setItem('school_erp_custom_class_fee_columns', JSON.stringify(customColumns));
-    } catch {}
+    saveCustomFeeColumns(customColumns);
+    saveHiddenStandardFeeColumns(hiddenStandardColumns);
+    saveStandardFeeDeadlines(standardDeadlines);
     if (onConfigsUpdated) onConfigsUpdated(configs);
+    CloudSyncService.pushSliceToCloud('finance', true);
+    notifyClassFeesUpdated();
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 3000);
   };
@@ -483,7 +561,7 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
 
                 {/* 3. 1st Model Test */}
                 {!hiddenStandardColumns.includes('examFee1stModelTest') && (
-                  <th className="py-3 px-2 text-center text-amber-900 bg-amber-50/70 border-r border-slate-200">
+                  <th className="py-2.5 px-2 text-center text-amber-900 bg-amber-50/70 border-r border-slate-200">
                     <div className="flex items-center justify-center space-x-1">
                       <span>1st Model Test (1ম মডেল টেস্ট)</span>
                       <button
@@ -499,12 +577,28 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStandardDeadlineModal('examFee1stModelTest')}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 border transition-colors ${
+                        standardDeadlines.examFee1stModelTest?.dueDate
+                          ? 'text-amber-900 bg-amber-100 border-amber-300'
+                          : 'text-slate-500 bg-white/80 border-slate-200 hover:border-amber-300'
+                      }`}
+                    >
+                      <Calendar className="w-2.5 h-2.5" />
+                      <span>
+                        {standardDeadlines.examFee1stModelTest?.dueDate
+                          ? `শেষ তারিখ: ${standardDeadlines.examFee1stModelTest.dueDate}`
+                          : '+ শেষ তারিখ'}
+                      </span>
+                    </button>
                   </th>
                 )}
 
                 {/* 4. 1st Semester Exam */}
                 {!hiddenStandardColumns.includes('examFee1stSemester') && (
-                  <th className="py-3 px-2 text-center text-purple-900 bg-purple-50/70 border-r border-slate-200">
+                  <th className="py-2.5 px-2 text-center text-purple-900 bg-purple-50/70 border-r border-slate-200">
                     <div className="flex items-center justify-center space-x-1">
                       <span>1st Semester (1ম সেমিস্টার)</span>
                       <button
@@ -520,12 +614,28 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStandardDeadlineModal('examFee1stSemester')}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 border transition-colors ${
+                        standardDeadlines.examFee1stSemester?.dueDate
+                          ? 'text-purple-900 bg-purple-100 border-purple-300'
+                          : 'text-slate-500 bg-white/80 border-slate-200 hover:border-purple-300'
+                      }`}
+                    >
+                      <Calendar className="w-2.5 h-2.5" />
+                      <span>
+                        {standardDeadlines.examFee1stSemester?.dueDate
+                          ? `শেষ তারিখ: ${standardDeadlines.examFee1stSemester.dueDate}`
+                          : '+ শেষ তারিখ'}
+                      </span>
+                    </button>
                   </th>
                 )}
 
                 {/* 5. 2nd Model Test */}
                 {!hiddenStandardColumns.includes('examFee2ndModelTest') && (
-                  <th className="py-3 px-2 text-center text-amber-900 bg-amber-50/50 border-r border-slate-200">
+                  <th className="py-2.5 px-2 text-center text-amber-900 bg-amber-50/50 border-r border-slate-200">
                     <div className="flex items-center justify-center space-x-1">
                       <span>2nd Model Test (2য় মডেল টেস্ট)</span>
                       <button
@@ -541,12 +651,28 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStandardDeadlineModal('examFee2ndModelTest')}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 border transition-colors ${
+                        standardDeadlines.examFee2ndModelTest?.dueDate
+                          ? 'text-amber-900 bg-amber-100 border-amber-300'
+                          : 'text-slate-500 bg-white/80 border-slate-200 hover:border-amber-300'
+                      }`}
+                    >
+                      <Calendar className="w-2.5 h-2.5" />
+                      <span>
+                        {standardDeadlines.examFee2ndModelTest?.dueDate
+                          ? `শেষ তারিখ: ${standardDeadlines.examFee2ndModelTest.dueDate}`
+                          : '+ শেষ তারিখ'}
+                      </span>
+                    </button>
                   </th>
                 )}
 
                 {/* 6. 2nd Semester Exam */}
                 {!hiddenStandardColumns.includes('examFee2ndSemester') && (
-                  <th className="py-3 px-2 text-center text-indigo-900 bg-indigo-50/60 border-r border-slate-200">
+                  <th className="py-2.5 px-2 text-center text-indigo-900 bg-indigo-50/60 border-r border-slate-200">
                     <div className="flex items-center justify-center space-x-1">
                       <span>2nd Semester (2য় সেমিস্টার)</span>
                       <button
@@ -562,12 +688,28 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStandardDeadlineModal('examFee2ndSemester')}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 border transition-colors ${
+                        standardDeadlines.examFee2ndSemester?.dueDate
+                          ? 'text-indigo-900 bg-indigo-100 border-indigo-300'
+                          : 'text-slate-500 bg-white/80 border-slate-200 hover:border-indigo-300'
+                      }`}
+                    >
+                      <Calendar className="w-2.5 h-2.5" />
+                      <span>
+                        {standardDeadlines.examFee2ndSemester?.dueDate
+                          ? `শেষ তারিখ: ${standardDeadlines.examFee2ndSemester.dueDate}`
+                          : '+ শেষ তারিখ'}
+                      </span>
+                    </button>
                   </th>
                 )}
 
                 {/* 7. 3rd Model Test */}
                 {!hiddenStandardColumns.includes('examFee3rdModelTest') && (
-                  <th className="py-3 px-2 text-center text-amber-900 bg-amber-50/40 border-r border-slate-200">
+                  <th className="py-2.5 px-2 text-center text-amber-900 bg-amber-50/40 border-r border-slate-200">
                     <div className="flex items-center justify-center space-x-1">
                       <span>3rd Model Test (3য় মডেল টেস্ট)</span>
                       <button
@@ -583,12 +725,28 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStandardDeadlineModal('examFee3rdModelTest')}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 border transition-colors ${
+                        standardDeadlines.examFee3rdModelTest?.dueDate
+                          ? 'text-amber-900 bg-amber-100 border-amber-300'
+                          : 'text-slate-500 bg-white/80 border-slate-200 hover:border-amber-300'
+                      }`}
+                    >
+                      <Calendar className="w-2.5 h-2.5" />
+                      <span>
+                        {standardDeadlines.examFee3rdModelTest?.dueDate
+                          ? `শেষ তারিখ: ${standardDeadlines.examFee3rdModelTest.dueDate}`
+                          : '+ শেষ তারিখ'}
+                      </span>
+                    </button>
                   </th>
                 )}
 
                 {/* 8. 3rd Semester Exam */}
                 {!hiddenStandardColumns.includes('examFee3rdSemester') && (
-                  <th className="py-3 px-2 text-center text-emerald-900 bg-emerald-50/60 border-r border-slate-200">
+                  <th className="py-2.5 px-2 text-center text-emerald-900 bg-emerald-50/60 border-r border-slate-200">
                     <div className="flex items-center justify-center space-x-1">
                       <span>3rd Semester (3য় সেমিস্টার)</span>
                       <button
@@ -604,12 +762,28 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStandardDeadlineModal('examFee3rdSemester')}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 border transition-colors ${
+                        standardDeadlines.examFee3rdSemester?.dueDate
+                          ? 'text-emerald-900 bg-emerald-100 border-emerald-300'
+                          : 'text-slate-500 bg-white/80 border-slate-200 hover:border-emerald-300'
+                      }`}
+                    >
+                      <Calendar className="w-2.5 h-2.5" />
+                      <span>
+                        {standardDeadlines.examFee3rdSemester?.dueDate
+                          ? `শেষ তারিখ: ${standardDeadlines.examFee3rdSemester.dueDate}`
+                          : '+ শেষ তারিখ'}
+                      </span>
+                    </button>
                   </th>
                 )}
 
                 {/* 9. Session Charge */}
                 {!hiddenStandardColumns.includes('sessionFee') && (
-                  <th className="py-3 px-2 text-center text-slate-800 bg-slate-100 border-r border-slate-200">
+                  <th className="py-2.5 px-2 text-center text-slate-800 bg-slate-100 border-r border-slate-200">
                     <div className="flex items-center justify-center space-x-1">
                       <span>Session Charge (সেশন চার্জ)</span>
                       <button
@@ -625,6 +799,22 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStandardDeadlineModal('sessionFee')}
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 border transition-colors ${
+                        standardDeadlines.sessionFee?.dueDate
+                          ? 'text-slate-900 bg-slate-200 border-slate-300'
+                          : 'text-slate-500 bg-white/80 border-slate-200 hover:border-slate-400'
+                      }`}
+                    >
+                      <Calendar className="w-2.5 h-2.5" />
+                      <span>
+                        {standardDeadlines.sessionFee?.dueDate
+                          ? `শেষ তারিখ: ${standardDeadlines.sessionFee.dueDate}`
+                          : '+ শেষ তারিখ'}
+                      </span>
+                    </button>
                   </th>
                 )}
 
@@ -646,12 +836,16 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    {col.dueDate && (
-                      <div className="text-[9px] font-bold text-violet-800 bg-violet-100/90 border border-violet-200 px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1">
-                        <Calendar className="w-2.5 h-2.5 text-violet-600" />
-                        <span>শেষ তারিখ: {col.dueDate}</span>
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCustomDeadlineModal(col)}
+                      className="text-[9px] font-bold text-violet-800 bg-violet-100/90 hover:bg-violet-200 border border-violet-200 px-1.5 py-0.5 rounded mt-0.5 inline-flex items-center space-x-1 transition-colors"
+                      title={language === 'bn' ? 'শেষ তারিখ বা নাম পরিবর্তন করুন' : 'Edit name or due date'}
+                    >
+                      <Calendar className="w-2.5 h-2.5 text-violet-600" />
+                      <span>{col.dueDate ? `শেষ তারিখ: ${col.dueDate}` : '+ শেষ তারিখ'}</span>
+                      <Edit2 className="w-2.5 h-2.5 text-violet-600" />
+                    </button>
                   </th>
                 ))}
               </tr>
@@ -1107,9 +1301,23 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                   type="button"
                   onClick={() => {
                     setHiddenStandardColumns([]);
-                    try {
-                      localStorage.removeItem('school_erp_hidden_class_fee_columns');
-                    } catch {}
+                    saveHiddenStandardFeeColumns([]);
+                    const restoredConfigs = configs.map((c) => {
+                      const init = initialClassFeeConfigs.find((ic) => ic.className === c.className);
+                      if (!init) return c;
+                      const next: any = { ...c };
+                      standardFeeColumnDefs.forEach((def) => {
+                        if (def.id !== 'admissionFee' && def.id !== 'tuitionFee' && Number(next[def.id] || 0) === 0) {
+                          next[def.id] = Number((init as any)[def.id] ?? 0);
+                        }
+                      });
+                      return next;
+                    });
+                    setConfigs(restoredConfigs);
+                    StorageService.saveClassFeeConfigs(restoredConfigs);
+                    if (onConfigsUpdated) onConfigsUpdated(restoredConfigs);
+                    CloudSyncService.pushSliceToCloud('finance', true);
+                    notifyClassFeesUpdated();
                     setActionNotice(language === 'bn' ? 'সব স্ট্যান্ডার্ড কলাম পুনরায় দৃশ্যমান করা হয়েছে!' : 'All standard columns restored!');
                     setTimeout(() => setActionNotice(''), 3000);
                   }}
@@ -1126,6 +1334,134 @@ export const ClassFeeSetupTab: React.FC<ClassFeeSetupTabProps> = ({ onConfigsUpd
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Set/Edit Last Date & Late Fine for Class Fee Column */}
+      {deadlineModalTarget && (
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden text-xs">
+            <div className="p-4 bg-amber-600 text-white flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <Calendar className="w-4 h-4" />
+                <h3 className="font-bold text-sm">
+                  {language === 'bn' ? 'ফি জমার শেষ তারিখ নির্ধারণ' : 'Configure Fee Last Date'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeadlineModalTarget(null)}
+                className="p-1 text-amber-100 hover:text-white rounded-lg hover:bg-amber-700 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDeadlineModal} className="p-5 space-y-4">
+              {deadlineModalTarget.type === 'custom' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      {language === 'bn' ? 'নাম (বাংলায়)' : 'Name (Bangla)'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={deadlineModalTarget.nameBn}
+                      onChange={(e) =>
+                        setDeadlineModalTarget({ ...deadlineModalTarget, nameBn: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      {language === 'bn' ? 'নাম (ইংরেজিতে)' : 'Name (English)'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={deadlineModalTarget.nameEn}
+                      onChange={(e) =>
+                        setDeadlineModalTarget({ ...deadlineModalTarget, nameEn: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 font-medium"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800">
+                  {deadlineModalTarget.nameBn} ({deadlineModalTarget.nameEn})
+                </div>
+              )}
+
+              <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5">
+                <label className="block font-bold text-amber-950">
+                  {language === 'bn' ? 'জমার শেষ তারিখ (Last Date)' : 'Last Date of Payment'}
+                </label>
+                <input
+                  type="date"
+                  value={deadlineModalTarget.dueDate}
+                  onChange={(e) =>
+                    setDeadlineModalTarget({ ...deadlineModalTarget, dueDate: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-amber-300 rounded-lg focus:ring-2 focus:ring-amber-500 bg-white font-mono font-bold text-slate-800"
+                />
+                <p className="text-[10px] text-amber-800">
+                  {language === 'bn'
+                    ? 'এই তারিখের মধ্যে ফি পরিশোধ না করলে শিক্ষার্থীর বকেয়া তালিকায় (Due List) স্বয়ংক্রিয়ভাবে যুক্ত হবে।'
+                    : 'Students who do not pay by this last date will automatically appear in the Due List.'}
+                </p>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {language === 'bn' ? 'বিলম্ব ফি / জরিমানা (৳ - ঐচ্ছিক)' : 'Late Fee / Fine (৳ - Optional)'}
+                </label>
+                <DigitInput
+                  min={0}
+                  emptyWhenZero
+                  placeholder="0"
+                  value={deadlineModalTarget.lateFee || ''}
+                  onValueChange={(val) =>
+                    setDeadlineModalTarget({ ...deadlineModalTarget, lateFee: val })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 font-medium"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-2">
+                {deadlineModalTarget.dueDate ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeadlineModalTarget({ ...deadlineModalTarget, dueDate: '', lateFee: 0 })
+                    }
+                    className="text-rose-600 hover:text-rose-800 font-bold"
+                  >
+                    {language === 'bn' ? 'শেষ তারিখ সরান' : 'Clear Last Date'}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeadlineModalTarget(null)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-colors"
+                  >
+                    {language === 'bn' ? 'বাতিল' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold transition-colors"
+                  >
+                    {language === 'bn' ? 'সংরক্ষণ করুন' : 'Save'}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

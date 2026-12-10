@@ -24,12 +24,30 @@ import {
   CheckCircle2,
   RotateCcw,
   Pin,
+  Banknote,
+  Wallet,
+  Users,
+  Lock,
 } from 'lucide-react';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
+import {
+  TeacherClassFeesSection,
+  TeacherMySalarySection,
+} from './TeacherFinanceSections';
+import {
+  buildClassTeacherFeeSummary,
+  buildTeacherYearlySalaryReport,
+  getClassTeacherAssignedClasses,
+} from '../../utils/teacherFinanceHelper';
+import { formatMonthLabel, getCurrentYearMonth } from '../../utils/payrollCalculator';
+
+export type TeacherDashboardSubTab = 'overview' | 'my_salary' | 'class_fees';
 
 interface TeacherDedicatedDashboardProps {
   onNavigate: (tab: string) => void;
+  initialSubTab?: TeacherDashboardSubTab;
+  jumpNonce?: number;
 }
 
 const WEEKDAY_NAMES: string[] = [
@@ -52,10 +70,19 @@ const WEEKDAY_BN: Record<string, string> = {
   Saturday: 'শনিবার',
 };
 
-export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps> = ({ onNavigate }) => {
+export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps> = ({
+  onNavigate,
+  initialSubTab = 'overview',
+  jumpNonce,
+}) => {
   const { currentUser } = useAuth();
-  const { language, toBnNumber } = useLanguage();
+  const { language, toBnNumber, formatTaka } = useLanguage();
   const [, setSyncTick] = useState<number>(0);
+  const [activeSubTab, setActiveSubTab] = useState<TeacherDashboardSubTab>(initialSubTab);
+
+  useEffect(() => {
+    setActiveSubTab(initialSubTab);
+  }, [initialSubTab, jumpNonce]);
 
   useEffect(() => {
     const refresh = () => setSyncTick((n) => n + 1);
@@ -76,6 +103,7 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
 
   const todayStr = useMemo(() => toLocalDateStr(), []);
   const currentMonthStr = todayStr.slice(0, 7);
+  const currentYm = getCurrentYearMonth();
   const todayDayName = WEEKDAY_NAMES[new Date().getDay()] || 'Sunday';
 
   const staffList = StorageService.getStaff();
@@ -90,6 +118,9 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
   const homeworkList = StorageService.getHomework();
   const homeworkSubmissions = StorageService.getHomeworkSubmissions();
   const notices = StorageService.getNotices();
+  const salaryPayments = StorageService.getStaffSalaries();
+  const payments = StorageService.getPayments();
+  const classes = StorageService.getClasses();
   const isSaturdayOff = StorageService.isSaturdayOff();
   const todayHoliday = StorageService.isDateHoliday(todayStr);
 
@@ -160,6 +191,33 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
     () => resolveTeacherStaffProfile(currentUser, staffList),
     [currentUser, staffList]
   );
+
+  const assignedClasses = useMemo(
+    () => getClassTeacherAssignedClasses(teacherStaff, classes),
+    [teacherStaff, classes]
+  );
+
+  const salaryReport = useMemo(
+    () => buildTeacherYearlySalaryReport(teacherStaff, currentYm.slice(0, 4), salaryPayments, currentYm),
+    [teacherStaff, currentYm, salaryPayments]
+  );
+
+  const classFeeSummary = useMemo(
+    () =>
+      buildClassTeacherFeeSummary({
+        staff: teacherStaff,
+        students,
+        payments,
+        getDueFees: (st) => StorageService.getStudentDueFees(st),
+        classes,
+      }),
+    [teacherStaff, students, payments, classes]
+  );
+
+  const selectSubTab = (tab: TeacherDashboardSubTab) => {
+    setActiveSubTab(tab);
+    onNavigate(tab === 'overview' ? 'dashboard:overview' : `dashboard:${tab}`);
+  };
 
   // Today's student attendance summary
   const todayStudentAtt = attendance.filter(
@@ -359,6 +417,25 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
       icon: BarChart3,
       accent: 'text-slate-700 bg-slate-100',
     },
+    {
+      id: 'dashboard:my_salary',
+      label: language === 'bn' ? 'আমার বেতন' : 'My Salary',
+      sub: language === 'bn' ? 'বেতন, পরিশোধ ও বকেয়া' : 'Personal salary & payslips',
+      icon: Banknote,
+      accent: 'text-teal-700 bg-teal-50',
+    },
+    {
+      id: 'dashboard:class_fees',
+      label: language === 'bn' ? 'শ্রেণির ফি হিসাব' : 'Class Student Fees',
+      sub:
+        assignedClasses.length > 0
+          ? `${assignedClasses.join(', ')}`
+          : language === 'bn'
+          ? 'শ্রেণি শিক্ষক ভিউ'
+          : 'Class teacher ledger',
+      icon: Wallet,
+      accent: 'text-blue-700 bg-blue-50',
+    },
   ];
 
   return (
@@ -424,6 +501,76 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
           </button>
         </div>
       </div>
+
+      {/* Sub-navigation Tabs: Overview | My Salary | Class Student Fees */}
+      <div className="flex flex-wrap items-center gap-2 bg-white rounded-2xl border border-slate-200 p-2">
+        <button
+          type="button"
+          onClick={() => selectSubTab('overview')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeSubTab === 'overview'
+              ? 'bg-slate-900 text-white'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Grid className="w-3.5 h-3.5" />
+          <span>{language === 'bn' ? 'শিক্ষক ড্যাশবোর্ড' : 'Overview'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectSubTab('my_salary')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeSubTab === 'my_salary'
+              ? 'bg-teal-700 text-white'
+              : 'text-slate-700 hover:bg-teal-50 hover:text-teal-800'
+          }`}
+        >
+          <Banknote className="w-3.5 h-3.5" />
+          <span>{language === 'bn' ? 'আমার বেতনের হিসাব' : 'My Salary'}</span>
+          <Lock className="w-3 h-3 opacity-75" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectSubTab('class_fees')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeSubTab === 'class_fees'
+              ? 'bg-blue-600 text-white'
+              : 'text-slate-700 hover:bg-blue-50 hover:text-blue-800'
+          }`}
+        >
+          <Wallet className="w-3.5 h-3.5" />
+          <span>{language === 'bn' ? 'আমার শ্রেণির ফি হিসাব' : 'Class Student Fees'}</span>
+          {assignedClasses.length > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                activeSubTab === 'class_fees'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-blue-100 text-blue-800'
+              }`}
+            >
+              {assignedClasses.join(', ')}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeSubTab === 'my_salary' && (
+        <TeacherMySalarySection teacherStaff={teacherStaff} salaryPayments={salaryPayments} />
+      )}
+
+      {activeSubTab === 'class_fees' && (
+        <TeacherClassFeesSection
+          teacherStaff={teacherStaff}
+          students={students}
+          payments={payments}
+          classes={classes}
+        />
+      )}
+
+      {activeSubTab === 'overview' && (
+      <>
 
       {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -512,6 +659,81 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
               ? `রিভিউ বাকি ${toBnNumber(pendingReviewCount)} টি · ${toBnNumber(exams.length)} টি পরীক্ষা`
               : `${pendingReviewCount} pending reviews · ${exams.length} active exams`}
           </div>
+        </button>
+      </div>
+
+      {/* Private Salary & Class Teacher Fee Summary Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <button
+          type="button"
+          onClick={() => selectSubTab('my_salary')}
+          className="bg-white rounded-2xl border border-slate-200 hover:border-teal-300 p-4 text-left transition-colors flex items-center justify-between gap-4"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+              <Banknote className="w-4 h-4 text-teal-600 shrink-0" />
+              <span>
+                {language === 'bn'
+                  ? `আমার বেতন (${formatMonthLabel(currentYm, 'bn')})`
+                  : `My Salary (${formatMonthLabel(currentYm, 'en')})`}
+              </span>
+            </div>
+            <div className="mt-2 text-xl font-bold text-slate-900 font-mono tabular-nums">
+              {salaryReport ? formatTaka(salaryReport.salaryStructure.netMonthlyPayable) : '—'}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
+              {salaryReport
+                ? language === 'bn'
+                  ? `চলতি মাস পরিশোধ: ${formatTaka(salaryReport.currentMonthSummary.paidAmount)} · বকেয়া: ${formatTaka(salaryReport.currentMonthSummary.dueAmount)}`
+                  : `Paid this month: ${formatTaka(salaryReport.currentMonthSummary.paidAmount)} · Due: ${formatTaka(salaryReport.currentMonthSummary.dueAmount)}`
+                : language === 'bn'
+                ? 'স্টাফ প্রোফাইল লিংক প্রয়োজন'
+                : 'Staff profile link required'}
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-bold shrink-0">
+            <span>{language === 'bn' ? 'বেতন দেখুন' : 'View Salary'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectSubTab('class_fees')}
+          className="bg-white rounded-2xl border border-slate-200 hover:border-blue-300 p-4 text-left transition-colors flex items-center justify-between gap-4"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+              <Users className="w-4 h-4 text-blue-600 shrink-0" />
+              <span className="truncate">
+                {assignedClasses.length > 0
+                  ? language === 'bn'
+                    ? `শ্রেণির ফি হিসাব (${assignedClasses.join(', ')})`
+                    : `Class Fee Ledger (${assignedClasses.join(', ')})`
+                  : language === 'bn'
+                  ? 'শ্রেণির ফি হিসাব (Class Teacher)'
+                  : 'Class Student Fee Ledger'}
+              </span>
+            </div>
+            <div className="mt-2 text-xl font-bold text-slate-900 font-mono tabular-nums">
+              {assignedClasses.length > 0
+                ? formatTaka(classFeeSummary.totals.totalAssessed)
+                : '—'}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
+              {assignedClasses.length > 0
+                ? language === 'bn'
+                  ? `পরিশোধ: ${formatTaka(classFeeSummary.totals.totalPaid)} · বকেয়া: ${formatTaka(classFeeSummary.totals.totalDue)} (${toBnNumber(classFeeSummary.totals.studentCount)} জন)`
+                  : `Paid: ${formatTaka(classFeeSummary.totals.totalPaid)} · Due: ${formatTaka(classFeeSummary.totals.totalDue)} (${classFeeSummary.totals.studentCount} students)`
+                : language === 'bn'
+                ? 'শুধুমাত্র নির্ধারিত শ্রেণি শিক্ষকের জন্য'
+                : 'Available when assigned as Class Teacher'}
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold shrink-0">
+            <span>{language === 'bn' ? 'ফি হিসাব' : 'View Fees'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </span>
         </button>
       </div>
 
@@ -901,6 +1123,8 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };

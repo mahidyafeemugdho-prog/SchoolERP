@@ -42,7 +42,10 @@ import { SuperAdminStaffRBAC } from './SuperAdminStaffRBAC';
 import { isTabAuthorized } from '../../utils/permissions';
 import { WebsiteMessagesModal } from '../auth/WebsiteMessagesModal';
 import { StudentDedicatedDashboard } from './StudentDedicatedDashboard';
-import { TeacherDedicatedDashboard } from './TeacherDedicatedDashboard';
+import {
+  TeacherDedicatedDashboard,
+  TeacherDashboardSubTab,
+} from './TeacherDedicatedDashboard';
 import { SuperAdminDraftApprovals } from './SuperAdminDraftApprovals';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
@@ -50,9 +53,15 @@ import { buildDashboardClassCounts } from '../../utils/academicClasses';
 
 interface DashboardViewProps {
   onNavigate: (tab: string) => void;
+  teacherInitialSubTab?: TeacherDashboardSubTab;
+  teacherJumpNonce?: number;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  onNavigate,
+  teacherInitialSubTab,
+  teacherJumpNonce,
+}) => {
   const { activeRole, currentUser } = useAuth();
   const { t, language, formatTaka, toBnNumber } = useLanguage();
 
@@ -76,7 +85,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
 
   // Dedicated Teacher Workspace Dashboard
   if (activeRole === 'teacher') {
-    return <TeacherDedicatedDashboard onNavigate={onNavigate} />;
+    return (
+      <TeacherDedicatedDashboard
+        onNavigate={onNavigate}
+        initialSubTab={teacherInitialSubTab}
+        jumpNonce={teacherJumpNonce}
+      />
+    );
   }
 
   const students = StorageService.getStudents();

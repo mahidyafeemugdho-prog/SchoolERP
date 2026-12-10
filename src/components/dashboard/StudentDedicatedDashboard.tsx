@@ -901,7 +901,11 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
       setMfsSettings(StorageService.getMfsSettings());
     };
     window.addEventListener('school_cloud_data_synced', handleSync);
-    return () => window.removeEventListener('school_cloud_data_synced', handleSync);
+    window.addEventListener('school_class_fees_updated', handleSync);
+    return () => {
+      window.removeEventListener('school_cloud_data_synced', handleSync);
+      window.removeEventListener('school_class_fees_updated', handleSync);
+    };
   }, []);
 
   const studentPayments = useMemo(() => {
@@ -3053,51 +3057,65 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                         </td>
                       </tr>
                     ) : (
-                      studentMarks.map((m) => {
-                        const matchedSub = findSubjectForMark(allSubjects, m, student.className);
-                        const breakdown = getMarksheetRowBreakdown(m, matchedSub);
-                        const isOpt = isStudentOptionalSubject(student, matchedSub);
-                        return (
-                          <tr key={m.id} className="hover:bg-slate-50">
-                            <td className="py-2.5 px-3 font-bold text-slate-900">
-                              <span>{matchedSub?.nameBn || m.subjectName}</span>
-                              {isOpt && (
-                                <span className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold">
-                                  ৪র্থ বিষয়
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center text-slate-700">
-                              {breakdown.hasWritten ? toBnNumber(breakdown.written) : '—'}
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center text-slate-700">
-                              {breakdown.hasMcq ? toBnNumber(breakdown.mcq) : '—'}
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center text-slate-700">
-                              {breakdown.hasPractical ? toBnNumber(breakdown.practical) : '—'}
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center font-bold text-slate-900">
-                              {toBnNumber(breakdown.total)}
-                            </td>
-                            <td className="py-2.5 px-2.5 text-center">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-black ${
-                                  m.grade === 'A+' || m.grade === 'A'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : m.grade === 'F'
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-blue-100 text-blue-800'
-                                }`}
-                              >
-                                {m.grade}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-center font-mono font-bold text-indigo-700">
-                              {m.gpa.toFixed(2)}
-                            </td>
-                          </tr>
+                      (() => {
+                        const firstOptIdx = studentMarks.findIndex((entry) =>
+                          isStudentOptionalSubject(student, findSubjectForMark(allSubjects, entry, student.className))
                         );
-                      })
+                        return studentMarks.map((m, idx) => {
+                          const matchedSub = findSubjectForMark(allSubjects, m, student.className);
+                          const breakdown = getMarksheetRowBreakdown(m, matchedSub);
+                          const isOpt = isStudentOptionalSubject(student, matchedSub);
+                          return (
+                            <React.Fragment key={m.id}>
+                              {idx === firstOptIdx && (
+                                <tr className="bg-amber-50 border-y border-amber-300">
+                                  <td colSpan={7} className="py-1.5 px-3 text-[11px] font-bold text-amber-800">
+                                    চতুর্থ / ঐচ্ছিক বিষয় (4th / Additional Subject — GP ২.০০ এর অতিরিক্ত যোগ হবে)
+                                  </td>
+                                </tr>
+                              )}
+                              <tr className="hover:bg-slate-50">
+                                <td className="py-2.5 px-3 font-bold text-slate-900">
+                                  <span>{matchedSub?.nameBn || m.subjectName}</span>
+                                  {isOpt && (
+                                    <span className="ml-1.5 px-1.5 py-0.5 bg-amber-50 text-amber-800 border border-amber-300 rounded text-[9px] font-bold">
+                                      ৪র্থ বিষয়
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-center text-slate-700">
+                                  {breakdown.hasWritten ? toBnNumber(breakdown.written) : '—'}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-center text-slate-700">
+                                  {breakdown.hasMcq ? toBnNumber(breakdown.mcq) : '—'}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-center text-slate-700">
+                                  {breakdown.hasPractical ? toBnNumber(breakdown.practical) : '—'}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-center font-bold text-slate-900">
+                                  {toBnNumber(breakdown.total)}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-center">
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                      m.grade === 'A+' || m.grade === 'A'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : m.grade === 'F'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-blue-100 text-blue-800'
+                                    }`}
+                                  >
+                                    {m.grade}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-mono font-bold text-indigo-700">
+                                  {m.gpa.toFixed(2)}
+                                </td>
+                              </tr>
+                            </React.Fragment>
+                          );
+                        });
+                      })()
                     )}
                   </tbody>
                   {studentMarks.length > 0 && (() => {

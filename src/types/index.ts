@@ -160,6 +160,7 @@ export interface Student {
   photoUrl?: string;
   medicalNotes?: string;
   status: 'active' | 'transferred' | 'graduated' | 'inactive';
+  admissionType?: 'new' | 'old';
   admissionDate: string;
   email?: string;
   username?: string;

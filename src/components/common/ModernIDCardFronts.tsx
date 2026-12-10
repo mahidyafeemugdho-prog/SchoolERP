@@ -16,7 +16,11 @@ export type IDCardTheme =
   | 'executive_royal'
   | 'classic_academic'
   | 'modern_emerald'
-  | 'amber_charcoal';
+  | 'amber_charcoal'
+  | 'forest_gold'
+  | 'violet_obsidian'
+  | 'ocean_sky'
+  | 'terracotta_slate';
 
 export const ID_CARD_THEME_OPTIONS: Array<{
   id: IDCardTheme;
@@ -47,6 +51,30 @@ export const ID_CARD_THEME_OPTIONS: Array<{
     labelBn: '4. অ্যাম্বার চারকোল',
     labelEn: '4. Amber Charcoal',
     activeClass: 'bg-[#D97706] text-white shadow-xs',
+  },
+  {
+    id: 'forest_gold',
+    labelBn: '5. এমারেল্ড গোল্ড',
+    labelEn: '5. Emerald Gold',
+    activeClass: 'bg-[#065F46] text-white shadow-xs',
+  },
+  {
+    id: 'violet_obsidian',
+    labelBn: '6. ভায়োলেট সিলভার',
+    labelEn: '6. Violet Silver',
+    activeClass: 'bg-[#5B21B6] text-white shadow-xs',
+  },
+  {
+    id: 'ocean_sky',
+    labelBn: '7. ওশান সায়ান',
+    labelEn: '7. Ocean Cyan',
+    activeClass: 'bg-[#0369A1] text-white shadow-xs',
+  },
+  {
+    id: 'terracotta_slate',
+    labelBn: '8. কপার মেরুন',
+    labelEn: '8. Copper Maroon',
+    activeClass: 'bg-[#9A3412] text-white shadow-xs',
   },
 ];
 
@@ -348,6 +376,109 @@ const StudentFrontArtwork: React.FC<{ theme: IDCardTheme }> = ({ theme }) => {
     );
   }
 
+  if (theme === 'forest_gold') {
+    // Design 5 (Emerald & Gold smooth S-wave banner + soft mint backdrop + curved bottom arc)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#F0FDF4" />
+        <path
+          d="M0,0 L320,0 L320,96 C235,126 115,68 0,112 Z"
+          fill="#064E3B"
+        />
+        <path
+          d="M0,112 C115,68 235,126 320,96 L320,104 C235,134 115,76 0,120 Z"
+          fill="#D97706"
+        />
+        <circle cx="278" cy="22" r="28" fill="#047857" opacity="0.45" />
+        <path
+          d="M0,468 C110,452 210,484 320,466 L320,500 L0,500 Z"
+          fill="#064E3B"
+        />
+        <path
+          d="M0,465 C110,449 210,481 320,463 L320,467 C210,485 110,453 0,469 Z"
+          fill="#F59E0B"
+        />
+      </svg>
+    );
+  }
+
+  if (theme === 'violet_obsidian') {
+    // Design 6 (Violet & Obsidian left vertical accent ribbon + diamond faceted header)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#FAF5FF" />
+        <rect x="0" y="0" width="12" height="500" fill="#5B21B6" />
+        <rect x="12" y="0" width="3" height="500" fill="#C4B5FD" />
+        <polygon points="0,0 320,0 320,86 160,108 0,86" fill="#2E1065" />
+        <polygon points="160,108 320,86 320,98 160,118 0,98 0,86" fill="#7C3AED" />
+        <rect x="0" y="472" width="320" height="28" fill="#2E1065" />
+        <rect x="12" y="470" width="308" height="2.5" fill="#A78BFA" />
+      </svg>
+    );
+  }
+
+  if (theme === 'ocean_sky') {
+    // Design 7 (Ocean Cerulean & Bright Cyan circular dome header + sky rings)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#FFFFFF" />
+        <ellipse cx="160" cy="30" rx="220" ry="96" fill="#075985" />
+        <ellipse cx="160" cy="30" rx="220" ry="102" fill="none" stroke="#06B6D4" strokeWidth="5" />
+        <circle cx="288" cy="148" r="34" fill="#E0F2FE" opacity="0.7" />
+        <circle cx="32" cy="410" r="42" fill="#ECFEFF" opacity="0.85" />
+        <rect x="0" y="473" width="320" height="27" fill="#075985" />
+        <rect x="0" y="469" width="320" height="4" fill="#06B6D4" />
+      </svg>
+    );
+  }
+
+  if (theme === 'terracotta_slate') {
+    // Design 8 (Copper & Burgundy heritage architectural border + notched crest header)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#FFFBF5" />
+        <rect
+          x="7"
+          y="7"
+          width="306"
+          height="486"
+          rx="12"
+          fill="none"
+          stroke="#C2410C"
+          strokeWidth="1.2"
+          opacity="0.4"
+        />
+        <path d="M0,0 L320,0 L320,84 L182,84 L160,104 L138,84 L0,84 Z" fill="#4A151B" />
+        <path
+          d="M0,84 L138,84 L160,104 L182,84 L320,84 L320,89 L184,89 L160,111 L136,89 L0,89 Z"
+          fill="#EA580C"
+        />
+        <rect x="0" y="472" width="320" height="28" fill="#4A151B" />
+        <rect x="0" y="469" width="320" height="3" fill="#EA580C" />
+      </svg>
+    );
+  }
+
   // classic_academic — Design 2 (Royal Indigo header + bokeh + Gold stripe)
   return (
     <svg
@@ -420,6 +551,46 @@ export const ModernStudentIDCardFront: React.FC<ModernStudentIDCardFrontProps> =
           photoBg: '#FEF3C7',
           footerBg: true,
           footerText: 'STUDENT ID CARD',
+        }
+      : theme === 'forest_gold'
+      ? {
+          accent: '#D97706',
+          nameColor: '#064E3B',
+          shape: 'circle' as const,
+          photoBorder: '#065F46',
+          photoBg: '#D1FAE5',
+          footerBg: true,
+          footerText: 'STUDENT IDENTITY CARD',
+        }
+      : theme === 'violet_obsidian'
+      ? {
+          accent: '#7C3AED',
+          nameColor: '#3B0764',
+          shape: 'rounded' as const,
+          photoBorder: '#6D28D9',
+          photoBg: '#EDE9FE',
+          footerBg: true,
+          footerText: 'STUDENT IDENTITY CARD',
+        }
+      : theme === 'ocean_sky'
+      ? {
+          accent: '#06B6D4',
+          nameColor: '#075985',
+          shape: 'circle' as const,
+          photoBorder: '#0284C7',
+          photoBg: '#E0F2FE',
+          footerBg: true,
+          footerText: 'STUDENT ID CARD',
+        }
+      : theme === 'terracotta_slate'
+      ? {
+          accent: '#EA580C',
+          nameColor: '#4A151B',
+          shape: 'hexagon' as const,
+          photoBorder: '#C2410C',
+          photoBg: '#FFEDD5',
+          footerBg: true,
+          footerText: 'STUDENT IDENTITY CARD',
         }
       : {
           accent: '#D99B26',
@@ -632,6 +803,14 @@ export const ModernStudentIDCardBack: React.FC<ModernStudentIDCardBackProps> = (
       ? { primary: '#0F1B3D', accent: '#C81E68' }
       : theme === 'amber_charcoal'
       ? { primary: '#1F242D', accent: '#E5891C' }
+      : theme === 'forest_gold'
+      ? { primary: '#064E3B', accent: '#D97706' }
+      : theme === 'violet_obsidian'
+      ? { primary: '#2E1065', accent: '#7C3AED' }
+      : theme === 'ocean_sky'
+      ? { primary: '#075985', accent: '#06B6D4' }
+      : theme === 'terracotta_slate'
+      ? { primary: '#4A151B', accent: '#EA580C' }
       : { primary: '#1E2678', accent: '#D99B26' };
 
   const issueDate = formatCardDate(student.admissionDate, '01/01/2026');
@@ -821,6 +1000,107 @@ const TeacherFrontArtwork: React.FC<{ theme: IDCardTheme }> = ({ theme }) => {
     );
   }
 
+  if (theme === 'forest_gold') {
+    // Design 5 (Emerald & Gold smooth wave top + vertical mint accent + arched bottom)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#F0FDF4" />
+        <path
+          d="M0,0 L320,0 L320,94 C220,124 100,66 0,108 Z"
+          fill="#064E3B"
+        />
+        <path
+          d="M0,108 C100,66 220,124 320,94 L320,102 C220,132 100,74 0,116 Z"
+          fill="#D97706"
+        />
+        <path
+          d="M0,468 C110,452 210,484 320,466 L320,500 L0,500 Z"
+          fill="#064E3B"
+        />
+        <path
+          d="M0,465 C110,449 210,481 320,463 L320,467 C210,485 110,453 0,469 Z"
+          fill="#F59E0B"
+        />
+      </svg>
+    );
+  }
+
+  if (theme === 'violet_obsidian') {
+    // Design 6 (Violet & Obsidian left spine + geometric crystal header)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#FAF5FF" />
+        <rect x="0" y="0" width="12" height="500" fill="#5B21B6" />
+        <rect x="12" y="0" width="3" height="500" fill="#C4B5FD" />
+        <polygon points="0,0 320,0 320,86 160,108 0,86" fill="#2E1065" />
+        <polygon points="160,108 320,86 320,98 160,118 0,98 0,86" fill="#7C3AED" />
+        <rect x="0" y="472" width="320" height="28" fill="#2E1065" />
+        <rect x="12" y="470" width="308" height="2.5" fill="#A78BFA" />
+      </svg>
+    );
+  }
+
+  if (theme === 'ocean_sky') {
+    // Design 7 (Ocean Cerulean dome header + Cyan accent rings)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#FFFFFF" />
+        <ellipse cx="160" cy="30" rx="220" ry="96" fill="#075985" />
+        <ellipse cx="160" cy="30" rx="220" ry="102" fill="none" stroke="#06B6D4" strokeWidth="5" />
+        <circle cx="288" cy="148" r="34" fill="#E0F2FE" opacity="0.7" />
+        <rect x="0" y="473" width="320" height="27" fill="#075985" />
+        <rect x="0" y="469" width="320" height="4" fill="#06B6D4" />
+      </svg>
+    );
+  }
+
+  if (theme === 'terracotta_slate') {
+    // Design 8 (Copper & Burgundy heritage border + notched crest header)
+    return (
+      <svg
+        viewBox="0 0 320 500"
+        className="absolute inset-0 w-full h-full pointer-events-none select-none"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <rect width="320" height="500" fill="#FFFBF5" />
+        <rect
+          x="7"
+          y="7"
+          width="306"
+          height="486"
+          rx="12"
+          fill="none"
+          stroke="#C2410C"
+          strokeWidth="1.2"
+          opacity="0.4"
+        />
+        <path d="M0,0 L320,0 L320,84 L182,84 L160,104 L138,84 L0,84 Z" fill="#4A151B" />
+        <path
+          d="M0,84 L138,84 L160,104 L182,84 L320,84 L320,89 L184,89 L160,111 L136,89 L0,89 Z"
+          fill="#EA580C"
+        />
+        <rect x="0" y="472" width="320" height="28" fill="#4A151B" />
+        <rect x="0" y="469" width="320" height="3" fill="#EA580C" />
+      </svg>
+    );
+  }
+
   // classic_academic — Design 2 (Midnight Navy with Blue & Gold accent pills)
   return (
     <svg
@@ -908,6 +1188,46 @@ export const ModernTeacherIDCardFront: React.FC<ModernTeacherIDCardFrontProps> =
           photoBorder: '#D98A2B',
           photoBg: '#FEF3C7',
           footerText: 'FACULTY ID CARD',
+        }
+      : theme === 'forest_gold'
+      ? {
+          headerDark: true,
+          primary: '#064E3B',
+          accent: '#D97706',
+          shape: 'circle' as const,
+          photoBorder: '#065F46',
+          photoBg: '#D1FAE5',
+          footerText: 'FACULTY & STAFF ID CARD',
+        }
+      : theme === 'violet_obsidian'
+      ? {
+          headerDark: true,
+          primary: '#2E1065',
+          accent: '#7C3AED',
+          shape: 'rounded' as const,
+          photoBorder: '#6D28D9',
+          photoBg: '#EDE9FE',
+          footerText: 'FACULTY IDENTITY CARD',
+        }
+      : theme === 'ocean_sky'
+      ? {
+          headerDark: true,
+          primary: '#075985',
+          accent: '#06B6D4',
+          shape: 'circle' as const,
+          photoBorder: '#0284C7',
+          photoBg: '#E0F2FE',
+          footerText: 'FACULTY ID CARD',
+        }
+      : theme === 'terracotta_slate'
+      ? {
+          headerDark: true,
+          primary: '#4A151B',
+          accent: '#EA580C',
+          shape: 'hexagon' as const,
+          photoBorder: '#C2410C',
+          photoBg: '#FFEDD5',
+          footerText: 'FACULTY & STAFF ID CARD',
         }
       : {
           headerDark: true,
@@ -1101,7 +1421,11 @@ export const ModernTeacherIDCardBack: React.FC<ModernTeacherIDCardBackProps> = (
     StorageService.generateStaffQRData(member)
   );
 
-  const isDarkBack = theme === 'modern_emerald' || theme === 'amber_charcoal';
+  const isDarkBack =
+    theme === 'modern_emerald' ||
+    theme === 'amber_charcoal' ||
+    theme === 'forest_gold' ||
+    theme === 'violet_obsidian';
   const palette =
     theme === 'executive_royal'
       ? { primary: '#8B1220', secondary: '#0F2744' }
@@ -1109,6 +1433,14 @@ export const ModernTeacherIDCardBack: React.FC<ModernTeacherIDCardBackProps> = (
       ? { primary: '#0F6A73', secondary: '#F47280' }
       : theme === 'amber_charcoal'
       ? { primary: '#0B2447', secondary: '#D98A2B' }
+      : theme === 'forest_gold'
+      ? { primary: '#064E3B', secondary: '#D97706' }
+      : theme === 'violet_obsidian'
+      ? { primary: '#2E1065', secondary: '#A78BFA' }
+      : theme === 'ocean_sky'
+      ? { primary: '#075985', secondary: '#06B6D4' }
+      : theme === 'terracotta_slate'
+      ? { primary: '#4A151B', secondary: '#EA580C' }
       : { primary: '#0C2348', secondary: '#3B82F6' };
 
   const permanentAddr =

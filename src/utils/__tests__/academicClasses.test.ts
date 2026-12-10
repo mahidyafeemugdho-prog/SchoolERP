@@ -285,5 +285,48 @@ describe('academicClasses helper', () => {
     );
     expect(customSorted.map((s) => s.id)).toEqual(['sub_ban', 'sub_agr', 'sub_hmt', 'sub_phy']);
   });
+
+  it('never duplicates an optional/4th subject even when a legacy duplicate exists without isOptional', () => {
+    const class10WithLegacyDup: Subject[] = [
+      { id: 'sub_10_ban', code: '101', nameEn: 'Bangla 1st Paper', nameBn: 'বাংলা ১ম পত্র', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 70 },
+      { id: 'sub_10_phy', code: '136', nameEn: 'Physics', nameBn: 'পদার্থবিজ্ঞান', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50 },
+      // Legacy custom 151 Home Science without isOptional flag
+      { id: 'sub_legacy_151', code: '151', nameEn: 'Home Science', nameBn: 'গার্হস্থ্য বিজ্ঞান', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50 },
+      // NCTB 151 Home Science with isOptional: true
+      { id: 'sub_10_hom', code: '151', nameEn: 'Home Science', nameBn: 'গার্হস্থ্য বিজ্ঞান', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, isOptional: true },
+      { id: 'sub_10_agr', code: '134', nameEn: 'Agriculture Studies', nameBn: 'কৃষিশিক্ষা', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, isOptional: true },
+    ];
+
+    const profileA = sortSubjectsWithOptionalLast(
+      { optionalSubjectId: 'sub_10_hom' },
+      getSubjectsForStudentProfile(
+        { className: 'Class 10', group: 'Science', religion: 'Islam', optionalSubjectId: 'sub_10_hom' },
+        class10WithLegacyDup
+      )
+    );
+    expect(profileA.map((s) => s.code)).toEqual(['101', '136', '151']);
+    expect(profileA.filter((s) => s.code === '151')).toHaveLength(1);
+    expect(profileA[2].id).toBe('sub_10_hom');
+
+    const profileB = sortSubjectsWithOptionalLast(
+      { optionalSubjectId: 'sub_legacy_151' },
+      getSubjectsForStudentProfile(
+        { className: 'Class 10', group: 'Science', religion: 'Islam', optionalSubjectId: 'sub_legacy_151' },
+        class10WithLegacyDup
+      )
+    );
+    expect(profileB.map((s) => s.code)).toEqual(['101', '136', '151']);
+    expect(profileB.filter((s) => s.code === '151')).toHaveLength(1);
+    expect(profileB[2].id).toBe('sub_legacy_151');
+
+    // Even if passed directly to sortSubjectsWithOptionalLast without filtering first,
+    // the duplicate compulsory copy of 151 Home Science is stripped
+    const directSorted = sortSubjectsWithOptionalLast(
+      { optionalSubjectId: 'sub_10_hom' },
+      class10WithLegacyDup
+    );
+    expect(directSorted.filter((s) => s.code === '151')).toHaveLength(1);
+    expect(directSorted[directSorted.length - 1].id).toBe('sub_10_hom');
+  });
 });
 

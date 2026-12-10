@@ -10,6 +10,7 @@ import { HeroLoginView } from './components/auth/HeroLoginView';
 // Modules & Views
 import { MasterAdminPortal } from './components/master/MasterAdminPortal';
 import { DashboardView } from './components/dashboard/DashboardView';
+import { TeacherDashboardSubTab } from './components/dashboard/TeacherDedicatedDashboard';
 import { StudentDedicatedDashboard } from './components/dashboard/StudentDedicatedDashboard';
 import { StudentsView } from './components/students/StudentsView';
 import { StaffView } from './components/staff/StaffView';
@@ -67,6 +68,9 @@ function AppContent() {
     return 'dashboard';
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [dashboardInitialSubTab, setDashboardInitialSubTab] =
+    useState<TeacherDashboardSubTab>('overview');
+  const [dashboardJumpNonce, setDashboardJumpNonce] = useState<number>(0);
   const [feesInitialSubTab, setFeesInitialSubTab] = useState<FeesSubTab>('counter');
   const [feesJumpNonce, setFeesJumpNonce] = useState<number>(0);
   const [attendanceInitialSubTab, setAttendanceInitialSubTab] = useState<AttendanceSubTab>('daily');
@@ -137,6 +141,7 @@ function AppContent() {
     }
 
     if (roleChanged) {
+      setDashboardInitialSubTab('overview');
       if (activeRole === 'master_admin') {
         setActiveTab('master_portal');
       } else if (activeTab === 'master_portal') {
@@ -195,6 +200,16 @@ function AppContent() {
   // Close sidebar on tab change on mobile (supports colon deep-links like 'fees:online_approvals', 'attendance:my_attendance', etc.)
   const handleNavigate = (tab: string) => {
     const [baseTab, subTab] = tab.split(':');
+
+    if (baseTab === 'dashboard') {
+      const nextSub: TeacherDashboardSubTab =
+        subTab === 'my_salary' || subTab === 'class_fees' ? subTab : 'overview';
+      setDashboardInitialSubTab(nextSub);
+      setDashboardJumpNonce((n) => n + 1);
+      setActiveTab('dashboard');
+      setSidebarOpen(false);
+      return;
+    }
 
     if (baseTab === 'fees') {
       if (subTab === 'online_approvals') {
@@ -520,7 +535,13 @@ function AppContent() {
       case 'master_portal':
         return <MasterAdminPortal />;
       case 'dashboard':
-        return <DashboardView onNavigate={handleNavigate} />;
+        return (
+          <DashboardView
+            onNavigate={handleNavigate}
+            teacherInitialSubTab={dashboardInitialSubTab}
+            teacherJumpNonce={dashboardJumpNonce}
+          />
+        );
       case 'students':
         return <StudentsView onPrintCertificate={() => handleNavigate('certificates')} />;
       case 'staff':
@@ -566,7 +587,13 @@ function AppContent() {
       case 'support':
         return <SupportTeamView />;
       default:
-        return <DashboardView onNavigate={handleNavigate} />;
+        return (
+          <DashboardView
+            onNavigate={handleNavigate}
+            teacherInitialSubTab={dashboardInitialSubTab}
+            teacherJumpNonce={dashboardJumpNonce}
+          />
+        );
     }
   };
 
@@ -576,6 +603,7 @@ function AppContent() {
         {/* Sidebar Navigation */}
         <Sidebar
           activeTab={activeTab}
+          dashboardSubTab={dashboardInitialSubTab}
           setActiveTab={handleNavigate}
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}

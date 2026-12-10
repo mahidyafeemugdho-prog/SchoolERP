@@ -1403,15 +1403,15 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
 
               {/* Toolbars: Template Switcher & Side Switcher */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                {/* 3 Template Themes Selector */}
-                <div className="flex items-center space-x-1 p-0.5 bg-slate-100 rounded-lg border border-slate-200 text-xs">
-                  <span className="text-[10px] font-bold text-slate-500 px-1.5">থিম:</span>
+                {/* 8 Template Themes Selector */}
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200 text-xs">
+                  <span className="text-[10px] font-bold text-slate-500 px-1.5 whitespace-nowrap">থিম:</span>
                   {ID_CARD_THEME_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => setIdCardTemplate(opt.id)}
-                      className={`px-2.5 py-1 rounded font-bold text-xs transition-colors ${
+                      className={`px-2.5 py-1 rounded font-bold text-xs transition-colors whitespace-nowrap shrink-0 ${
                         idCardTemplate === opt.id
                           ? opt.activeClass
                           : 'text-slate-600 hover:text-slate-900 bg-white/70'

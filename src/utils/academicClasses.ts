@@ -245,25 +245,67 @@ export function isStudentOptionalSubject(
   return Boolean(subject.isOptional);
 }
 
+function areSameClassSubject(a: Pick<Subject, 'id' | 'className' | 'code' | 'nameEn' | 'nameBn'>, b: Pick<Subject, 'id' | 'className' | 'code' | 'nameEn' | 'nameBn'>): boolean {
+  if (a.id && b.id && a.id === b.id) return true;
+  const clsA = (a.className || '').trim().toLowerCase();
+  const clsB = (b.className || '').trim().toLowerCase();
+  if (clsA && clsB && clsA !== clsB) return false;
+
+  const codeA = (a.code || '').trim().toLowerCase();
+  const codeB = (b.code || '').trim().toLowerCase();
+  if (codeA && codeB && codeA !== '-' && codeA !== 'n/a' && codeA === codeB) {
+    return true;
+  }
+
+  const enA = (a.nameEn || '').trim().toLowerCase();
+  const enB = (b.nameEn || '').trim().toLowerCase();
+  if (enA && enB && enA === enB) {
+    return true;
+  }
+
+  const bnA = (a.nameBn || '').trim().toLowerCase();
+  const bnB = (b.nameBn || '').trim().toLowerCase();
+  if (bnA && bnB && bnA === bnB) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Places optional/4th subject(s) at the very bottom of a student's marksheet subject list,
- * preserving the original relative order of compulsory subjects and optional subjects.
+ * preserving the original relative order of compulsory subjects and optional subjects,
+ * and removing any duplicate compulsory copy of an optional/4th subject.
  */
 export function sortSubjectsWithOptionalLast(
   student: Pick<Student, 'optionalSubjectId'> | null | undefined,
   subjectsList: Subject[]
 ): Subject[] {
-  if (!Array.isArray(subjectsList) || subjectsList.length <= 1) return subjectsList || [];
+  if (!Array.isArray(subjectsList) || subjectsList.length === 0) return [];
   const compulsory: Subject[] = [];
   const optional: Subject[] = [];
+
   for (const sub of subjectsList) {
     if (isStudentOptionalSubject(student, sub)) {
-      optional.push(sub);
+      if (!optional.some((existing) => areSameClassSubject(existing, sub))) {
+        optional.push(sub);
+      }
     } else {
       compulsory.push(sub);
     }
   }
-  return [...compulsory, ...optional];
+
+  const dedupedCompulsory: Subject[] = [];
+  for (const sub of compulsory) {
+    if (optional.some((opt) => areSameClassSubject(opt, sub))) {
+      continue;
+    }
+    if (!dedupedCompulsory.some((existing) => areSameClassSubject(existing, sub))) {
+      dedupedCompulsory.push(sub);
+    }
+  }
+
+  return [...dedupedCompulsory, ...optional];
 }
 
 /**
@@ -283,9 +325,13 @@ export function getSubjectsForStudentProfile(
     ? classHasGroups(student.className, academicClasses)
     : ['Class 9', 'Class 10'].includes(student.className);
   const chosenOptionalId = (student.optionalSubjectId || '').trim();
+  const chosenOptionalSub = chosenOptionalId
+    ? allClassSubjects.find((s) => s.id === chosenOptionalId)
+    : undefined;
+  const optionalPoolSubs = allClassSubjects.filter((s) => Boolean(s.isOptional));
   const hasMultiReligions = hasMultipleReligionSubjects(allClassSubjects);
 
-  return allClassSubjects.filter((sub) => {
+  const filtered = allClassSubjects.filter((sub) => {
     if (!isSubjectMatchingStudentReligion(sub, student.religion, hasMultiReligions)) {
       return false;
     }
@@ -293,9 +339,37 @@ export function getSubjectsForStudentProfile(
       return true;
     }
     if (chosenOptionalId && sub.id === chosenOptionalId) return true;
+    if (chosenOptionalId && chosenOptionalSub && areSameClassSubject(sub, chosenOptionalSub)) {
+      return false;
+    }
     if (chosenOptionalId && sub.isOptional && sub.id !== chosenOptionalId) return false;
+    if (
+      chosenOptionalId &&
+      optionalPoolSubs.some((optSub) => optSub.id !== chosenOptionalId && areSameClassSubject(sub, optSub))
+    ) {
+      return false;
+    }
     return doesAcademicGroupMatch(sub.group, student.group || 'Science');
   });
+
+  // Deduplicate any duplicate subject definitions in the same class, keeping the highest-priority entry
+  const deduped: Subject[] = [];
+  for (const sub of filtered) {
+    const existingIdx = deduped.findIndex((item) => areSameClassSubject(item, sub));
+    if (existingIdx === -1) {
+      deduped.push(sub);
+    } else {
+      const existing = deduped[existingIdx];
+      const existingIsChosen = Boolean(chosenOptionalId && existing.id === chosenOptionalId);
+      const subIsChosen = Boolean(chosenOptionalId && sub.id === chosenOptionalId);
+      if (subIsChosen && !existingIsChosen) {
+        deduped[existingIdx] = sub;
+      } else if (!existingIsChosen && sub.isOptional && !existing.isOptional) {
+        deduped[existingIdx] = sub;
+      }
+    }
+  }
+  return deduped;
 }
 
 function doesRoutineItemMatchCatalogSubject(item: ExamScheduleItem, sub: Subject): boolean {

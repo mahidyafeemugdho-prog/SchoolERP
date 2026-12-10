@@ -342,10 +342,16 @@ describe('marksheetLocale & bulk merit helpers', () => {
 
     const banglaIdx = html.indexOf('Bangla 1st &amp; 2nd Paper');
     const englishIdx = html.indexOf('English 1st &amp; 2nd Paper');
+    const dividerIdx = html.indexOf('4th / Additional Subject (GP above 2.00 is added as bonus)');
     const agrIdx = html.indexOf('Agriculture Studies');
     expect(banglaIdx).toBeGreaterThan(-1);
     expect(englishIdx).toBeGreaterThan(banglaIdx);
-    expect(agrIdx).toBeGreaterThan(englishIdx);
+    expect(dividerIdx).toBeGreaterThan(englishIdx);
+    expect(agrIdx).toBeGreaterThan(dividerIdx);
+
+    const biTexts = getMarksheetTexts('bilingual', mockExam, '2026');
+    expect(biTexts.optionalSectionHeading).toContain('চতুর্থ / ঐচ্ছিক বিষয়');
+    expect(biTexts.optionalSectionHeading).toContain('GP ২.০০ এর অতিরিক্ত যোগ হবে');
   });
 });
 

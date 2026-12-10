@@ -38,6 +38,14 @@ import {
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
 import { findDuplicatePaidFee } from '../../utils/feeDuplicateCheck';
+import {
+  buildClassFeePresetItems,
+  CLASS_FEES_UPDATED_EVENT,
+  getCustomFeeColumns,
+  getHiddenStandardFeeColumns,
+  getStandardFeeDeadlines,
+  isNewAdmissionStudent,
+} from '../../utils/classFeePresets';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { buildPrincipalSignatureHtml } from '../../utils/signatureHelper';
 import { canEditOrDeleteInvoice } from '../../utils/permissions';
@@ -122,21 +130,6 @@ const MONTH_NAMES_BN: Record<string, string> = {
   November: 'নভেম্বর',
   December: 'ডিসেম্বর',
 };
-
-// Preset standard fee heads for quick adding
-const QUICK_PRESETS = [
-  { id: 'tuition', nameEn: 'Monthly Tuition Fee', nameBn: 'মাসিক বেতন', defaultAmount: 800, icon: BookOpen },
-  { id: 'session', nameEn: 'Session Charge', nameBn: 'বাৎসরিক সেশন ফি', defaultAmount: 3000, icon: Building },
-  { id: 'exam_mt1', nameEn: '1st Model Test Fee', nameBn: '1ম মডেল টেস্ট ফি', defaultAmount: 300, icon: Award },
-  { id: 'exam_sem1', nameEn: '1st Semester Exam Fee', nameBn: '1ম সেমিস্টার পরীক্ষা ফি', defaultAmount: 400, icon: Award },
-  { id: 'exam_mt2', nameEn: '2nd Model Test Fee', nameBn: '2য় মডেল টেস্ট ফি', defaultAmount: 300, icon: Award },
-  { id: 'exam_sem2', nameEn: '2nd Semester Exam Fee', nameBn: '2য় সেমিস্টার পরীক্ষা ফি', defaultAmount: 400, icon: Award },
-  { id: 'exam_mt3', nameEn: '3rd Model Test Fee', nameBn: '3য় মডেল টেস্ট ফি', defaultAmount: 300, icon: Award },
-  { id: 'exam_sem3', nameEn: '3rd Semester Exam Fee', nameBn: '3য় সেমিস্টার পরীক্ষা ফি', defaultAmount: 500, icon: Award },
-  { id: 'transport', nameEn: 'Transport Bus Fee', nameBn: 'পরিবহন বাস ফি', defaultAmount: 1500, icon: Bus },
-  { id: 'tour', nameEn: 'Educational Study Tour', nameBn: 'শিক্ষা সফর ফি', defaultAmount: 1500, icon: Sparkles },
-  { id: 'sports', nameEn: 'Sports & Cultural Fee', nameBn: 'ক্রীড়া ও সাংস্কৃতিক ফি', defaultAmount: 500, icon: Sparkles },
-];
 
 const EXPENSE_CATEGORIES = [
   'Electricity & Utilities',
@@ -238,14 +231,22 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     const handleClassesUpdated = () => {
       setAcademicClasses(StorageService.getClasses());
       setClassFeeConfigs(StorageService.getClassFeeConfigs());
+      setSyncTick((n) => n + 1);
+    };
+    const handleClassFeesUpdated = () => {
+      const updated = StorageService.getClassFeeConfigs();
+      setClassFeeConfigs(updated);
+      setSyncTick((n) => n + 1);
     };
     window.addEventListener('school_cloud_data_synced', handleSync);
     window.addEventListener('school_income_vouchers_updated', handleIncomeVoucherUpdate);
     window.addEventListener('school_classes_updated', handleClassesUpdated);
+    window.addEventListener(CLASS_FEES_UPDATED_EVENT, handleClassFeesUpdated);
     return () => {
       window.removeEventListener('school_cloud_data_synced', handleSync);
       window.removeEventListener('school_income_vouchers_updated', handleIncomeVoucherUpdate);
       window.removeEventListener('school_classes_updated', handleClassesUpdated);
+      window.removeEventListener(CLASS_FEES_UPDATED_EVENT, handleClassFeesUpdated);
     };
   }, []);
   const [onlineStatusFilter, setOnlineStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -1132,6 +1133,14 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     }
   }, [selectedStudent?.id, selectedStudent?.className, selectedStudent?.session]);
 
+  useEffect(() => {
+    if (!selectedStudent) return;
+    const matched = classFeeConfigs.find((c) => c.className === selectedStudent.className);
+    if (matched) {
+      setMonthlyTuitionRate(matched.tuitionFee);
+    }
+  }, [classFeeConfigs, selectedStudent?.className]);
+
   // Search filtered students for Counter selection
   const searchedStudents = useMemo(() => {
     return students.filter((s) => {
@@ -1210,48 +1219,43 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     executeToggleMonth(month);
   };
 
-  // Dynamic presets that reflect current student's class, admission fee, custom fees, and transport
+  // Dynamic presets that reflect current student's class, admission fee, custom fees, hidden columns, and transport
   const dynamicPresets = useMemo(() => {
-    if (!selectedStudent) return QUICK_PRESETS;
-    const classFee = StorageService.getClassFee(selectedStudent.className);
-    const transport = StorageService.getStudentTransportByStudentId(selectedStudent.id);
+    const hiddenCols = getHiddenStandardFeeColumns();
+    const customCols = getCustomFeeColumns();
+    const standardDeadlines = getStandardFeeDeadlines();
+    const iconById: Record<string, any> = {
+      admission: UserPlus,
+      tuition: BookOpen,
+      session: Building,
+      transport: Bus,
+      tour: Sparkles,
+      sports: Sparkles,
+    };
 
-    // Read custom fee columns configured
-    let customCols: { id: string; nameEn: string; nameBn: string; defaultAmount: number }[] = [];
-    try {
-      const saved = localStorage.getItem('school_erp_custom_class_fee_columns');
-      if (saved) customCols = JSON.parse(saved);
-    } catch {}
+    const targetClassFee = selectedStudent
+      ? classFeeConfigs.find((c) => c.className === selectedStudent.className) ||
+        StorageService.getClassFee(selectedStudent.className)
+      : classFeeConfigs[0] || StorageService.getClassFee('Class 10');
 
-    const baseList = [
-      { id: 'admission', nameEn: 'Admission Fee', nameBn: 'নতুন ভর্তি ফি', defaultAmount: classFee.admissionFee ?? 1500, icon: UserPlus },
-      { id: 'tuition', nameEn: 'Monthly Tuition Fee', nameBn: 'মাসিক বেতন', defaultAmount: classFee.tuitionFee, icon: BookOpen },
-      { id: 'session', nameEn: 'Session Charge', nameBn: 'বাৎসরিক সেশন ফি', defaultAmount: classFee.sessionFee, icon: Building },
-      { id: 'exam_mt1', nameEn: '1st Model Test Fee', nameBn: '1ম মডেল টেস্ট ফি', defaultAmount: classFee.examFee1stModelTest ?? classFee.examFee1stTest ?? 250, icon: Award },
-      { id: 'exam_sem1', nameEn: '1st Semester Exam Fee', nameBn: '1ম সেমিস্টার পরীক্ষা ফি', defaultAmount: classFee.examFee1stSemester ?? classFee.examFeeHalfYearly ?? 350, icon: Award },
-      { id: 'exam_mt2', nameEn: '2nd Model Test Fee', nameBn: '2য় মডেল টেস্ট ফি', defaultAmount: classFee.examFee2ndModelTest ?? classFee.examFeeModelTest ?? 250, icon: Award },
-      { id: 'exam_sem2', nameEn: '2nd Semester Exam Fee', nameBn: '2য় সেমিস্টার পরীক্ষা ফি', defaultAmount: classFee.examFee2ndSemester ?? classFee.examFeeHalfYearly ?? 350, icon: Award },
-      { id: 'exam_mt3', nameEn: '3rd Model Test Fee', nameBn: '3য় মডেল টেস্ট ফি', defaultAmount: classFee.examFee3rdModelTest ?? classFee.examFeeModelTest ?? 250, icon: Award },
-      { id: 'exam_sem3', nameEn: '3rd Semester Exam Fee', nameBn: '3য় সেমিস্টার পরীক্ষা ফি', defaultAmount: classFee.examFee3rdSemester ?? classFee.examFeeAnnual ?? 400, icon: Award },
-      { id: 'transport', nameEn: 'Transport Bus Fee', nameBn: 'পরিবহন বাস ফি', defaultAmount: transport ? transport.monthlyFare : 1500, icon: Bus },
-      { id: 'tour', nameEn: 'Educational Study Tour', nameBn: 'শিক্ষা সফর ফি', defaultAmount: 1500, icon: Sparkles },
-      { id: 'sports', nameEn: 'Sports & Cultural Fee', nameBn: 'ক্রীড়া ও সাংস্কৃতিক ফি', defaultAmount: 500, icon: Sparkles },
-    ];
+    const transport = selectedStudent
+      ? StorageService.getStudentTransportByStudentId(selectedStudent.id)
+      : null;
 
-    // Add any custom defined fee columns
-    customCols.forEach((col) => {
-      const amt = classFee.customFees?.[col.id] ?? col.defaultAmount;
-      baseList.push({
-        id: `custom_${col.id}`,
-        nameEn: col.nameEn,
-        nameBn: col.nameBn,
-        defaultAmount: amt,
-        icon: Tag,
-      });
-    });
+    const isNewAdmission = isNewAdmissionStudent(selectedStudent, academicYear);
 
-    return baseList;
-  }, [selectedStudent]);
+    return buildClassFeePresetItems({
+      classFee: targetClassFee,
+      hiddenStandardColumns: hiddenCols,
+      customColumns: customCols,
+      transport,
+      standardDeadlines,
+      isNewAdmission,
+    }).map((item) => ({
+      ...item,
+      icon: item.sourceType === 'custom' ? Tag : iconById[item.id] || Award,
+    }));
+  }, [selectedStudent, classFeeConfigs, syncTick, activeTab, academicYear]);
 
   const executeAddPreset = (preset: typeof dynamicPresets[0]) => {
     const newItem: FeeItem = {
@@ -2817,15 +2821,30 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                           <span className="capitalize text-slate-300">{selectedStudent.shift}</span>
                         </div>
 
-                        {/* Class 9 & 10 Group Badge */}
-                        {(selectedStudent.className === 'Class 9' || selectedStudent.className === 'Class 10') && (
-                          <div className="pt-0.5">
+                        {/* Class 9 & 10 Group + New/Old Admission Type Badges */}
+                        <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
+                          {(selectedStudent.className === 'Class 9' || selectedStudent.className === 'Class 10') && (
                             <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-400 text-slate-950 shadow-2xs">
                               <Award className="w-3 h-3 mr-1 text-slate-950" />
                               <span>{formatGroupName(selectedStudent.group, language)}</span>
                             </span>
-                          </div>
-                        )}
+                          )}
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              isNewAdmissionStudent(selectedStudent, academicYear)
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                                : 'bg-slate-700/80 text-slate-200 border-slate-500/50'
+                            }`}
+                          >
+                            {isNewAdmissionStudent(selectedStudent, academicYear)
+                              ? language === 'bn'
+                                ? 'নতুন ভর্তি'
+                                : 'New Admission'
+                              : language === 'bn'
+                              ? 'পুরাতন শিক্ষার্থী'
+                              : 'Old Student'}
+                          </span>
+                        </div>
 
                         {/* Transport User Badge */}
                         {selectedStudentTransport && (
@@ -4177,6 +4196,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
         <ClassFeeSetupTab
           onConfigsUpdated={(newConfigs) => {
             setClassFeeConfigs(newConfigs);
+            setSyncTick((n) => n + 1);
             if (selectedStudent) {
               const currentClassConfig = newConfigs.find((c) => c.className === selectedStudent.className);
               if (currentClassConfig) {

@@ -303,9 +303,9 @@ export const StudentIDCardsTab: React.FC = () => {
           </button>
         </div>
 
-        {/* Template Selector (3 Customizable Professional Templates) */}
-        <div className="flex items-center space-x-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
-          <span className="text-[11px] font-bold text-slate-700 px-2 flex items-center space-x-1">
+        {/* Template Selector (8 Customizable Professional Templates) */}
+        <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
+          <span className="text-[11px] font-bold text-slate-700 px-2 flex items-center space-x-1 whitespace-nowrap">
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
             <span>কালার থিম:</span>
           </span>
@@ -314,7 +314,7 @@ export const StudentIDCardsTab: React.FC = () => {
               key={opt.id}
               type="button"
               onClick={() => setCardTemplate(opt.id)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
                 cardTemplate === opt.id
                   ? opt.activeClass
                   : 'text-slate-600 hover:text-slate-900 bg-white/70'
