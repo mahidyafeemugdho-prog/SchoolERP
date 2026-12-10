@@ -282,6 +282,12 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onNavigate }) =
               title={
                 syncInfo.isSyncing
                   ? (language === 'bn' ? 'ক্লাউড ডেটাবেজের সাথে সিঙ্ক হচ্ছে...' : 'Syncing to cloud...')
+                  : syncInfo.quotaExceeded
+                  ? (language === 'bn'
+                      ? 'ফায়ারবেস ফ্রি-টিয়ার দৈনিক রাইট কোটা শেষ হয়েছে (পুনরায় চেষ্টা করতে ক্লিক করুন)'
+                      : 'Firestore daily write quota exceeded (click to retry sync)')
+                  : syncInfo.error
+                  ? `${syncInfo.error}`
                   : `${language === 'bn' ? 'ক্লাউড ডেটাবেজ সক্রিয় (Live)' : 'Cloud Database Live'} • ${syncInfo.tenantId || ''} • ${
                       syncInfo.lastSyncedAt
                         ? new Date(syncInfo.lastSyncedAt).toLocaleTimeString()
@@ -291,18 +297,26 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onNavigate }) =
               className={`flex items-center space-x-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all shrink-0 ${
                 syncInfo.isSyncing
                   ? 'bg-amber-50 border-amber-300 text-amber-800'
-                  : syncInfo.error
+                  : syncInfo.error || syncInfo.quotaExceeded
                   ? 'bg-rose-50 border-rose-300 text-rose-800'
                   : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
               }`}
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 text-emerald-600 shrink-0 ${
-                  syncInfo.isSyncing ? 'animate-spin text-amber-600' : ''
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  syncInfo.isSyncing
+                    ? 'animate-spin text-amber-600'
+                    : syncInfo.error || syncInfo.quotaExceeded
+                    ? 'text-rose-600'
+                    : 'text-emerald-600'
                 }`}
               />
               <span className="hidden xl:inline whitespace-nowrap">
-                {syncInfo.isSyncing ? 'সিঙ্ক হচ্ছে...' : 'ক্লাউড সিঙ্ক'}
+                {syncInfo.isSyncing
+                  ? (language === 'bn' ? 'সিঙ্ক হচ্ছে...' : 'Syncing...')
+                  : syncInfo.quotaExceeded
+                  ? (language === 'bn' ? 'কোটা সীমা শেষ' : 'Quota Limit')
+                  : (language === 'bn' ? 'ক্লাউড সিঙ্ক' : 'Cloud Sync')}
               </span>
             </button>
 

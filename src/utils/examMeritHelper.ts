@@ -1,5 +1,7 @@
 import { MarksEntry, Student, Subject } from '../types';
-import { calculateTotalGPA } from './grading';
+import { calculateExamResultFromSubjects } from './grading';
+import { isStudentOptionalSubject } from './academicClasses';
+import { getMarksheetRowBreakdown } from './marksheetBreakdown';
 import { compareStudentsByRoll } from './studentSort';
 
 export interface SingleExamMeritInput {
@@ -98,9 +100,7 @@ export function computeSingleExamStudentMeritRank({
     const relevantSubs = getSubjectsForStudent(std, classSubjects);
     let totalObtained = 0;
     let totalFullMarks = 0;
-    const gpas: number[] = [];
-    let hasFail = false;
-    let failedCount = 0;
+    const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
     let subjectsWithMarksCount = 0;
 
     for (const sub of relevantSubs) {
@@ -109,15 +109,17 @@ export function computeSingleExamStudentMeritRank({
         totalFullMarks += sub.fullMarks;
         subjectsWithMarksCount++;
         totalObtained += m.total;
-        gpas.push(m.gpa);
-        if (m.grade === 'F') {
-          hasFail = true;
-          failedCount++;
-        }
+        gpaItems.push({
+          gpa: m.gpa,
+          isFail: m.grade === 'F',
+          isOptional: isStudentOptionalSubject(std, sub),
+        });
       }
     }
 
-    const res = calculateTotalGPA(gpas, hasFail);
+    const res = calculateExamResultFromSubjects(gpaItems);
+    const hasFail = res.hasCompulsoryFail;
+    const failedCount = res.failedCompulsoryCount;
     const isPassed = subjectsWithMarksCount > 0 && !hasFail && res.status === 'PASSED' && res.overallGrade !== 'F';
 
     return {
@@ -201,9 +203,7 @@ export function computeClassExamMeritMap({
     const relevantSubs = getSubjectsForStudent(std, classSubjects);
     let totalObtained = 0;
     let totalFullMarks = 0;
-    const gpas: number[] = [];
-    let hasFail = false;
-    let failedCount = 0;
+    const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
     let subjectsWithMarksCount = 0;
 
     for (const sub of relevantSubs) {
@@ -212,15 +212,17 @@ export function computeClassExamMeritMap({
         totalFullMarks += sub.fullMarks;
         subjectsWithMarksCount++;
         totalObtained += m.total;
-        gpas.push(m.gpa);
-        if (m.grade === 'F') {
-          hasFail = true;
-          failedCount++;
-        }
+        gpaItems.push({
+          gpa: m.gpa,
+          isFail: m.grade === 'F',
+          isOptional: isStudentOptionalSubject(std, sub),
+        });
       }
     }
 
-    const res = calculateTotalGPA(gpas, hasFail);
+    const res = calculateExamResultFromSubjects(gpaItems);
+    const hasFail = res.hasCompulsoryFail;
+    const failedCount = res.failedCompulsoryCount;
     const isPassed = subjectsWithMarksCount > 0 && !hasFail && res.status === 'PASSED' && res.overallGrade !== 'F';
 
     return {
@@ -288,3 +290,42 @@ export function computeClassExamMeritMap({
 
   return resultMap;
 }
+
+export interface HighestMarksInput {
+  classStudents: Student[];
+  classSubjects: Subject[];
+  getStudentMarkForSubject: (studentId: string, subjectId: string) => MarksEntry | undefined;
+}
+
+/**
+ * Computes the highest total mark obtained per subject across all students in `classStudents`
+ * for the active exam. Subjects without any entered marks are omitted from the returned record.
+ */
+export function computeHighestMarksBySubject({
+  classStudents,
+  classSubjects,
+  getStudentMarkForSubject,
+}: HighestMarksInput): Record<string, number> {
+  const highestBySubject: Record<string, number> = {};
+  if (!Array.isArray(classStudents) || classStudents.length === 0 || !Array.isArray(classSubjects)) {
+    return highestBySubject;
+  }
+
+  for (const sub of classSubjects) {
+    let maxTotal: number | undefined;
+    for (const std of classStudents) {
+      const m = getStudentMarkForSubject(std.id, sub.id);
+      if (!m) continue;
+      const rowTotal = getMarksheetRowBreakdown(m, sub).total;
+      if (maxTotal === undefined || rowTotal > maxTotal) {
+        maxTotal = rowTotal;
+      }
+    }
+    if (maxTotal !== undefined) {
+      highestBySubject[sub.id] = maxTotal;
+    }
+  }
+
+  return highestBySubject;
+}
+

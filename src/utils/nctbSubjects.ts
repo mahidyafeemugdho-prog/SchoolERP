@@ -158,8 +158,8 @@ export const NCTB_CLASS_1_TO_10_SUBJECTS: Subject[] = [
   { id: 'sub_9_chr', code: '114', nameEn: 'Christian Religion & Moral Education', nameBn: 'খ্রিস্টধর্ম ও নৈতিক শিক্ষা', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
   { id: 'sub_9_pe', code: '147', nameEn: 'Physical Education, Health Science & Sports', nameBn: 'শারীরিক শিক্ষা, স্বাস্থ্যবিজ্ঞান ও খেলাধুলা', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
   { id: 'sub_9_car', code: '156', nameEn: 'Career Education', nameBn: 'ক্যারিয়ার শিক্ষা', className: 'Class 9', fullMarks: 50, passMarks: 17, writtenMarks: 25, practicalMarks: 25 },
-  { id: 'sub_9_agr', code: '134', nameEn: 'Agriculture Studies', nameBn: 'কৃষিশিক্ষা', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_9_hom', code: '151', nameEn: 'Home Science', nameBn: 'গার্হস্থ্য বিজ্ঞান', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
+  { id: 'sub_9_agr', code: '134', nameEn: 'Agriculture Studies', nameBn: 'কৃষিশিক্ষা', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25, isOptional: true },
+  { id: 'sub_9_hom', code: '151', nameEn: 'Home Science', nameBn: 'গার্হস্থ্য বিজ্ঞান', className: 'Class 9', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25, isOptional: true },
   // Science Group
   { id: 'sub_9_phy', code: '136', nameEn: 'Physics', nameBn: 'পদার্থবিজ্ঞান', className: 'Class 9', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
   { id: 'sub_9_che', code: '137', nameEn: 'Chemistry', nameBn: 'রসায়ন', className: 'Class 9', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
@@ -197,8 +197,8 @@ export const NCTB_CLASS_1_TO_10_SUBJECTS: Subject[] = [
   { id: 'sub_10_chr', code: '114', nameEn: 'Christian Religion & Moral Education', nameBn: 'খ্রিস্টধর্ম ও নৈতিক শিক্ষা', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 70, mcqMarks: 30 },
   { id: 'sub_10_pe', code: '147', nameEn: 'Physical Education, Health Science & Sports', nameBn: 'শারীরিক শিক্ষা, স্বাস্থ্যবিজ্ঞান ও খেলাধুলা', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
   { id: 'sub_10_car', code: '156', nameEn: 'Career Education', nameBn: 'ক্যারিয়ার শিক্ষা', className: 'Class 10', fullMarks: 50, passMarks: 17, writtenMarks: 25, practicalMarks: 25 },
-  { id: 'sub_10_agr', code: '134', nameEn: 'Agriculture Studies', nameBn: 'কৃষিশিক্ষা', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
-  { id: 'sub_10_hom', code: '151', nameEn: 'Home Science', nameBn: 'গার্হস্থ্য বিজ্ঞান', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
+  { id: 'sub_10_agr', code: '134', nameEn: 'Agriculture Studies', nameBn: 'কৃষিশিক্ষা', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25, isOptional: true },
+  { id: 'sub_10_hom', code: '151', nameEn: 'Home Science', nameBn: 'গার্হস্থ্য বিজ্ঞান', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25, isOptional: true },
   // Science Group
   { id: 'sub_10_phy', code: '136', nameEn: 'Physics', nameBn: 'পদার্থবিজ্ঞান', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },
   { id: 'sub_10_che', code: '137', nameEn: 'Chemistry', nameBn: 'রসায়ন', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50, mcqMarks: 25, practicalMarks: 25 },

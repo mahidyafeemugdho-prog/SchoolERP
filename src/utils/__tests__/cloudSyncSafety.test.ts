@@ -78,7 +78,7 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: vi.fn(() => () => {}),
 }));
 
-import { CloudSyncService } from '../../services/cloudSync';
+import { CloudSyncService, getSyncStatus } from '../../services/cloudSync';
 
 describe('CloudSyncService safety against empty-cache overwrites', () => {
   beforeEach(() => {
@@ -174,4 +174,84 @@ describe('CloudSyncService safety against empty-cache overwrites', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(JSON.parse(mockLocalMap['school_erp_students'] || '[]')).toHaveLength(1);
   });
+
+  it('skips redundant Firestore writes when slice payload signature is unchanged', async () => {
+    mockState.firestoreDocs.set('schools/SCH001/slices/students', {
+      school_erp_students: [{ id: 'std_1', nameEn: 'Mahid Yafee', roll: '01' }],
+      updatedAt: '2026-11-16T10:00:00.000Z',
+    });
+
+    await CloudSyncService.setActiveSaaSTenant('SCH001', true);
+    mockState.setDocSpy.mockClear();
+
+    // Pushing unchanged students slice should be a no-op (0 Firestore writes)
+    const ok = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(ok).toBe(true);
+    expect(mockState.setDocSpy).not.toHaveBeenCalled();
+
+    // Mutating students in localStorage triggers exactly 1 slice write, and a second call skips again
+    mockLocalMap['school_erp_students'] = JSON.stringify([
+      { id: 'std_1', nameEn: 'Mahid Yafee', roll: '01' },
+      { id: 'std_2', nameEn: 'Old Alumni Student', roll: '02', session: '2022', status: 'graduated' },
+    ]);
+    const pushedChanged = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(pushedChanged).toBe(true);
+    expect(mockState.setDocSpy).toHaveBeenCalledTimes(1);
+    expect(mockState.setDocSpy.mock.calls[0][0].path).toBe('schools/SCH001/slices/students');
+
+    mockState.setDocSpy.mockClear();
+    const pushedAgain = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(pushedAgain).toBe(true);
+    expect(mockState.setDocSpy).not.toHaveBeenCalled();
+  });
+
+  it('only pushes the targeted dirty slice when scheduleCloudSync is called with a storage key', async () => {
+    vi.useFakeTimers();
+    try {
+      mockState.firestoreDocs.set('schools/SCH001/slices/profile', {
+        school_erp_profile: { id: 'SCH001', nameEn: 'Dhakas School' },
+        updatedAt: '2026-11-16T10:00:00.000Z',
+      });
+      await CloudSyncService.setActiveSaaSTenant('SCH001', true);
+      mockState.setDocSpy.mockClear();
+
+      mockLocalMap['school_erp_subjects'] = JSON.stringify([{ id: 'sub_1', nameEn: 'Bangla' }]);
+      mockLocalMap['school_erp_students'] = JSON.stringify([{ id: 'std_1', nameEn: 'Student 1' }]);
+
+      CloudSyncService.scheduleCloudSync(1500, 'school_erp_subjects');
+      await vi.advanceTimersByTimeAsync(1600);
+
+      expect(mockState.setDocSpy).toHaveBeenCalledTimes(1);
+      expect(mockState.setDocSpy.mock.calls[0][0].path).toBe('schools/SCH001/slices/academics');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('activates quota cooldown circuit breaker when Firestore throws resource-exhausted', async () => {
+    mockState.firestoreDocs.set('schools/SCH001/slices/profile', {
+      school_erp_profile: { id: 'SCH001', nameEn: 'Dhakas School' },
+      updatedAt: '2026-11-16T10:00:00.000Z',
+    });
+    await CloudSyncService.setActiveSaaSTenant('SCH001', true);
+    mockState.setDocSpy.mockClear();
+
+    const quotaErr: any = new Error('Quota limit exceeded.');
+    quotaErr.code = 'resource-exhausted';
+    mockState.setDocSpy.mockRejectedValueOnce(quotaErr);
+
+    mockLocalMap['school_erp_students'] = JSON.stringify([{ id: 'std_1', nameEn: 'Test Student' }]);
+    const firstAttempt = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(firstAttempt).toBe(false);
+    expect(getSyncStatus().quotaExceeded).toBe(true);
+    expect(mockState.setDocSpy).toHaveBeenCalledTimes(1);
+
+    // Subsequent automatic pushes must short-circuit without calling setDoc during cooldown
+    mockState.setDocSpy.mockClear();
+    mockLocalMap['school_erp_students'] = JSON.stringify([{ id: 'std_1', nameEn: 'Changed Again' }]);
+    const secondAttempt = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(secondAttempt).toBe(false);
+    expect(mockState.setDocSpy).not.toHaveBeenCalled();
+  });
 });
+

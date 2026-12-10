@@ -34,8 +34,11 @@ import {
   Download,
   FileSpreadsheet,
   Eye,
+  MessageSquare,
   X,
 } from 'lucide-react';
+import { CommunicationDispatchModal, QuickCommButtons } from '../common/CommunicationDispatchModal';
+import { buildFeeDueMessage, CommunicationRecipient } from '../../utils/communicationHelper';
 
 interface StudentFeeStatementTabProps {
   onGoToCounter?: (student: Student, dueItems?: FeeItem[]) => void;
@@ -82,7 +85,13 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
   const [bulkSortBy, setBulkSortBy] = useState<StatementSortOption>('roll');
   const [showRegisterPrintModal, setShowRegisterPrintModal] = useState<boolean>(false);
   const [showBulkIndividualPrintModal, setShowBulkIndividualPrintModal] = useState<boolean>(false);
+  const [showBulkDueCommModal, setShowBulkDueCommModal] = useState<boolean>(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  const schoolCommName =
+    language === 'bn'
+      ? schoolProfile.nameBn || schoolProfile.nameEn || 'School'
+      : schoolProfile.nameEn || schoolProfile.nameBn || 'School';
 
   const isAnyModalOpen =
     showPrintModal ||
@@ -785,15 +794,49 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                         </div>
                         <div className="text-[11px] text-rose-800 mt-0.5">{amountInWords(totalDue)}</div>
                       </div>
-                      <div className="flex items-center space-x-3 justify-between sm:justify-end">
+                      <div className="flex flex-wrap items-center gap-2.5 justify-between sm:justify-end">
                         <div className="text-xl font-black text-rose-800 font-mono tabular-nums tracking-tight">
                           {formatTaka(totalDue)}
                         </div>
+                        {totalDue > 0 && (
+                          <QuickCommButtons
+                            compact
+                            phone={
+                              selectedStudent.guardianPhone ||
+                              selectedStudent.fatherPhone ||
+                              selectedStudent.motherPhone ||
+                              selectedStudent.phone
+                            }
+                            recipientName={
+                              language === 'bn'
+                                ? selectedStudent.nameBn || selectedStudent.nameEn
+                                : selectedStudent.nameEn
+                            }
+                            message={buildFeeDueMessage({
+                              studentName:
+                                language === 'bn'
+                                  ? selectedStudent.nameBn || selectedStudent.nameEn
+                                  : selectedStudent.nameEn,
+                              roll: selectedStudent.roll,
+                              className: selectedStudent.className,
+                              section: selectedStudent.section,
+                              totalDue,
+                              dueItemsSummary: studentDues
+                                .slice(0, 3)
+                                .map((d) => d.month || d.headName)
+                                .join(', '),
+                              isOverdue: studentDues.some((d) => d.isOverdue),
+                              schoolName: schoolCommName,
+                              lang: language === 'bn' ? 'bn' : 'en',
+                            })}
+                            contextLabel="Fee Statement Due"
+                          />
+                        )}
                         {onGoToCounter && totalDue > 0 && (
                           <button
                             type="button"
                             onClick={() => onGoToCounter(selectedStudent, studentDues)}
-                            className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold flex items-center space-x-1 cursor-pointer"
+                            className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold flex items-center space-x-1 cursor-pointer whitespace-nowrap shrink-0"
                           >
                             <span>{language === 'bn' ? 'জমা নিন' : 'Pay Now'}</span>
                             <ArrowRight className="w-3.5 h-3.5" />
@@ -958,6 +1001,20 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {bulkSummary.dueStudentCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowBulkDueCommModal(true)}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>
+                        {language === 'bn'
+                          ? `বকেয়া কল / SMS / WhatsApp (${toBnNumber(bulkSummary.dueStudentCount)})`
+                          : `Due Call / SMS / WA (${bulkSummary.dueStudentCount})`}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleDownloadCsv}
@@ -1212,6 +1269,38 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
+                              {entry.totalDue > 0 && (
+                                <QuickCommButtons
+                                  compact
+                                  phone={
+                                    entry.student.guardianPhone ||
+                                    entry.student.fatherPhone ||
+                                    entry.student.motherPhone ||
+                                    entry.student.phone
+                                  }
+                                  recipientName={
+                                    language === 'bn' ? entry.student.nameBn : entry.student.nameEn
+                                  }
+                                  message={buildFeeDueMessage({
+                                    studentName:
+                                      language === 'bn'
+                                        ? entry.student.nameBn || entry.student.nameEn
+                                        : entry.student.nameEn,
+                                    roll: entry.student.roll,
+                                    className: entry.student.className,
+                                    section: entry.student.section,
+                                    totalDue: entry.totalDue,
+                                    dueItemsSummary: entry.dues
+                                      .slice(0, 3)
+                                      .map((d) => d.month || d.headName)
+                                      .join(', '),
+                                    isOverdue: entry.status === 'overdue',
+                                    schoolName: schoolCommName,
+                                    lang: language === 'bn' ? 'bn' : 'en',
+                                  })}
+                                  contextLabel="Fee Ledger Due"
+                                />
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleOpenSingleFromBulk(entry.student)}
@@ -2021,6 +2110,72 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* BULK FEE DUE CALL / SMS / WHATSAPP DISPATCH MODAL */}
+      {showBulkDueCommModal && (() => {
+        const dueEntries = filteredBulkEntries.filter(
+          (e) =>
+            e.totalDue > 0 &&
+            Boolean(e.student.guardianPhone || e.student.fatherPhone || e.student.motherPhone || e.student.phone)
+        );
+        const recipients: CommunicationRecipient[] = dueEntries.map((entry) => ({
+          id: `stmt-due-${entry.student.id}`,
+          name: language === 'bn' ? entry.student.nameBn || entry.student.nameEn : entry.student.nameEn,
+          subLabel: `${entry.student.className} (${entry.student.section}) · Roll ${entry.student.roll} · ৳${Math.round(entry.totalDue).toLocaleString()}`,
+          guardianName: entry.student.guardianName,
+          phone:
+            entry.student.guardianPhone ||
+            entry.student.fatherPhone ||
+            entry.student.motherPhone ||
+            entry.student.phone ||
+            '',
+          category: entry.status === 'overdue' ? 'overdue' : 'due',
+          message: buildFeeDueMessage({
+            studentName:
+              language === 'bn' ? entry.student.nameBn || entry.student.nameEn : entry.student.nameEn,
+            roll: entry.student.roll,
+            className: entry.student.className,
+            section: entry.student.section,
+            totalDue: entry.totalDue,
+            dueItemsSummary: entry.dues
+              .slice(0, 3)
+              .map((d) => d.month || d.headName)
+              .join(', '),
+            isOverdue: entry.status === 'overdue',
+            schoolName: schoolCommName,
+            lang: language === 'bn' ? 'bn' : 'en',
+          }),
+        }));
+
+        return (
+          <CommunicationDispatchModal
+            isOpen={showBulkDueCommModal}
+            onClose={() => setShowBulkDueCommModal(false)}
+            title={
+              language === 'bn'
+                ? `বকেয়া ফি তাগাদা · কল / SMS / WhatsApp (${bulkScopeTitle})`
+                : `Fee Due Reminder · Call / SMS / WhatsApp (${bulkScopeTitle})`
+            }
+            subtitle={
+              language === 'bn'
+                ? `${toBnNumber(recipients.length)} জন শিক্ষার্থীর অভিভাবক · মোট বকেয়া ${formatTaka(bulkSummary.totalDue)}`
+                : `${recipients.length} guardians · Total Due ${formatTaka(bulkSummary.totalDue)}`
+            }
+            recipients={recipients}
+            defaultMessage={
+              language === 'bn'
+                ? `সম্মানিত অভিভাবক, আপনার সন্তানের বিদ্যালয়ের বকেয়া ফি দ্রুত পরিশোধ করার জন্য অনুরোধ করা হলো। — ${schoolCommName}`
+                : `Dear Guardian, kindly clear your child's outstanding school fee dues. — ${schoolCommName}`
+            }
+            contextLabel="Fee Statement Due Reminder"
+            filterTabs={[
+              { id: 'all', label: language === 'bn' ? 'সকল বকেয়া' : 'All Dues' },
+              { id: 'overdue', label: language === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Overdue' },
+              { id: 'due', label: language === 'bn' ? 'চলমান বকেয়া' : 'Due' },
+            ]}
+          />
+        );
+      })()}
     </div>
   );
 };

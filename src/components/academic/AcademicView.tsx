@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
-import { ClassInfo, Subject, ClassLevel, SchoolHoliday, ShiftType } from '../../types';
+import { ClassInfo, Subject, ClassLevel, SchoolHoliday, ShiftType, Staff } from '../../types';
+import { getClassTeachersForClass } from '../../utils/academicClasses';
 import {
   BookOpen,
   Layers,
@@ -35,12 +36,14 @@ export const AcademicView: React.FC = () => {
   const [classes, setClasses] = useState<ClassInfo[]>(() => StorageService.getClasses());
   const [subjects, setSubjects] = useState<Subject[]>(() => StorageService.getSubjects());
   const [holidays, setHolidays] = useState<SchoolHoliday[]>(() => StorageService.getHolidays());
+  const [staffList, setStaffList] = useState<Staff[]>(() => StorageService.getStaff());
 
   useEffect(() => {
     const handleSync = () => {
       setClasses(StorageService.getClasses());
       setSubjects(StorageService.getSubjects());
       setHolidays(StorageService.getHolidays());
+      setStaffList(StorageService.getStaff());
     };
     const handleClassesUpdated = () => {
       setClasses(StorageService.getClasses());
@@ -66,6 +69,7 @@ export const AcademicView: React.FC = () => {
   const [classShifts, setClassShifts] = useState<ShiftType[]>(['Morning', 'Day']);
   const [classHasGroups, setClassHasGroups] = useState<boolean>(false);
   const [classOrder, setClassOrder] = useState<number>(1);
+  const [classTeacherIds, setClassTeacherIds] = useState<string[]>([]);
   const [classFormError, setClassFormError] = useState<string>('');
 
   // Add / Edit Subject Modal States
@@ -82,6 +86,7 @@ export const AcademicView: React.FC = () => {
   const [subWritten, setSubWritten] = useState<number>(70);
   const [subMcq, setSubMcq] = useState<number>(30);
   const [subPractical, setSubPractical] = useState<number>(0);
+  const [subIsOptional, setSubIsOptional] = useState<boolean>(false);
   const [nctbImportNotice, setNctbImportNotice] = useState<string | null>(null);
 
   const handleLoadAllNctbSubjects = () => {
@@ -112,6 +117,7 @@ export const AcademicView: React.FC = () => {
     setSubWritten(70);
     setSubMcq(30);
     setSubPractical(0);
+    setSubIsOptional(false);
     setShowAddSubModal(true);
   };
 
@@ -127,6 +133,7 @@ export const AcademicView: React.FC = () => {
     setSubWritten(sub.writtenMarks);
     setSubMcq(sub.mcqMarks ?? 0);
     setSubPractical(sub.practicalMarks ?? 0);
+    setSubIsOptional(Boolean(sub.isOptional));
     setShowAddSubModal(true);
   };
 
@@ -172,6 +179,7 @@ export const AcademicView: React.FC = () => {
     setClassShifts(['Morning', 'Day']);
     setClassHasGroups(false);
     setClassOrder(classes.length + 1);
+    setClassTeacherIds([]);
     setClassFormError('');
     setShowClassModal(true);
   };
@@ -185,6 +193,7 @@ export const AcademicView: React.FC = () => {
     setClassShifts(cls.shifts || ['Morning', 'Day']);
     setClassHasGroups(Boolean(cls.hasGroups));
     setClassOrder(cls.order || 1);
+    setClassTeacherIds(getClassTeachersForClass(staffList, cls.name).map((s) => s.id));
     setClassFormError('');
     setShowClassModal(true);
   };
@@ -263,6 +272,8 @@ export const AcademicView: React.FC = () => {
       setClasses(updated);
     }
 
+    const updatedStaff = StorageService.setClassTeachersForClass(trimmedName, classTeacherIds);
+    setStaffList(updatedStaff);
     setShowClassModal(false);
   };
 
@@ -416,6 +427,7 @@ export const AcademicView: React.FC = () => {
               writtenMarks: subWritten,
               mcqMarks: subMcq > 0 ? subMcq : undefined,
               practicalMarks: subPractical > 0 ? subPractical : undefined,
+              isOptional: subIsOptional || undefined,
             }
           : s
       );
@@ -437,6 +449,7 @@ export const AcademicView: React.FC = () => {
         writtenMarks: subWritten,
         mcqMarks: subMcq > 0 ? subMcq : undefined,
         practicalMarks: subPractical > 0 ? subPractical : undefined,
+        isOptional: subIsOptional || undefined,
       };
       const updated = [...subjects, newSub];
       StorageService.saveSubjects(updated);
@@ -445,6 +458,7 @@ export const AcademicView: React.FC = () => {
       setShowAddSubModal(false);
       setSubNameEn('');
       setSubNameBn('');
+      setSubIsOptional(false);
     }
   };
 
@@ -619,6 +633,7 @@ export const AcademicView: React.FC = () => {
                     <th className="py-3 px-4 w-14 text-center">Order</th>
                     <th className="py-3 px-4">Class Level (শ্রেণির নাম)</th>
                     <th className="py-3 px-4">Sections (শাখা)</th>
+                    <th className="py-3 px-4">{language === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'}</th>
                     <th className="py-3 px-4">Shifts (শিফট)</th>
                     <th className="py-3 px-4">Secondary Groups (বিভাগ)</th>
                     <th className="py-3 px-4 text-center">Status</th>
@@ -626,7 +641,9 @@ export const AcademicView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {classes.map((cls, idx) => (
+                  {classes.map((cls, idx) => {
+                    const classTeachers = getClassTeachersForClass(staffList, cls.name);
+                    return (
                     <tr key={cls.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3 px-4 font-bold text-slate-400 text-center font-mono">{cls.order || idx + 1}</td>
                       <td className="py-3 px-4">
@@ -641,6 +658,21 @@ export const AcademicView: React.FC = () => {
                             </span>
                           ))}
                         </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        {classTeachers.length > 0 ? (
+                          <div className="space-y-0.5">
+                            {classTeachers.map((t) => (
+                              <div key={t.id} className="font-semibold text-slate-800 text-[11px]">
+                                {language === 'bn' ? t.nameBn || t.nameEn : t.nameEn}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 text-[11px]">
+                            {language === 'bn' ? 'নির্ধারিত নয়' : 'Not assigned'}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center space-x-1">
@@ -697,7 +729,8 @@ export const AcademicView: React.FC = () => {
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -784,7 +817,14 @@ export const AcademicView: React.FC = () => {
                       <tr key={sub.id} className="hover:bg-slate-50/60">
                         <td className="py-3 px-4 font-mono font-bold text-slate-700">{sub.code}</td>
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{sub.nameEn}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-slate-900">{sub.nameEn}</span>
+                            {sub.isOptional && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                {language === 'bn' ? '৪র্থ / ঐচ্ছিক' : '4th / Optional'}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-500">{sub.nameBn}</div>
                         </td>
                         <td className="py-3 px-4">
@@ -1117,6 +1157,46 @@ export const AcademicView: React.FC = () => {
                       Science / Commerce / Arts / Vocational (বিজ্ঞান, ব্যবসায়, মানবিক ও ভোকেশনাল)
                     </label>
                   </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1 text-slate-800">
+                  {language === 'bn'
+                    ? 'শ্রেণি শিক্ষক নির্বাচন করুন (Class Teacher)'
+                    : 'Assign Class Teacher(s)'}
+                </label>
+                <div className="max-h-36 overflow-y-auto p-2 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                  {staffList
+                    .filter((s) => s.status === 'active' && (s.role === 'teacher' || s.role === 'admin' || s.role === 'super_admin'))
+                    .map((teacher) => {
+                      const isSelected = classTeacherIds.includes(teacher.id);
+                      return (
+                        <label
+                          key={teacher.id}
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-md cursor-pointer text-xs transition-colors ${
+                            isSelected ? 'bg-blue-50 text-blue-900 font-semibold' : 'hover:bg-white text-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-2">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() =>
+                                setClassTeacherIds((prev) =>
+                                  prev.includes(teacher.id)
+                                    ? prev.filter((id) => id !== teacher.id)
+                                    : [...prev, teacher.id]
+                                )
+                              }
+                              className="rounded text-blue-600 focus:ring-blue-500 border-slate-300"
+                            />
+                            <span>{language === 'bn' ? teacher.nameBn || teacher.nameEn : teacher.nameEn}</span>
+                          </div>
+                          <span className="text-[10px] text-slate-500">{teacher.designation}</span>
+                        </label>
+                      );
+                    })}
                 </div>
               </div>
 
@@ -1484,6 +1564,29 @@ export const AcademicView: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {/* Optional / Additional / 4th Subject Toggle */}
+              <label className="flex items-start space-x-2.5 p-2.5 bg-indigo-50/70 border border-indigo-200 rounded-xl cursor-pointer hover:bg-indigo-50 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={subIsOptional}
+                  onChange={(e) => setSubIsOptional(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <div className="space-y-0.5">
+                  <span className="block font-bold text-indigo-950 text-xs">
+                    {language === 'bn'
+                      ? 'ঐচ্ছিক / ৪র্থ বিষয় (Optional / Additional / 4th Subject)'
+                      : 'Optional / Additional / 4th Subject'}
+                  </span>
+                  <span className="block text-[10px] text-indigo-800/80 leading-snug">
+                    {language === 'bn'
+                      ? 'Class 9-10 (SSC) নিয়ম অনুযায়ী ৪র্থ বিষয়ে ২.০-এর বেশি পয়েন্ট মূল GPA-তে যোগ হয় এবং এতে ফেল করলে ফলাফল অনুত্তীর্ণ হয় না।'
+                      : 'Points above 2.0 count as bonus toward total GPA; failing an optional subject does not fail the student.'}
+                  </span>
+                </div>
+              </label>
+
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end space-x-2">
                 <button
                   type="button"

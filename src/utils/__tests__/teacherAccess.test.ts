@@ -4,9 +4,34 @@ import {
   canManageNotices,
   canManageClassRoutine,
   canManageExamRoutine,
+  canTeacherEditExamMarks,
 } from '../../utils/permissions';
 import { resolveTeacherStaffProfile } from '../../utils/teacherResolver';
-import { Staff, UserProfile } from '../../types';
+import { StorageService } from '../../services/storage';
+import { Exam, MarksEntry, Staff, UserProfile } from '../../types';
+
+const memStore: Record<string, string> = {};
+if (typeof globalThis.localStorage === 'undefined') {
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (k: string) => (k in memStore ? memStore[k] : null),
+      setItem: (k: string, v: string) => {
+        memStore[k] = String(v);
+      },
+      removeItem: (k: string) => {
+        delete memStore[k];
+      },
+      clear: () => {
+        Object.keys(memStore).forEach((k) => delete memStore[k]);
+      },
+      key: (i: number) => Object.keys(memStore)[i] ?? null,
+      get length() {
+        return Object.keys(memStore).length;
+      },
+    },
+    configurable: true,
+  });
+}
 
 const teacherUser: UserProfile = {
   id: 'usr_t1',
@@ -148,5 +173,99 @@ describe('Teacher RBAC & Strict Privacy Isolation', () => {
       email: 'unknown@school.edu.bd',
     };
     expect(resolveTeacherStaffProfile(unlinkedTeacher, staffList)).toBeNull();
+  });
+
+  it('blocks teachers from entering, saving, or submitting marks once an exam is published', () => {
+    const draftExam: Pick<Exam, 'isPublished'> = { isPublished: false };
+    const publishedExam: Pick<Exam, 'isPublished'> = { isPublished: true };
+
+    expect(canTeacherEditExamMarks('teacher', draftExam)).toBe(true);
+    expect(canTeacherEditExamMarks('teacher', publishedExam)).toBe(false);
+    expect(canTeacherEditExamMarks('super_admin', publishedExam)).toBe(true);
+    expect(canTeacherEditExamMarks('admin', publishedExam)).toBe(true);
+
+    localStorage.clear();
+    const publishedExamObj: Exam = {
+      id: 'ex_pub_lock',
+      nameEn: 'Published Final',
+      nameBn: 'প্রকাশিত বার্ষিক',
+      term: 'annual',
+      session: '2026',
+      startDate: '2026-11-01',
+      endDate: '2026-11-15',
+      isPublished: true,
+      applicableClasses: ['Class 10'],
+    };
+    const draftExamObj: Exam = {
+      id: 'ex_draft_ok',
+      nameEn: 'Draft Mid',
+      nameBn: 'খসড়া অর্ধ-বার্ষিক',
+      term: 'half_yearly',
+      session: '2026',
+      startDate: '2026-06-01',
+      endDate: '2026-06-15',
+      isPublished: false,
+      applicableClasses: ['Class 10'],
+    };
+    StorageService.saveExam(publishedExamObj);
+    StorageService.saveExam(draftExamObj);
+
+    const existingPublishedMark: MarksEntry = {
+      id: 'm_pub_1',
+      examId: 'ex_pub_lock',
+      studentId: 'std_1',
+      className: 'Class 10',
+      subjectId: 'sub_1',
+      subjectName: 'Bangla',
+      written: 60,
+      mcq: 25,
+      practical: 0,
+      total: 85,
+      grade: 'A+',
+      gpa: 5.0,
+      approvalStatus: 'published',
+    };
+    StorageService.saveMarksBatch([existingPublishedMark]);
+
+    // Teacher attempt to mutate published exam marks must be ignored
+    StorageService.saveMarksBatch(
+      [{ ...existingPublishedMark, written: 10, total: 35, grade: 'D', gpa: 1.0 }],
+      { actorRole: 'teacher' }
+    );
+    expect(StorageService.getMarks().find((m) => m.id === 'm_pub_1')?.total).toBe(85);
+    expect(
+      StorageService.submitMarksDraft('ex_pub_lock', 'sub_1', {
+        name: 'Teacher',
+        id: 'usr_t1',
+        role: 'teacher',
+      })
+    ).toBe(0);
+
+    // Teacher attempt on draft exam succeeds
+    const draftMark: MarksEntry = {
+      ...existingPublishedMark,
+      id: 'm_draft_1',
+      examId: 'ex_draft_ok',
+      total: 72,
+      grade: 'A',
+      gpa: 4.0,
+      approvalStatus: 'draft',
+    };
+    StorageService.saveMarksBatch([draftMark], { actorRole: 'teacher' });
+    expect(StorageService.getMarks().some((m) => m.id === 'm_draft_1')).toBe(true);
+    expect(
+      StorageService.submitMarksDraft('ex_draft_ok', 'sub_1', {
+        name: 'Teacher',
+        id: 'usr_t1',
+        role: 'teacher',
+      })
+    ).toBe(1);
+
+    // Super Admin can still update marks if needed
+    StorageService.saveMarksBatch(
+      [{ ...existingPublishedMark, written: 65, total: 90 }],
+      { actorRole: 'super_admin' }
+    );
+    expect(StorageService.getMarks().find((m) => m.id === 'm_pub_1')?.total).toBe(90);
   });
 });

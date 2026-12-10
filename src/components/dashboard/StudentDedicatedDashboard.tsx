@@ -18,7 +18,8 @@ import {
   MfsPaymentSettings,
   BlogPost,
 } from '../../types';
-import { calculateTotalGPA } from '../../utils/grading';
+import { calculateExamResultFromSubjects } from '../../utils/grading';
+import { isStudentOptionalSubject } from '../../utils/academicClasses';
 import {
   CalendarCheck2,
   BookOpen,
@@ -54,6 +55,7 @@ import {
   KeyRound,
   Eye,
   Newspaper,
+  Pin,
 } from 'lucide-react';
 import { SaturdayOffToggle } from '../common/SaturdayOffToggle';
 import { AIService } from '../../services/aiService';
@@ -77,6 +79,8 @@ import {
   getMarksheetRowBreakdown,
 } from '../../utils/marksheetBreakdown';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
+import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
+import { sanitizeSafeMediaUrl } from '../../utils/htmlSanitizer';
 
 interface StudentDedicatedDashboardProps {
   onNavigateTab?: (tab: string) => void;
@@ -107,13 +111,18 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
     const bumpSync = () => {
       setSyncTick((n) => n + 1);
     };
+    const openNoticesTab = () => {
+      setActiveSubTab('notices');
+    };
     window.addEventListener('school_cloud_data_synced', bumpSync);
     window.addEventListener('homework_submissions_updated', bumpSync);
     window.addEventListener('storage', bumpSync);
+    window.addEventListener('student_portal_open_notices', openNoticesTab);
     return () => {
       window.removeEventListener('school_cloud_data_synced', bumpSync);
       window.removeEventListener('homework_submissions_updated', bumpSync);
       window.removeEventListener('storage', bumpSync);
+      window.removeEventListener('student_portal_open_notices', openNoticesTab);
     };
   }, []);
 
@@ -733,14 +742,19 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
     Thursday: 'বৃহস্পতিবার',
   };
 
-  // 4. NOTICES DATA ISOLATION
+  // 4. NOTICES DATA ISOLATION (pinned first)
   const studentNotices: Notice[] = useMemo(() => {
-    return allNotices.filter((n) => {
+    const filtered = allNotices.filter((n) => {
       if (!n) return false;
-      const matchAudience = n.targetAudience === 'All' || n.targetAudience === 'Class';
+      const matchAudience =
+        !n.targetAudience ||
+        n.targetAudience === 'All' ||
+        n.targetAudience === 'Class' ||
+        n.targetAudience === 'Guardians';
       const matchClass = !n.targetClass || n.targetClass === student.className;
       return matchAudience && matchClass;
-    }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    });
+    return sortNoticesWithPinnedFirst(filtered);
   }, [allNotices, student]);
 
   // 5. EXAM MARKSHEET & CLASS MERIT LIST (Strictly Published Exams Only — Drafts Hidden)
@@ -798,9 +812,16 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
           isPublishedForStudents(m.approvalStatus)
       );
       const totalScore = pMarks.reduce((sum, m) => sum + m.total, 0);
-      const hasFail = pMarks.some((m) => m.grade === 'F');
-      const gpas = pMarks.map((m) => m.gpa);
-      const gpaRes = calculateTotalGPA(gpas, hasFail);
+      const gpaItems = pMarks.map((m) => {
+        const sub = allSubjects.find((s) => s.id === m.subjectId || s.nameEn === m.subjectName);
+        return {
+          gpa: m.gpa,
+          isFail: m.grade === 'F',
+          isOptional: isStudentOptionalSubject(peer, sub),
+        };
+      });
+      const gpaRes = calculateExamResultFromSubjects(gpaItems);
+      const hasFail = gpaRes.hasCompulsoryFail;
       return {
         student: peer,
         totalScore,
@@ -1637,10 +1658,18 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
 
               <div className="space-y-3">
                 {studentNotices.slice(0, 3).map((n) => (
-                  <div key={n.id} className="p-3 bg-amber-50/50 rounded-xl border border-amber-200 text-xs">
-                    <div className="flex items-center justify-between">
-                      <h4 className="font-bold text-slate-900">{n.title}</h4>
-                      <span className="text-[10px] text-slate-500 font-semibold">{formatDate(n.date)}</span>
+                  <div
+                    key={n.id}
+                    className={`p-3 rounded-xl border text-xs ${
+                      n.isPinned ? 'bg-indigo-50/50 border-indigo-200' : 'bg-amber-50/50 border-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-bold text-slate-900 flex items-center gap-1.5 min-w-0">
+                        {n.isPinned && <Pin className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                        <span className="truncate">{n.title}</span>
+                      </h4>
+                      <span className="text-[10px] text-slate-500 font-semibold shrink-0 tabular-nums">{formatDate(n.date)}</span>
                     </div>
                     <p className="text-slate-600 mt-1 line-clamp-1">{n.content}</p>
                   </div>
@@ -2874,20 +2903,44 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                   বর্তমানে কোনো নতুন নোটিশ প্রকাশিত হয়নি।
                 </div>
               ) : (
-                studentNotices.map((n) => (
-                  <div key={n.id} className="p-5 hover:bg-slate-50/60 transition-colors space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center space-x-2">
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">
-                          {n.category || 'General'}
-                        </span>
-                        <h4 className="font-extrabold text-slate-900 text-sm">{n.title}</h4>
+                studentNotices.map((n) => {
+                  const safeBanner = sanitizeSafeMediaUrl(n.bannerImageUrl);
+                  return (
+                    <div
+                      key={n.id}
+                      className={`p-5 transition-colors space-y-2.5 ${
+                        n.isPinned ? 'bg-indigo-50/35 hover:bg-indigo-50/60' : 'hover:bg-slate-50/60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-bold uppercase text-amber-700">
+                            {n.category || 'General'}
+                          </span>
+                          {n.isPinned && (
+                            <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
+                              · <Pin className="w-3 h-3" /> পিন করা
+                            </span>
+                          )}
+                          <span className="text-slate-300">·</span>
+                          <h4 className="font-extrabold text-slate-900 text-sm">{n.title}</h4>
+                        </div>
+                        <span className="text-xs text-slate-500 font-semibold tabular-nums">{formatDate(n.date)}</span>
                       </div>
-                      <span className="text-xs text-slate-500 font-semibold">{formatDate(n.date)}</span>
+                      {safeBanner && (
+                        <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+                          <img
+                            src={safeBanner}
+                            alt={n.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full max-h-60 object-contain mx-auto"
+                          />
+                        </div>
+                      )}
+                      <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">{n.content}</p>
                     </div>
-                    <p className="text-xs text-slate-700 leading-relaxed">{n.content}</p>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -3024,10 +3077,17 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                     )}
                   </tbody>
                   {studentMarks.length > 0 && (() => {
-                    const hasFail = studentMarks.some((m) => m.grade === 'F');
-                    const gpaRes = calculateTotalGPA(studentMarks.map((m) => m.gpa), hasFail);
+                    const gpaItems = studentMarks.map((m) => {
+                      const matchedSub = findSubjectForMark(allSubjects, m, student.className);
+                      return {
+                        gpa: m.gpa,
+                        isFail: m.grade === 'F',
+                        isOptional: isStudentOptionalSubject(student, matchedSub),
+                      };
+                    });
+                    const gpaRes = calculateExamResultFromSubjects(gpaItems);
                     const totalScore = studentMarks.reduce((sum, m) => sum + getMarksheetRowBreakdown(m, findSubjectForMark(allSubjects, m, student.className)).total, 0);
-                    const isPassed = !hasFail && gpaRes.status === 'PASSED';
+                    const isPassed = !gpaRes.hasCompulsoryFail && gpaRes.status === 'PASSED';
 
                     return (
                       <tfoot className="bg-slate-50 font-black text-slate-900 border-t-2 border-slate-200 text-xs">
@@ -3154,9 +3214,16 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
 
                 {/* Overall Performance Card */}
                 {studentMarks.length > 0 && (() => {
-                  const hasFail = studentMarks.some((m) => m.grade === 'F');
-                  const gpaRes = calculateTotalGPA(studentMarks.map((m) => m.gpa), hasFail);
-                  const isPassed = !hasFail && gpaRes.status === 'PASSED';
+                  const gpaItems = studentMarks.map((m) => {
+                    const matchedSub = findSubjectForMark(allSubjects, m, student.className);
+                    return {
+                      gpa: m.gpa,
+                      isFail: m.grade === 'F',
+                      isOptional: isStudentOptionalSubject(student, matchedSub),
+                    };
+                  });
+                  const gpaRes = calculateExamResultFromSubjects(gpaItems);
+                  const isPassed = !gpaRes.hasCompulsoryFail && gpaRes.status === 'PASSED';
 
                   return (
                     <div className="p-3 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl border border-blue-200 text-xs space-y-1">

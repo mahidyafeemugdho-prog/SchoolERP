@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
-import { calculateSubjectGrade, calculateTotalGPA } from '../../utils/grading';
+import { calculateExamResultFromSubjects, calculateSubjectGrade } from '../../utils/grading';
+import { isStudentOptionalSubject } from '../../utils/academicClasses';
 import { compareStudentsByClassAndRoll, compareStudentsByRoll } from '../../utils/studentSort';
 import {
   BarChart3,
@@ -116,8 +117,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReportType, jum
 
       let totalObtained = 0;
       let totalFull = 0;
-      let hasFail = false;
-      const subjectGpas: number[] = [];
+      const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
 
       studentMarks.forEach((m) => {
         const sub = classSubjects.find((s) => s.id === m.subjectId);
@@ -126,11 +126,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReportType, jum
         const gradeInfo = calculateSubjectGrade(obtained, fullMarks);
         totalObtained += obtained;
         totalFull += fullMarks;
-        if (gradeInfo.grade === 'F' || m.grade === 'F' || m.isPassed === false) hasFail = true;
-        subjectGpas.push(gradeInfo.gpa);
+        const isFail = gradeInfo.grade === 'F' || m.grade === 'F' || m.isPassed === false;
+        gpaItems.push({
+          gpa: gradeInfo.gpa,
+          isFail,
+          isOptional: isStudentOptionalSubject(st, sub),
+        });
       });
 
-      const summary = calculateTotalGPA(subjectGpas, hasFail);
+      const summary = calculateExamResultFromSubjects(gpaItems);
       return {
         student: st,
         subjectsEntered: studentMarks.length,

@@ -3,7 +3,8 @@ import { Trophy, User } from 'lucide-react';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../../types';
 import { SingleExamMeritResult } from '../../utils/examMeritHelper';
-import { calculateTotalGPA } from '../../utils/grading';
+import { calculateExamResultFromSubjects } from '../../utils/grading';
+import { isStudentOptionalSubject } from '../../utils/academicClasses';
 import { getMarksheetRowBreakdown } from '../../utils/marksheetBreakdown';
 import {
   MarksheetLanguageMode,
@@ -25,6 +26,7 @@ export interface OfficialMarksheetSheetProps {
   langMode: MarksheetLanguageMode;
   getSubjectsForStudent: (student: Student, subjects: Subject[]) => Subject[];
   getStudentMarkForSubject: (studentId: string, subjectId: string) => MarksEntry | undefined;
+  highestMarksBySubject?: Record<string, number>;
   meritResult: SingleExamMeritResult;
   isBulkPage?: boolean;
 }
@@ -38,6 +40,7 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
   langMode,
   getSubjectsForStudent,
   getStudentMarkForSubject,
+  highestMarksBySubject,
   meritResult,
   isBulkPage = false,
 }) => {
@@ -49,18 +52,18 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
 
   let grandTotal = 0;
   let totalFullMarks = 0;
-  const gpas: number[] = [];
-  let hasFail = false;
+  const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
 
   const rows =
     enteredSubjectEntries.length > 0
       ? enteredSubjectEntries.map(({ sub, mark: m }) => {
           const breakdown = getMarksheetRowBreakdown(m, sub);
+          const isOpt = isStudentOptionalSubject(student, sub);
           grandTotal += breakdown.total;
           totalFullMarks += breakdown.fullMarks;
-          gpas.push(m.gpa);
-          if (m.grade === 'F') hasFail = true;
+          gpaItems.push({ gpa: m.gpa, isFail: m.grade === 'F', isOptional: isOpt });
           const subName = formatSubjectDisplayName(sub, langMode);
+          const highestVal = highestMarksBySubject?.[sub.id];
 
           return (
             <tr key={sub.id} className="border-b border-slate-300 hover:bg-slate-50/50">
@@ -70,23 +73,33 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
                 {subName.secondary && (
                   <span className="text-slate-500 font-normal text-[10px] ml-1">/ {subName.secondary}</span>
                 )}
+                {isOpt && (
+                  <span className="ml-1.5 px-1.5 py-0.2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold">
+                    {langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ / 4th'}
+                  </span>
+                )}
                 {sub.group && (
                   <span className="ml-1.5 px-1 py-0.2 bg-slate-100 text-slate-600 rounded text-[9px]">
                     {sub.group}
                   </span>
                 )}
               </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center text-slate-700">{breakdown.fullMarks}</td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">
+              <td className="py-1 px-1.5 border-r border-slate-300 text-center text-slate-700 tabular-nums">
+                {breakdown.fullMarks}
+              </td>
+              <td className="py-1 px-1.5 border-r border-slate-300 text-center font-semibold text-slate-700 tabular-nums">
+                {highestVal !== undefined ? highestVal : '—'}
+              </td>
+              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
                 {breakdown.hasWritten ? breakdown.written : '—'}
               </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">
+              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
                 {breakdown.hasMcq ? breakdown.mcq : '—'}
               </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">
+              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
                 {breakdown.hasPractical ? breakdown.practical : '—'}
               </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center font-bold text-slate-900">
+              <td className="py-1 px-1.5 border-r border-slate-300 text-center font-bold text-slate-900 tabular-nums">
                 {breakdown.total}
               </td>
               <td
@@ -97,7 +110,7 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
                 {m.grade}
               </td>
               <td
-                className={`py-1 px-1.5 text-center font-bold ${
+                className={`py-1 px-1.5 text-center font-bold tabular-nums ${
                   m.grade === 'F' ? 'text-rose-600' : 'text-slate-800'
                 }`}
               >
@@ -108,14 +121,28 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
         })
       : studentSubjects.map((sub) => {
           const subName = formatSubjectDisplayName(sub, langMode);
+          const isOpt = isStudentOptionalSubject(student, sub);
+          const highestVal = highestMarksBySubject?.[sub.id];
           return (
             <tr key={sub.id} className="border-b border-slate-300 text-slate-400">
               <td className="py-1 px-2 border-r border-slate-300 font-medium">
                 <span className="font-mono mr-1">{sub.code}</span>
                 <span>{subName.primary}</span>
                 {subName.secondary && <span className="text-[10px] ml-1">/ {subName.secondary}</span>}
+                {isOpt && (
+                  <span className="ml-1.5 px-1 py-0.2 bg-indigo-50 text-indigo-600 rounded text-[9px] font-bold">
+                    {langMode === 'en' ? '4th / Optional' : '৪র্থ বিষয়'}
+                  </span>
+                )}
               </td>
-              <td className="py-1 px-1.5 border-r border-slate-300 text-center">{sub.fullMarks}</td>
+              <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">{sub.fullMarks}</td>
+              <td
+                className={`py-1 px-1.5 border-r border-slate-300 text-center tabular-nums ${
+                  highestVal !== undefined ? 'font-semibold text-slate-600' : ''
+                }`}
+              >
+                {highestVal !== undefined ? highestVal : '—'}
+              </td>
               <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
               <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
               <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
@@ -126,10 +153,10 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
           );
         });
 
-  const totalResult = calculateTotalGPA(gpas, hasFail);
+  const totalResult = calculateExamResultFromSubjects(gpaItems);
   const percentage = totalFullMarks > 0 ? ((grandTotal / totalFullMarks) * 100).toFixed(1) : '0';
   const hasEnteredMarks = enteredSubjectEntries.length > 0;
-  const isPassed = hasEnteredMarks && !hasFail && totalResult.status === 'PASSED' && totalResult.overallGrade !== 'F';
+  const isPassed = hasEnteredMarks && !totalResult.hasCompulsoryFail && totalResult.status === 'PASSED' && totalResult.overallGrade !== 'F';
   const meritTexts = formatMeritSummaryTexts(meritResult, student.section, langMode);
 
   const addressLine =
@@ -251,37 +278,45 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
         </div>
 
         {/* Compact NCTB Grade Reference */}
-        <div className="w-full sm:w-44 shrink-0 border border-slate-300 rounded p-1 text-[9px] bg-slate-50 flex flex-col justify-between">
-          <div className="font-bold text-center border-b border-slate-200 pb-0.5 text-slate-800">
+        <div className="w-full sm:w-48 shrink-0 border border-slate-400 rounded-md overflow-hidden text-[9px] bg-white flex flex-col">
+          <div className="font-bold text-center bg-slate-100 border-b border-slate-300 py-1 px-2 text-slate-800 tracking-tight">
             {texts.gradingTitle}
           </div>
-          <div className="grid grid-cols-2 gap-x-1 text-center py-0.5 leading-tight">
-            <div>
-              80-100% : <strong>A+ (5.0)</strong>
+          <div className="flex-1 flex flex-col tabular-nums">
+            <div className="flex-1 grid grid-cols-2 border-b border-slate-200">
+              <div className="flex items-center justify-center px-1 py-0.5 border-r border-slate-200 whitespace-nowrap">
+                80-100% : <strong className="ml-0.5">A+ (5.0)</strong>
+              </div>
+              <div className="flex items-center justify-center px-1 py-0.5 whitespace-nowrap">
+                50-59% : <strong className="ml-0.5">B (3.0)</strong>
+              </div>
             </div>
-            <div>
-              50-59% : <strong>B (3.0)</strong>
+            <div className="flex-1 grid grid-cols-2 border-b border-slate-200 bg-slate-50/70">
+              <div className="flex items-center justify-center px-1 py-0.5 border-r border-slate-200 whitespace-nowrap">
+                70-79% : <strong className="ml-0.5">A (4.0)</strong>
+              </div>
+              <div className="flex items-center justify-center px-1 py-0.5 whitespace-nowrap">
+                40-49% : <strong className="ml-0.5">C (2.0)</strong>
+              </div>
             </div>
-            <div>
-              70-79% : <strong>A (4.0)</strong>
+            <div className="flex-1 grid grid-cols-2 border-b border-slate-200">
+              <div className="flex items-center justify-center px-1 py-0.5 border-r border-slate-200 whitespace-nowrap">
+                60-69% : <strong className="ml-0.5">A- (3.5)</strong>
+              </div>
+              <div className="flex items-center justify-center px-1 py-0.5 whitespace-nowrap">
+                33-39% : <strong className="ml-0.5">D (1.0)</strong>
+              </div>
             </div>
-            <div>
-              40-49% : <strong>C (2.0)</strong>
+            <div className="py-1 px-1.5 text-center bg-rose-50/80 text-rose-700 font-bold flex items-center justify-center">
+              {texts.gradingFailText}
             </div>
-            <div>
-              60-69% : <strong>A- (3.5)</strong>
-            </div>
-            <div>
-              33-39% : <strong>D (1.0)</strong>
-            </div>
-            <div className="col-span-2 text-rose-700 font-bold">{texts.gradingFailText}</div>
           </div>
         </div>
       </div>
 
       {/* Subject Marks Breakdown Table */}
       <div className="my-2 overflow-x-auto print:overflow-visible">
-        <table className="w-full min-w-[540px] print:min-w-0 text-left border-collapse border border-slate-400 text-[11px]">
+        <table className="w-full min-w-[580px] print:min-w-0 text-left border-collapse border border-slate-400 text-[11px]">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-400 font-bold text-slate-800 text-[10px] uppercase">
               <th className="py-1 px-2 border-r border-slate-400">{texts.colSubject}</th>
@@ -289,31 +324,34 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
                 {texts.colFullMarks}
               </th>
               <th className="py-1 px-1.5 border-r border-slate-400 text-center w-16 whitespace-nowrap">
+                {texts.colHighestMarks}
+              </th>
+              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
                 {texts.colWritten}
               </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-16 whitespace-nowrap">
+              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
                 {texts.colMcq}
                 {texts.colMcqSub && (
                   <span className="block text-[8px] font-semibold text-slate-500">{texts.colMcqSub}</span>
                 )}
               </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-16 whitespace-nowrap">
+              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
                 {texts.colPractical}
                 {texts.colPracticalSub && (
                   <span className="block text-[8px] font-semibold text-slate-500">{texts.colPracticalSub}</span>
                 )}
               </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-16 whitespace-nowrap">
+              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
                 {texts.colTotal}
               </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14">{texts.colGrade}</th>
-              <th className="py-1 px-1.5 text-center w-14">{texts.colGp}</th>
+              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-13">{texts.colGrade}</th>
+              <th className="py-1 px-1.5 text-center w-13">{texts.colGp}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-300">
             {rows}
             <tr className="bg-slate-100 font-bold border-t-2 border-slate-800 text-[11px]">
-              <td colSpan={5} className="py-1.5 px-2 border-r border-slate-400 text-right">
+              <td colSpan={6} className="py-1.5 px-2 border-r border-slate-400 text-right">
                 {grandTotalLabel}
               </td>
               <td className="py-1.5 px-1.5 border-r border-slate-400 text-center text-xs font-black text-slate-900 tabular-nums">

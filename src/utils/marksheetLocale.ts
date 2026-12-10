@@ -1,6 +1,7 @@
 import { Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../types';
 import { SingleExamMeritResult, formatBnOrdinal, formatEnOrdinal } from './examMeritHelper';
-import { calculateTotalGPA } from './grading';
+import { calculateExamResultFromSubjects } from './grading';
+import { isStudentOptionalSubject } from './academicClasses';
 import { getMarksheetRowBreakdown } from './marksheetBreakdown';
 import { buildClassTeacherSignatureHtml, buildPrincipalSignatureHtml } from './signatureHelper';
 import { toEnNumber } from './i18n';
@@ -23,6 +24,7 @@ export interface MarksheetTextPack {
   gradingFailText: string;
   colSubject: string;
   colFullMarks: string;
+  colHighestMarks: string;
   colWritten: string;
   colMcq: string;
   colMcqSub: string;
@@ -75,6 +77,7 @@ export function getMarksheetTexts(
       gradingFailText: '00-32% : F (0.0) Fail',
       colSubject: 'Subject',
       colFullMarks: 'Full Marks',
+      colHighestMarks: 'Highest Mark',
       colWritten: 'Written',
       colMcq: 'MCQ',
       colMcqSub: '',
@@ -123,6 +126,7 @@ export function getMarksheetTexts(
       gradingFailText: '00-32% : F (0.0) ফেল / Fail',
       colSubject: 'বিষয় / Subject',
       colFullMarks: 'পূর্ণমান / Full',
+      colHighestMarks: 'সর্বোচ্চ / Highest',
       colWritten: 'সৃজনশীল / Written',
       colMcq: 'নৈর্ব্যক্তিক',
       colMcqSub: '(MCQ)',
@@ -166,6 +170,7 @@ export function getMarksheetTexts(
     gradingFailText: '00-32% : F (0.0) ফেল',
     colSubject: 'বিষয় (Subject)',
     colFullMarks: 'পূর্ণমান',
+    colHighestMarks: 'সর্বোচ্চ নম্বর',
     colWritten: 'সৃজনশীল',
     colMcq: 'নৈর্ব্যক্তিক',
     colMcqSub: '(MCQ)',
@@ -317,6 +322,7 @@ export interface BuildMarksheetsHtmlParams {
   langMode: MarksheetLanguageMode;
   getSubjectsForStudent: (student: Student, subjects: Subject[]) => Subject[];
   getStudentMarkForSubject: (studentId: string, subjectId: string) => MarksEntry | undefined;
+  highestMarksBySubject?: Record<string, number>;
   meritMap: Map<string, SingleExamMeritResult>;
   title?: string;
 }
@@ -331,6 +337,7 @@ export function buildMarksheetsPrintableHtml({
   langMode,
   getSubjectsForStudent,
   getStudentMarkForSubject,
+  highestMarksBySubject,
   meritMap,
   title,
 }: BuildMarksheetsHtmlParams): string {
@@ -346,20 +353,25 @@ export function buildMarksheetsPrintableHtml({
 
       let grandTotal = 0;
       let totalFullMarks = 0;
-      const gpas: number[] = [];
-      let hasFail = false;
+      const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
 
       const rowsHtml =
         enteredEntries.length > 0
           ? enteredEntries
               .map(({ sub, mark }) => {
                 const breakdown = getMarksheetRowBreakdown(mark, sub);
+                const isOpt = isStudentOptionalSubject(std, sub);
                 grandTotal += breakdown.total;
                 totalFullMarks += breakdown.fullMarks;
-                gpas.push(mark.gpa);
-                if (mark.grade === 'F') hasFail = true;
+                gpaItems.push({ gpa: mark.gpa, isFail: mark.grade === 'F', isOptional: isOpt });
                 const subName = formatSubjectDisplayName(sub, langMode);
+                const optTag = isOpt
+                  ? `<span style="margin-left:5px;padding:1px 4px;border-radius:3px;font-size:8.5px;font-weight:700;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;">${
+                      langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ / 4th'
+                    }</span>`
+                  : '';
 
+                const highestVal = highestMarksBySubject?.[sub.id];
                 return `<tr>
                   <td style="text-align:left;font-weight:600;">
                     <span style="font-family:monospace;color:#64748b;margin-right:4px;">${escapeHtml(sub.code)}</span>
@@ -367,38 +379,47 @@ export function buildMarksheetsPrintableHtml({
                       subName.secondary
                         ? ` <span style="color:#64748b;font-weight:500;font-size:9.5px;">/ ${escapeHtml(subName.secondary)}</span>`
                         : ''
-                    }
+                    }${optTag}
                   </td>
-                  <td>${breakdown.fullMarks}</td>
-                  <td>${breakdown.hasWritten ? breakdown.written : '—'}</td>
-                  <td>${breakdown.hasMcq ? breakdown.mcq : '—'}</td>
-                  <td>${breakdown.hasPractical ? breakdown.practical : '—'}</td>
-                  <td style="font-weight:800;color:#0f172a;">${breakdown.total}</td>
+                  <td style="font-variant-numeric:tabular-nums;">${breakdown.fullMarks}</td>
+                  <td style="font-weight:700;color:#334155;font-variant-numeric:tabular-nums;">${highestVal !== undefined ? highestVal : '—'}</td>
+                  <td style="font-variant-numeric:tabular-nums;">${breakdown.hasWritten ? breakdown.written : '—'}</td>
+                  <td style="font-variant-numeric:tabular-nums;">${breakdown.hasMcq ? breakdown.mcq : '—'}</td>
+                  <td style="font-variant-numeric:tabular-nums;">${breakdown.hasPractical ? breakdown.practical : '—'}</td>
+                  <td style="font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums;">${breakdown.total}</td>
                   <td style="font-weight:800;color:${mark.grade === 'F' ? '#e11d48' : '#047857'};">${escapeHtml(mark.grade)}</td>
-                  <td style="font-weight:700;color:${mark.grade === 'F' ? '#e11d48' : '#1e293b'};">${mark.gpa.toFixed(2)}</td>
+                  <td style="font-weight:700;color:${mark.grade === 'F' ? '#e11d48' : '#1e293b'};font-variant-numeric:tabular-nums;">${mark.gpa.toFixed(2)}</td>
                 </tr>`;
               })
               .join('')
           : studentSubjects
               .map((sub) => {
                 const subName = formatSubjectDisplayName(sub, langMode);
+                const isOpt = isStudentOptionalSubject(std, sub);
+                const highestVal = highestMarksBySubject?.[sub.id];
+                const optTag = isOpt
+                  ? `<span style="margin-left:5px;padding:1px 4px;border-radius:3px;font-size:8.5px;font-weight:700;background:#eef2ff;color:#4338ca;">${
+                      langMode === 'en' ? '4th / Optional' : '৪র্থ বিষয়'
+                    }</span>`
+                  : '';
                 return `<tr style="color:#94a3b8;">
                   <td style="text-align:left;font-weight:500;">
                     <span style="font-family:monospace;margin-right:4px;">${escapeHtml(sub.code)}</span>
                     ${escapeHtml(subName.primary)}${
                       subName.secondary ? ` / ${escapeHtml(subName.secondary)}` : ''
-                    }
+                    }${optTag}
                   </td>
-                  <td>${sub.fullMarks}</td>
+                  <td style="font-variant-numeric:tabular-nums;">${sub.fullMarks}</td>
+                  <td style="color:${highestVal !== undefined ? '#475569' : '#94a3b8'};font-weight:${highestVal !== undefined ? '600' : '400'};font-variant-numeric:tabular-nums;">${highestVal !== undefined ? highestVal : '—'}</td>
                   <td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
                 </tr>`;
               })
               .join('');
 
-      const totalResult = calculateTotalGPA(gpas, hasFail);
+      const totalResult = calculateExamResultFromSubjects(gpaItems);
       const hasEnteredMarks = enteredEntries.length > 0;
       const percentage = totalFullMarks > 0 ? ((grandTotal / totalFullMarks) * 100).toFixed(1) : '0';
-      const isPassed = hasEnteredMarks && !hasFail && totalResult.status === 'PASSED' && totalResult.overallGrade !== 'F';
+      const isPassed = hasEnteredMarks && !totalResult.hasCompulsoryFail && totalResult.status === 'PASSED' && totalResult.overallGrade !== 'F';
 
       const merit = meritMap.get(std.id) || {
         status: 'pending' as const,
@@ -495,14 +516,20 @@ export function buildMarksheetsPrintableHtml({
 
           <div class="grade-box">
             <div class="grade-title">${escapeHtml(texts.gradingTitle)}</div>
-            <div class="grade-grid">
-              <div>80-100% : <strong>A+ (5.0)</strong></div>
-              <div>50-59% : <strong>B (3.0)</strong></div>
-              <div>70-79% : <strong>A (4.0)</strong></div>
-              <div>40-49% : <strong>C (2.0)</strong></div>
-              <div>60-69% : <strong>A- (3.5)</strong></div>
-              <div>33-39% : <strong>D (1.0)</strong></div>
-              <div style="grid-column:span 2;color:#be123c;font-weight:700;">${escapeHtml(texts.gradingFailText)}</div>
+            <div class="grade-rows">
+              <div class="grade-pair">
+                <div>80-100% : <strong>A+ (5.0)</strong></div>
+                <div>50-59% : <strong>B (3.0)</strong></div>
+              </div>
+              <div class="grade-pair">
+                <div>70-79% : <strong>A (4.0)</strong></div>
+                <div>40-49% : <strong>C (2.0)</strong></div>
+              </div>
+              <div class="grade-pair">
+                <div>60-69% : <strong>A- (3.5)</strong></div>
+                <div>33-39% : <strong>D (1.0)</strong></div>
+              </div>
+              <div class="grade-fail">${escapeHtml(texts.gradingFailText)}</div>
             </div>
           </div>
         </div>
@@ -511,19 +538,20 @@ export function buildMarksheetsPrintableHtml({
           <thead>
             <tr>
               <th style="text-align:left;">${escapeHtml(texts.colSubject)}</th>
-              <th style="width:52px;">${escapeHtml(texts.colFullMarks)}</th>
-              <th style="width:58px;">${escapeHtml(texts.colWritten)}</th>
-              <th style="width:58px;">${escapeHtml(texts.colMcq)}${texts.colMcqSub ? `<br/><span style="font-size:8px;color:#64748b;">${escapeHtml(texts.colMcqSub)}</span>` : ''}</th>
-              <th style="width:58px;">${escapeHtml(texts.colPractical)}${texts.colPracticalSub ? `<br/><span style="font-size:8px;color:#64748b;">${escapeHtml(texts.colPracticalSub)}</span>` : ''}</th>
-              <th style="width:58px;">${escapeHtml(texts.colTotal)}</th>
-              <th style="width:54px;">${escapeHtml(texts.colGrade)}</th>
-              <th style="width:54px;">${escapeHtml(texts.colGp)}</th>
+              <th style="width:48px;">${escapeHtml(texts.colFullMarks)}</th>
+              <th style="width:54px;">${escapeHtml(texts.colHighestMarks)}</th>
+              <th style="width:54px;">${escapeHtml(texts.colWritten)}</th>
+              <th style="width:54px;">${escapeHtml(texts.colMcq)}${texts.colMcqSub ? `<br/><span style="font-size:8px;color:#64748b;">${escapeHtml(texts.colMcqSub)}</span>` : ''}</th>
+              <th style="width:54px;">${escapeHtml(texts.colPractical)}${texts.colPracticalSub ? `<br/><span style="font-size:8px;color:#64748b;">${escapeHtml(texts.colPracticalSub)}</span>` : ''}</th>
+              <th style="width:54px;">${escapeHtml(texts.colTotal)}</th>
+              <th style="width:50px;">${escapeHtml(texts.colGrade)}</th>
+              <th style="width:50px;">${escapeHtml(texts.colGp)}</th>
             </tr>
           </thead>
           <tbody>
             ${rowsHtml}
             <tr style="background:#f1f5f9;font-weight:800;border-top:2px solid #1e293b;">
-              <td colspan="5" style="text-align:right;">${escapeHtml(grandTotalLabel)}</td>
+              <td colspan="6" style="text-align:right;">${escapeHtml(grandTotalLabel)}</td>
               <td style="font-size:11.5px;">${
                 hasEnteredMarks ? `${grandTotal}<span style="display:block;font-size:8.5px;color:#64748b;">(${percentage}%)</span>` : '—'
               }</td>
@@ -599,9 +627,14 @@ export function buildMarksheetsPrintableHtml({
     .photo-cap { font-size: 8px; font-weight: 700; color: #64748b; margin-top: 2px; }
     .bio-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 10.5px; align-content: center; }
     .lbl { color: #64748b; }
-    .grade-box { width: 168px; flex-shrink: 0; border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 6px; background: #f8fafc; font-size: 8.8px; }
-    .grade-title { font-weight: 800; text-align: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px; margin-bottom: 3px; }
-    .grade-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 4px; text-align: center; }
+    .grade-box { width: 186px; flex-shrink: 0; border: 1px solid #94a3b8; border-radius: 5px; background: #fff; font-size: 8.6px; display: flex; flex-direction: column; overflow: hidden; }
+    .grade-title { font-weight: 800; text-align: center; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; padding: 3px 6px; color: #1e293b; }
+    .grade-rows { flex: 1; display: flex; flex-direction: column; }
+    .grade-pair { flex: 1; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid #e2e8f0; font-variant-numeric: tabular-nums; }
+    .grade-pair:nth-child(even) { background: #f8fafc; }
+    .grade-pair > div { display: flex; align-items: center; justify-content: center; padding: 2px 3px; text-align: center; white-space: nowrap; }
+    .grade-pair > div:first-child { border-right: 1px solid #e2e8f0; }
+    .grade-fail { display: flex; align-items: center; justify-content: center; padding: 3px 4px; text-align: center; background: #fff1f2; color: #be123c; font-weight: 700; font-variant-numeric: tabular-nums; }
     table { width: 100%; border-collapse: collapse; font-size: 10.5px; margin: 6px 0; }
     th, td { border: 1px solid #94a3b8; padding: 4px 6px; text-align: center; }
     th { background: #f1f5f9; font-weight: 800; font-size: 9.5px; text-transform: uppercase; border-color: #64748b; }

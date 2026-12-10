@@ -35,6 +35,7 @@ import {
   Settings,
   Headphones,
   FileSpreadsheet,
+  Pin,
 } from 'lucide-react';
 import { useState, useMemo, useEffect } from 'react';
 import { SuperAdminStaffRBAC } from './SuperAdminStaffRBAC';
@@ -44,6 +45,7 @@ import { StudentDedicatedDashboard } from './StudentDedicatedDashboard';
 import { TeacherDedicatedDashboard } from './TeacherDedicatedDashboard';
 import { SuperAdminDraftApprovals } from './SuperAdminDraftApprovals';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
+import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
 
 interface DashboardViewProps {
   onNavigate: (tab: string) => void;
@@ -86,13 +88,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
   const invoices = StorageService.getInvoices();
   const payments = StorageService.getPayments();
   const expenses = StorageService.getExpenses();
-  const notices = StorageService.getNotices();
+  const notices = sortNoticesWithPinnedFirst(StorageService.getNotices());
   const routines = StorageService.getRoutines();
   const exams = StorageService.getExams();
   const enquiries = StorageService.getEnquiries();
 
   // Dynamic Metrics
-  const activeStudents = students.filter((s) => s.status !== 'inactive' && s.status !== 'transferred');
+  const activeStudents = students.filter(
+    (s) => s.status !== 'inactive' && s.status !== 'transferred' && s.status !== 'graduated'
+  );
   const activeStudentsCount = activeStudents.length;
   const activeStaffCount = staff.filter((s) => s.status === 'active').length;
 
@@ -522,11 +526,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                 key={n.id}
                 className="p-3 rounded-lg border border-slate-100 bg-slate-50 hover:bg-slate-100/70 transition-colors"
               >
-                <div className="flex items-center justify-between">
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded uppercase bg-blue-100 text-blue-700">
-                    {n.category}
-                  </span>
-                  <span className="text-[10px] text-slate-400">{n.date}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <span className="uppercase text-blue-700">{n.category}</span>
+                    {n.isPinned && (
+                      <span className="inline-flex items-center gap-0.5 text-indigo-700">
+                        · <Pin className="w-3 h-3" /> {language === 'bn' ? 'পিন' : 'Pinned'}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-400 tabular-nums">{n.date}</span>
                 </div>
                 <h4 className="text-xs font-bold text-slate-800 mt-1.5 line-clamp-1">
                   {n.title}

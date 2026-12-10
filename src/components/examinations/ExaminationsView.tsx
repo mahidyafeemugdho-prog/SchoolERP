@@ -5,7 +5,7 @@ import { useSchool } from '../../context/SchoolContext';
 import { StorageService } from '../../services/storage';
 import {
   calculateSubjectGrade,
-  calculateTotalGPA,
+  calculateExamResultFromSubjects,
   calculateCombinedCGPA,
   CombinedPassPolicy,
   ExamGPABreakdown,
@@ -21,11 +21,13 @@ import {
   classHasGroups,
   isEarlyChildhoodClass,
   formatClassOptionLabel,
+  isStudentOptionalSubject,
+  getSubjectsForStudentProfile,
 } from '../../utils/academicClasses';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { ClassTeacherSignatureDisplay } from '../common/ClassTeacherSignatureDisplay';
 import { buildPrincipalSignatureHtml, buildClassTeacherSignatureHtml } from '../../utils/signatureHelper';
-import { computeClassExamMeritMap } from '../../utils/examMeritHelper';
+import { computeClassExamMeritMap, computeHighestMarksBySubject } from '../../utils/examMeritHelper';
 import { compressSignatureImage } from '../../utils/storageHelper';
 import {
   MarksheetLanguageMode,
@@ -33,6 +35,8 @@ import {
 } from '../../utils/marksheetLocale';
 import { OfficialMarksheetSheet } from './OfficialMarksheetSheet';
 import { DigitInput } from '../common/DigitInput';
+import { CommunicationDispatchModal, QuickCommButtons } from '../common/CommunicationDispatchModal';
+import { buildExamResultMessage, CommunicationRecipient } from '../../utils/communicationHelper';
 import {
   Award,
   Search,
@@ -83,6 +87,7 @@ import {
 import {
   AdmitCardTemplate,
   AdmitCardFormat,
+  AdmitCardVariant,
   InstructionMode,
   TableDensity,
 } from '../certificates/AdmitCardTemplate';
@@ -97,31 +102,18 @@ import {
   resolveEffectiveApprovalStatus,
 } from '../../utils/approvalWorkflow';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
-import { canManageExamRoutine as canManageExamRoutineHelper } from '../../utils/permissions';
+import {
+  canManageExamRoutine as canManageExamRoutineHelper,
+  canTeacherEditExamMarks,
+} from '../../utils/permissions';
 
-// Helper to get subjects specifically matching a student's class and secondary stream (group)
+// Helper to get subjects specifically matching a student's class, secondary stream (group), and optional/4th subject
 export const getSubjectsForStudent = (
   student: Student,
   allClassSubjects: Subject[],
   academicClasses?: ClassInfo[]
 ): Subject[] => {
-  if (!student) return allClassSubjects;
-  const hasSecondaryGroups = academicClasses
-    ? classHasGroups(student.className, academicClasses)
-    : ['Class 9', 'Class 10'].includes(student.className);
-  if (!hasSecondaryGroups) {
-    return allClassSubjects;
-  }
-  const sGroup = (student.group || 'Science').toLowerCase();
-  return allClassSubjects.filter((sub) => {
-    if (!sub.group || sub.group === 'General') return true;
-    const subGroup = sub.group.toLowerCase();
-    if (sGroup.includes('science') && subGroup.includes('science')) return true;
-    if ((sGroup.includes('commerce') || sGroup.includes('business')) && (subGroup.includes('commerce') || subGroup.includes('business'))) return true;
-    if ((sGroup.includes('humanities') || sGroup.includes('arts')) && (subGroup.includes('humanities') || subGroup.includes('arts'))) return true;
-    if (sGroup.includes('vocational') && subGroup.includes('vocational')) return true;
-    return subGroup === sGroup;
-  });
+  return getSubjectsForStudentProfile(student, allClassSubjects, academicClasses);
 };
 
 export type ExamSubTab =
@@ -268,6 +260,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
   const [selectedAdmitCardStudentId, setSelectedAdmitCardStudentId] = useState<string>('');
   const [showPrintAllAdmitCards, setShowPrintAllAdmitCards] = useState<boolean>(false);
   const [admitFormat, setAdmitFormat] = useState<AdmitCardFormat>('a4_full');
+  const [admitTemplateVariant, setAdmitTemplateVariant] = useState<AdmitCardVariant>('with_routine');
   const [admitTwoPerPageMode, setAdmitTwoPerPageMode] = useState<'duplicate' | 'two_students'>('duplicate');
   const [admitDensity, setAdmitDensity] = useState<TableDensity>('auto');
   const [admitInstructionMode, setAdmitInstructionMode] = useState<InstructionMode>('auto' as any);
@@ -281,6 +274,13 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
   const [marksheetPrintNotice, setMarksheetPrintNotice] = useState<string | null>(null);
   const [showTranscriptSigEditor, setShowTranscriptSigEditor] = useState<boolean>(false);
   const [transcriptClassTeacherNameDraft, setTranscriptClassTeacherNameDraft] = useState<string>('');
+  const [examCommModalConfig, setExamCommModalConfig] = useState<{
+    title: string;
+    subtitle: string;
+    recipients: CommunicationRecipient[];
+    defaultMessage: string;
+    initialFilter?: string;
+  } | null>(null);
 
   // Exam Modal (Add / Edit)
   const [showAddExamModal, setShowAddExamModal] = useState<boolean>(false);
@@ -337,6 +337,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
   const handleSaveMarksExplicit = () => {
     if (!currentSubject) return;
+    if (!canEditMarksNow) {
+      showWorkflowNotice(
+        language === 'bn'
+          ? 'এই পরীক্ষাটি প্রকাশিত (Published) হয়েছে — শিক্ষকরা আর নম্বর এন্ট্রি বা পরিবর্তন করতে পারবেন না।'
+          : 'This exam is published — teachers can no longer enter or modify marks.'
+      );
+      return;
+    }
     const meta = isApprover
       ? buildSuperAdminPublishMeta(actorName)
       : buildTeacherDraftMeta(currentUser, 'draft');
@@ -348,7 +356,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
         ...meta,
       }));
     if (currentSubjectEntries.length > 0) {
-      StorageService.saveMarksBatch(currentSubjectEntries);
+      StorageService.saveMarksBatch(currentSubjectEntries, { actorRole: activeRole });
       setAllMarks(StorageService.getMarks());
     }
     const now = new Date().toLocaleTimeString(language === 'bn' ? 'bn-BD' : 'en-US', {
@@ -365,6 +373,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
   const handleSubmitMarksForApproval = () => {
     if (!currentSubject) return;
+    if (!canEditMarksNow) {
+      showWorkflowNotice(
+        language === 'bn'
+          ? 'এই পরীক্ষাটি প্রকাশিত (Published) হয়েছে — শিক্ষকরা আর নম্বর পরিবর্তন বা জমা দিতে পারবেন না।'
+          : 'This exam is published — teachers can no longer submit or modify marks.'
+      );
+      return;
+    }
     const currentEntries = allMarks.filter(
       (m) => m.examId === selectedExamId && m.subjectId === currentSubject.id
     );
@@ -379,6 +395,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     const count = StorageService.submitMarksDraft(selectedExamId, currentSubject.id, {
       name: actorName,
       id: currentUser?.id,
+      role: activeRole,
     });
     setAllMarks(StorageService.getMarks());
     showWorkflowNotice(
@@ -456,8 +473,11 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     setNewExamEnd(end);
   };
 
-  // Current selected exam
+  // Current selected exam & teacher publish-lock enforcement
   const currentExam = exams.find((e) => e.id === selectedExamId) || exams[0];
+  const isMarksLockedByPublish =
+    Boolean(currentExam?.isPublished) && !canTeacherEditExamMarks(activeRole, currentExam);
+  const canEditMarksNow = canManage && !isMarksLockedByPublish;
 
   // Identify student if student role is active
   const authenticatedStudent: Student | undefined = React.useMemo(() => {
@@ -522,7 +542,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
   // Handle Mark Entry Change
   const handleMarkChange = (studentId: string, field: 'written' | 'mcq' | 'practical', value: number) => {
-    if (!canManage || !currentSubject) return;
+    if (!canEditMarksNow || !currentSubject) return;
     const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0;
 
     const existingIndex = allMarks.findIndex(
@@ -566,7 +586,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     entry.grade = gradeInfo.grade;
     entry.gpa = gradeInfo.gpa;
 
-    StorageService.saveMarksBatch([entry]);
+    StorageService.saveMarksBatch([entry], { actorRole: activeRole });
     setAllMarks(StorageService.getMarks());
   };
 
@@ -578,6 +598,101 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
       return undefined;
     }
     return found;
+  };
+
+  const schoolCommName =
+    language === 'bn' ? school.nameBn || school.nameEn || 'School' : school.nameEn || school.nameBn || 'School';
+  const examDisplayName =
+    language === 'bn'
+      ? currentExam?.nameBn || currentExam?.nameEn || 'পরীক্ষা'
+      : currentExam?.nameEn || currentExam?.nameBn || 'Examination';
+
+  const buildSingleExamRecipientForStudent = (
+    std: Student,
+    meritEntry?: { totalObtained: number; totalFullMarks: number; gpa: number; overallGrade: string; status: string; classRank: number | null }
+  ): CommunicationRecipient | null => {
+    const phone = std.guardianPhone || std.fatherPhone || std.motherPhone || std.phone || '';
+    if (!phone.trim()) return null;
+
+    let totalObtained = meritEntry?.totalObtained ?? 0;
+    let fullMarks = meritEntry?.totalFullMarks ?? 0;
+    let gpa = meritEntry?.gpa ?? 0;
+    let grade = meritEntry?.overallGrade ?? '—';
+    let statusStr = meritEntry?.status === 'passed' ? 'PASSED' : meritEntry?.status === 'failed' ? 'FAILED' : 'PENDING';
+    const rank = meritEntry?.classRank ?? undefined;
+
+    if (!meritEntry) {
+      const relevantSubs = getSubjectsForStudent(std, classSubjects, academicClasses);
+      const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
+      relevantSubs.forEach((sub) => {
+        const m = getStudentMarkForSubject(std.id, sub.id);
+        if (m) {
+          totalObtained += m.total;
+          fullMarks += sub.fullMarks;
+          gpaItems.push({
+            gpa: m.gpa,
+            isFail: m.grade === 'F',
+            isOptional: isStudentOptionalSubject(std, sub),
+          });
+        }
+      });
+      const res = calculateExamResultFromSubjects(gpaItems);
+      gpa = res.totalGPA;
+      grade = res.overallGrade;
+      statusStr = res.status;
+    }
+
+    const message = buildExamResultMessage({
+      studentName: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+      roll: std.roll,
+      className: std.className,
+      section: std.section,
+      examName: examDisplayName,
+      totalObtained,
+      fullMarks,
+      gpa,
+      grade,
+      status: statusStr,
+      rank,
+      schoolName: schoolCommName,
+      lang: language === 'bn' ? 'bn' : 'en',
+    });
+
+    return {
+      id: `exam-std-${std.id}`,
+      name: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+      subLabel: `Roll ${std.roll} · GPA ${gpa.toFixed(2)} (${grade}) · ${statusStr}`,
+      guardianName: std.guardianName,
+      phone,
+      category: statusStr === 'PASSED' ? 'passed' : 'failed',
+      message,
+    };
+  };
+
+  const openSingleExamResultCommModal = (targetList: Student[], subtitleLabel?: string) => {
+    const meritMap = computeClassExamMeritMap({
+      classStudents,
+      classSubjects,
+      getSubjectsForStudent: (std, subs) => getSubjectsForStudent(std, subs, academicClasses),
+      getStudentMarkForSubject,
+    });
+    const recipients = targetList
+      .map((std) => buildSingleExamRecipientForStudent(std, meritMap.get(std.id)))
+      .filter((x): x is CommunicationRecipient => Boolean(x));
+
+    setExamCommModalConfig({
+      title:
+        language === 'bn'
+          ? `পরীক্ষার ফলাফল · কল / SMS / WhatsApp (${selectedClass})`
+          : `Exam Result Call / SMS / WhatsApp (${selectedClass})`,
+      subtitle: subtitleLabel || `${examDisplayName} · ${selectedClass}`,
+      recipients,
+      defaultMessage:
+        language === 'bn'
+          ? `সম্মানিত অভিভাবক, ${examDisplayName}-এর ${selectedClass}-এর ফলাফল প্রকাশিত হয়েছে। বিস্তারিত জানতে বিদ্যালয়ে যোগাযোগ করুন। — ${schoolCommName}`
+          : `Dear Guardian, ${examDisplayName} results for ${selectedClass} are ready. Please check your child's result. — ${schoolCommName}`,
+      initialFilter: 'all',
+    });
   };
 
   // Toggle publish status (SuperAdmin only)
@@ -1212,10 +1327,11 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   else if (sub.group === 'Humanities' || sub.group === 'Arts') groupLabel = ' [মানবিক / Humanities]';
                   else if (sub.group === 'Vocational') groupLabel = ' [কারিগরি / Vocational]';
                   else if (classHasGroups(selectedClass, academicClasses)) groupLabel = ' [বাধ্যতামূলক / Compulsory]';
+                  const optionalTag = sub.isOptional ? ' [৪র্থ / Optional]' : '';
 
                   return (
                     <option key={sub.id} value={sub.id}>
-                      {sub.code} - {language === 'bn' ? (sub.nameBn || sub.nameEn) : sub.nameEn}{groupLabel} (Full: {sub.fullMarks})
+                      {sub.code} - {language === 'bn' ? (sub.nameBn || sub.nameEn) : sub.nameEn}{groupLabel}{optionalTag} (Full: {sub.fullMarks})
                     </option>
                   );
                 })}
@@ -1944,6 +2060,40 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               </div>
             </div>
 
+            {/* Template Variant Selector (With Routine vs Clean Without Routine) */}
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center space-x-2">
+                <span className="font-bold text-slate-700 flex items-center space-x-1">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <span>{language === 'bn' ? 'প্রবেশপত্র টেমপ্লেট:' : 'Admit Template:'}</span>
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setAdmitTemplateVariant('with_routine')}
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                      admitTemplateVariant === 'with_routine'
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'bn' ? 'টেমপ্লেট ১: রুটিনসহ প্রবেশপত্র' : 'Template 1: With Exam Routine'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdmitTemplateVariant('no_routine')}
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                      admitTemplateVariant === 'no_routine'
+                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'bn' ? 'টেমপ্লেট ২: রুটিন ছাড়া (ক্লিন কার্ড)' : 'Template 2: Without Routine'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {/* Layout, Half-A4, Density & Instructions Toolbar */}
             <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               {/* Page Format Selector */}
@@ -2044,7 +2194,12 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             {/* Smart Advisory Banner */}
             <div className="p-2.5 rounded-xl border text-xs bg-slate-50 flex items-center justify-between">
               <div className="flex items-center space-x-2">
-                {admitCardRoutines.length <= 7 ? (
+                {admitTemplateVariant === 'no_routine' ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] flex items-center space-x-1">
+                    <Sparkles className="w-3 h-3 text-emerald-600" />
+                    <span>{language === 'bn' ? 'রুটিন ছাড়া টেমপ্লেট' : 'No-Routine Template'}</span>
+                  </span>
+                ) : admitCardRoutines.length <= 7 ? (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] flex items-center space-x-1">
                     <Sparkles className="w-3 h-3 text-emerald-600" />
                     <span>{language === 'bn' ? 'কম বিষয়' : 'Few Subjects'}</span>
@@ -2056,7 +2211,11 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   </span>
                 )}
                 <span className="text-slate-700 font-medium text-[11px]">
-                  {admitCardRoutines.length <= 7 ? (
+                  {admitTemplateVariant === 'no_routine' ? (
+                    language === 'bn'
+                      ? `রুটিন ছাড়া প্রবেশপত্র টেমপ্লেট সক্রিয় রয়েছে — পিতা-মাতার নাম, রোল, ছবি, কেন্দ্র ও নির্দেশনাসহ A4 বা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
+                      : `Clean Admit Card (without exam routine) is active — supports A4, Half A4, 2 Cards/Page, bulk print, and custom rules!`
+                  ) : admitCardRoutines.length <= 7 ? (
                     language === 'bn'
                       ? `এই শ্রেণিতে মোট ${admitCardRoutines.length}টি বিষয় রয়েছে। পেপার সাশ্রয় করতে 'হাফ A4' অথবা '১ পাতায় ২টি (পেপার সেভার)' বেছে নিতে পারেন!`
                       : `This class has ${admitCardRoutines.length} subjects. Consider using 'Half A4' or '2 Cards / A4' to save paper!`
@@ -2087,6 +2246,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                     format={admitFormat}
                     instructionMode={admitInstructionMode}
                     density={admitDensity}
+                    templateVariant={admitTemplateVariant}
                     twoPerPageMode={admitTwoPerPageMode}
                     pairedStudent={classStudents.find((s) => s.id !== admitCardStudent.id) || admitCardStudent}
                     pairedRoutines={currentClassRoutines}
@@ -2129,6 +2289,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               format="two_per_page"
                               instructionMode={admitInstructionMode}
                               density={admitDensity}
+                              templateVariant={admitTemplateVariant}
                               twoPerPageMode={admitTwoPerPageMode}
                               pairedStudent={secondStd}
                               pairedRoutines={secondRoutines}
@@ -2156,6 +2317,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               format={admitFormat}
                               instructionMode={admitInstructionMode}
                               density={admitDensity}
+                              templateVariant={admitTemplateVariant}
                               language={language}
                             />
                           </div>
@@ -2274,10 +2436,23 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                     setSelectedExamId(exam.id);
                     setActiveTab('marks_entry');
                   }}
-                  className="font-semibold text-blue-600 hover:underline flex items-center space-x-1"
+                  className={`font-semibold hover:underline flex items-center space-x-1 ${
+                    exam.isPublished && !canTeacherEditExamMarks(activeRole, exam)
+                      ? 'text-amber-700'
+                      : 'text-blue-600'
+                  }`}
                 >
-                  <span>{language === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
-                  <span>&rarr;</span>
+                  {exam.isPublished && !canTeacherEditExamMarks(activeRole, exam) ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>{language === 'bn' ? 'নম্বর দেখুন (লক করা)' : 'View Marks (Locked)'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{language === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
+                      <span>&rarr;</span>
+                    </>
+                  )}
                 </button>
                 <button
                   onClick={() => {
@@ -2329,7 +2504,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 </div>
               )}
 
-              {canManage && (
+              {canEditMarksNow ? (
                 <>
                   <button
                     type="button"
@@ -2368,9 +2543,37 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                     </span>
                   </button>
                 </>
-              )}
+              ) : isMarksLockedByPublish ? (
+                <div className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs">
+                  <Lock className="w-3.5 h-3.5 text-amber-700" />
+                  <span>
+                    {language === 'bn'
+                      ? 'পরীক্ষা প্রকাশিত — নম্বর লক করা'
+                      : 'Exam Published — Marks Locked'}
+                  </span>
+                </div>
+              ) : null}
             </div>
           </div>
+
+          {/* Teacher Published-Exam Lock Banner */}
+          {isMarksLockedByPublish && (
+            <div className="px-4 py-3 bg-amber-50 border-b border-amber-200 flex items-start sm:items-center gap-2.5 text-xs text-amber-950">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+              <div className="space-y-0.5">
+                <p className="font-bold text-amber-950">
+                  {language === 'bn'
+                    ? 'এই পরীক্ষাটি ইতোমধ্যে প্রকাশিত (Published) হয়েছে — শিক্ষকদের জন্য নম্বর এন্ট্রি ও পরিবর্তন বন্ধ রয়েছে।'
+                    : 'This exam is already published — marks entry and editing are locked for teachers.'}
+                </p>
+                <p className="text-[11px] text-amber-800">
+                  {language === 'bn'
+                    ? 'নম্বর কোনোভাবে পরিবর্তন বা সংশোধনের প্রয়োজন হলে সুপার অ্যাডমিনকে পরীক্ষাটি Unpublish করতে অনুরোধ করুন।'
+                    : 'You can review marks in read-only mode. Contact Super Admin to unpublish the exam if corrections are needed.'}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Subject Marks Entry Draft -> SuperAdmin Approval Status Bar */}
           {(() => {
@@ -2476,7 +2679,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {canManage && !isApprover && subMarks.length > 0 && effectiveStatus !== 'published' && (
+                  {canEditMarksNow && !isApprover && subMarks.length > 0 && effectiveStatus !== 'published' && (
                     <button
                       type="button"
                       onClick={handleSubmitMarksForApproval}
@@ -2599,11 +2802,16 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               </td>
                               <td className="py-3 px-4">
                                 <div className="font-semibold text-slate-900">{std.nameEn}</div>
-                                <div className="text-[11px] text-slate-500 flex items-center space-x-1.5">
+                                <div className="text-[11px] text-slate-500 flex items-center space-x-1.5 flex-wrap">
                                   <span>{std.studentId}</span>
                                   {isNineOrTen && (
                                     <span className="font-bold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200 text-[10px]">
                                       {std.group || 'Science'}
+                                    </span>
+                                  )}
+                                  {isStudentOptionalSubject(std, currentSubject) && (
+                                    <span className="font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-200 text-[10px]">
+                                      {language === 'bn' ? '৪র্থ বিষয়' : '4th Subject'}
                                     </span>
                                   )}
                                 </div>
@@ -2611,7 +2819,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               <td className="py-3 px-4">
                                 <DigitInput
                                   allowDecimal
-                                  disabled={!canManage || !isEditingMarks}
+                                  disabled={!canEditMarksNow || !isEditingMarks}
                                   min={0}
                                   max={currentSubject.writtenMarks}
                                   value={m.written}
@@ -2622,7 +2830,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               <td className="py-3 px-4">
                                 <DigitInput
                                   allowDecimal
-                                  disabled={!canManage || !isEditingMarks || !currentSubject.mcqMarks}
+                                  disabled={!canEditMarksNow || !isEditingMarks || !currentSubject.mcqMarks}
                                   min={0}
                                   max={currentSubject.mcqMarks || 0}
                                   value={m.mcq}
@@ -2633,7 +2841,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               <td className="py-3 px-4">
                                 <DigitInput
                                   allowDecimal
-                                  disabled={!canManage || !isEditingMarks || !currentSubject.practicalMarks}
+                                  disabled={!canEditMarksNow || !isEditingMarks || !currentSubject.practicalMarks}
                                   min={0}
                                   max={currentSubject.practicalMarks || 0}
                                   value={m.practical}
@@ -2682,7 +2890,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   : `Total Students: ${classStudents.length} | Subject: ${currentSubject.nameEn}`}
               </span>
             </div>
-            {canManage && (
+            {canEditMarksNow && (
               <div className="flex items-center space-x-2">
                 <button
                   type="button"
@@ -2763,18 +2971,35 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               )}
 
               {activeRole !== 'student' && filteredReportCardStudents.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleOpenBulkMarksheets}
-                  className="flex items-center space-x-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>
-                    {language === 'bn'
-                      ? `পুরো শ্রেণির মার্কশিট একসাথে প্রিন্ট (${filteredReportCardStudents.length} জন)`
-                      : `Print All Class Marksheets (${filteredReportCardStudents.length})`}
-                  </span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSingleExamResultCommModal(
+                        filteredReportCardStudents,
+                        `${examDisplayName} · ${selectedClass}`
+                      )
+                    }
+                    className="flex items-center space-x-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {language === 'bn' ? 'রেজাল্ট কল / SMS / WhatsApp' : 'Result Call / SMS / WA'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenBulkMarksheets}
+                    className="flex items-center space-x-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>
+                      {language === 'bn'
+                        ? `পুরো শ্রেণির মার্কশিট একসাথে প্রিন্ট (${filteredReportCardStudents.length} জন)`
+                        : `Print All Class Marksheets (${filteredReportCardStudents.length})`}
+                    </span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -2796,11 +3021,18 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           <div className="divide-y divide-slate-100">
             {filteredReportCardStudents.map((std) => {
               const relevantSubs = getSubjectsForStudent(std, classSubjects, academicClasses);
-              const studentSubjectMarks = relevantSubs.map((sub) => getStudentMarkForSubject(std.id, sub.id));
-              const validMarks = studentSubjectMarks.filter(Boolean) as MarksEntry[];
-              const hasFail = validMarks.some((m) => m.grade === 'F');
-              const gpas = validMarks.map((m) => m.gpa);
-              const gpaResult = calculateTotalGPA(gpas, hasFail);
+              const gpaItems = relevantSubs
+                .map((sub) => {
+                  const m = getStudentMarkForSubject(std.id, sub.id);
+                  if (!m) return null;
+                  return {
+                    gpa: m.gpa,
+                    isFail: m.grade === 'F',
+                    isOptional: isStudentOptionalSubject(std, sub),
+                  };
+                })
+                .filter((x): x is { gpa: number; isFail: boolean; isOptional: boolean } => Boolean(x));
+              const gpaResult = calculateExamResultFromSubjects(gpaItems);
 
               return (
                 <div key={std.id} className="p-4 flex items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors">
@@ -2820,18 +3052,40 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center space-x-3 sm:space-x-4 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0">
                     <div className="text-right">
-                      <div className="text-xs font-bold text-slate-900">
+                      <div className="text-xs font-bold text-slate-900 tabular-nums">
                         GPA: <span className="text-blue-700">{gpaResult.totalGPA.toFixed(2)}</span>
                       </div>
                       <div className={`text-[10px] font-bold ${gpaResult.overallGrade === 'A+' ? 'text-emerald-600' : gpaResult.overallGrade === 'F' ? 'text-rose-600' : 'text-blue-600'}`}>
                         Grade: {gpaResult.overallGrade} ({gpaResult.status})
                       </div>
                     </div>
+                    {activeRole !== 'student' && (
+                      <QuickCommButtons
+                        compact
+                        phone={std.guardianPhone || std.fatherPhone || std.motherPhone || std.phone}
+                        recipientName={language === 'bn' ? std.nameBn || std.nameEn : std.nameEn}
+                        message={buildExamResultMessage({
+                          studentName: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+                          roll: std.roll,
+                          className: std.className,
+                          section: std.section,
+                          examName: examDisplayName,
+                          totalObtained: relevantSubs.reduce((sum, s) => sum + (getStudentMarkForSubject(std.id, s.id)?.total ?? 0), 0),
+                          fullMarks: relevantSubs.reduce((sum, s) => sum + s.fullMarks, 0),
+                          gpa: gpaResult.totalGPA,
+                          grade: gpaResult.overallGrade,
+                          status: gpaResult.status,
+                          schoolName: schoolCommName,
+                          lang: language === 'bn' ? 'bn' : 'en',
+                        })}
+                        contextLabel={`Marksheet (${examDisplayName})`}
+                      />
+                    )}
                     <button
                       onClick={() => handleOpenTranscript(std)}
-                      className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs"
+                      className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs whitespace-nowrap shrink-0"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       <span>{language === 'bn' ? 'মার্কশিট দেখুন' : 'View Marksheet'}</span>
@@ -2857,13 +3111,30 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 {currentExam?.nameEn} • Session 2026
               </p>
             </div>
-            <button
-              onClick={() => window.print()}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{t('print')}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              {activeRole !== 'student' && classStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSingleExamResultCommModal(
+                      classStudents,
+                      `${examDisplayName} · Tabulation (${selectedClass})`
+                    )
+                  }
+                  className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{language === 'bn' ? 'ফলাফল কল / SMS / WhatsApp' : 'Result Call / SMS / WA'}</span>
+                </button>
+              )}
+              <button
+                onClick={() => window.print()}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{t('print')}</span>
+              </button>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-[11px]">
@@ -2886,10 +3157,11 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               <tbody className="divide-y divide-slate-100">
                 {classStudents.map((std) => {
                   let totalObtained = 0;
-                  const gpas: number[] = [];
-                  let hasFail = false;
+                  const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
                   const isNineOrTen = classHasGroups(std.className, academicClasses);
-                  const sGroup = (std.group || 'Science').toLowerCase();
+                  const allowedSubIds = new Set(
+                    getSubjectsForStudent(std, classSubjects, academicClasses).map((s) => s.id)
+                  );
 
                   return (
                     <tr key={std.id} className="hover:bg-slate-50/60">
@@ -2901,17 +3173,17 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         )}
                       </td>
                       {classSubjects.map((sub) => {
-                        let isStudentSubject = true;
-                        if (isNineOrTen && sub.group && sub.group !== 'General') {
-                          const subGroup = sub.group.toLowerCase();
-                          isStudentSubject = subGroup.includes(sGroup) || sGroup.includes(subGroup);
-                        }
+                        const isStudentSubject = allowedSubIds.has(sub.id);
+                        const isOpt = isStudentSubject && isStudentOptionalSubject(std, sub);
 
                         const m = isStudentSubject ? getStudentMarkForSubject(std.id, sub.id) : undefined;
                         if (isStudentSubject && m) {
                           totalObtained += m.total;
-                          gpas.push(m.gpa);
-                          if (m.grade === 'F') hasFail = true;
+                          gpaItems.push({
+                            gpa: m.gpa,
+                            isFail: m.grade === 'F',
+                            isOptional: isOpt,
+                          });
                         }
 
                         return (
@@ -2921,7 +3193,9 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                             ) : m ? (
                               <div>
                                 <span className="font-semibold text-slate-800">{m.total}</span>
-                                <span className="text-[9px] text-slate-500 block">({m.grade})</span>
+                                <span className="text-[9px] text-slate-500 block">
+                                  ({m.grade}){isOpt ? ' 4th' : ''}
+                                </span>
                               </div>
                             ) : (
                               <span className="text-slate-300">-</span>
@@ -2930,7 +3204,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         );
                       })}
                       {(() => {
-                        const res = calculateTotalGPA(gpas, hasFail);
+                        const res = calculateExamResultFromSubjects(gpaItems);
                         return (
                           <>
                             <td className="py-2.5 px-3 text-center font-bold text-slate-900 border-l border-slate-200">
@@ -3021,9 +3295,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           if (!isCombinedMode) {
             let totalObtained = 0;
             let fullMarks = 0;
-            const gpas: number[] = [];
-            let hasFail = false;
-            let failedCount = 0;
+            const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
             let subjectsWithMarksCount = 0;
 
             relevantSubs.forEach((sub) => {
@@ -3032,15 +3304,17 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 fullMarks += sub.fullMarks;
                 subjectsWithMarksCount++;
                 totalObtained += m.total;
-                gpas.push(m.gpa);
-                if (m.grade === 'F') {
-                  hasFail = true;
-                  failedCount++;
-                }
+                gpaItems.push({
+                  gpa: m.gpa,
+                  isFail: m.grade === 'F',
+                  isOptional: isStudentOptionalSubject(std, sub),
+                });
               }
             });
 
-            const res = calculateTotalGPA(gpas, hasFail);
+            const res = calculateExamResultFromSubjects(gpaItems);
+            const hasFail = res.hasCompulsoryFail;
+            const failedCount = res.failedCompulsoryCount;
             const percentage = fullMarks > 0 ? Math.round((totalObtained / fullMarks) * 100) : 0;
 
             return {
@@ -3062,8 +3336,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           const examBreakdowns: ExamGPABreakdown[] = effectiveExams.map((ex) => {
             let exObtained = 0;
             let exFull = 0;
-            const exGpas: number[] = [];
-            let exHasFail = false;
+            const exGpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
             let exSubWithMarks = 0;
 
             relevantSubs.forEach((sub) => {
@@ -3072,14 +3345,16 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 exFull += sub.fullMarks;
                 exSubWithMarks++;
                 exObtained += m.total;
-                exGpas.push(m.gpa);
-                if (m.grade === 'F') {
-                  exHasFail = true;
-                }
+                exGpaItems.push({
+                  gpa: m.gpa,
+                  isFail: m.grade === 'F',
+                  isOptional: isStudentOptionalSubject(std, sub),
+                });
               }
             });
 
-            const exRes = calculateTotalGPA(exGpas, exHasFail);
+            const exRes = calculateExamResultFromSubjects(exGpaItems);
+            const exHasFail = exRes.hasCompulsoryFail;
             const weight = useCustomExamWeights
               ? Math.max(0, Number(meritExamWeights[ex.id] ?? 1))
               : 1;
@@ -3254,6 +3529,74 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                           ? 'শ্রেণি ও শিক্ষাবর্ষ পরিবর্তন (Promote)'
                           : 'Promote Class & Year Change'}
                       </span>
+                    </button>
+                  )}
+
+                  {activeRole !== 'student' && meritCalculated.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const meritRecipients: CommunicationRecipient[] = [
+                          ...passedStudents.map((item, idx) => ({
+                            std: item.student,
+                            item,
+                            rank: idx + 1,
+                            statusStr: 'PASSED' as const,
+                          })),
+                          ...failedStudents.map((item) => ({
+                            std: item.student,
+                            item,
+                            rank: undefined,
+                            statusStr: 'FAILED' as const,
+                          })),
+                        ]
+                          .filter(({ std }) => Boolean(std.guardianPhone || std.fatherPhone || std.motherPhone || std.phone))
+                          .map(({ std, item, rank, statusStr }) => ({
+                            id: `merit-${std.id}`,
+                            name: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+                            subLabel: `${rank ? `Rank ${rank} · ` : ''}Roll ${std.roll} · ${scoreMetricLabel} ${item.gpa.toFixed(2)} (${item.overallGrade})`,
+                            guardianName: std.guardianName,
+                            phone: std.guardianPhone || std.fatherPhone || std.motherPhone || std.phone || '',
+                            category: statusStr === 'PASSED' ? 'passed' : 'failed',
+                            message: buildExamResultMessage({
+                              studentName: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+                              roll: std.roll,
+                              className: std.className,
+                              section: std.section,
+                              examName: isCombinedMode
+                                ? language === 'bn'
+                                  ? 'সমন্বিত চূড়ান্ত ফলাফল'
+                                  : 'Combined Final Result'
+                                : examDisplayName,
+                              totalObtained: item.totalObtained,
+                              fullMarks: item.fullMarks,
+                              gpa: item.gpa,
+                              grade: item.overallGrade,
+                              status: statusStr,
+                              rank,
+                              schoolName: schoolCommName,
+                              lang: language === 'bn' ? 'bn' : 'en',
+                            }),
+                          }));
+
+                        setExamCommModalConfig({
+                          title:
+                            language === 'bn'
+                              ? `মেধা তালিকা ফলাফল · কল / SMS / WhatsApp (${selectedClass})`
+                              : `Merit List Call / SMS / WhatsApp (${selectedClass})`,
+                          subtitle: `${isCombinedMode ? 'Combined CGPA' : examDisplayName} · ${selectedClass}`,
+                          recipients: meritRecipients,
+                          defaultMessage:
+                            language === 'bn'
+                              ? `সম্মানিত অভিভাবক, ${selectedClass}-এর পরীক্ষার ফলাফল ও মেধা তালিকা প্রকাশিত হয়েছে। — ${schoolCommName}`
+                              : `Dear Guardian, merit list results for ${selectedClass} have been published. — ${schoolCommName}`,
+                          initialFilter: 'all',
+                        });
+                      }}
+                      className="flex items-center space-x-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{language === 'bn' ? 'ফলাফল কল / SMS / WhatsApp' : 'Result Call / SMS / WA'}</span>
                     </button>
                   )}
 
@@ -3821,12 +4164,37 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
                             {/* Action */}
                             <td className="py-3 px-3 text-right print:hidden">
-                              <button
-                                onClick={() => handleOpenTranscript(item.student)}
-                                className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded font-semibold text-[11px] transition-colors"
-                              >
-                                {language === 'bn' ? 'মার্কশিট' : 'Transcript'}
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {activeRole !== 'student' && (
+                                  <QuickCommButtons
+                                    compact
+                                    phone={item.student.guardianPhone || item.student.fatherPhone || item.student.motherPhone || item.student.phone}
+                                    recipientName={language === 'bn' ? item.student.nameBn || item.student.nameEn : item.student.nameEn}
+                                    message={buildExamResultMessage({
+                                      studentName: language === 'bn' ? item.student.nameBn || item.student.nameEn : item.student.nameEn,
+                                      roll: item.student.roll,
+                                      className: item.student.className,
+                                      section: item.student.section,
+                                      examName: isCombinedMode ? (language === 'bn' ? 'সমন্বিত চূড়ান্ত ফলাফল' : 'Combined Result') : examDisplayName,
+                                      totalObtained: item.totalObtained,
+                                      fullMarks: item.fullMarks,
+                                      gpa: item.gpa,
+                                      grade: item.overallGrade,
+                                      status: 'PASSED',
+                                      rank,
+                                      schoolName: schoolCommName,
+                                      lang: language === 'bn' ? 'bn' : 'en',
+                                    })}
+                                    contextLabel="Merit List Result"
+                                  />
+                                )}
+                                <button
+                                  onClick={() => handleOpenTranscript(item.student)}
+                                  className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded font-semibold text-[11px] transition-colors whitespace-nowrap shrink-0"
+                                >
+                                  {language === 'bn' ? 'মার্কশিট' : 'Transcript'}
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -3905,12 +4273,36 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right print:hidden">
-                            <button
-                              onClick={() => handleOpenTranscript(item.student)}
-                              className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded text-[11px]"
-                            >
-                              Details
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {activeRole !== 'student' && (
+                                <QuickCommButtons
+                                  compact
+                                  phone={item.student.guardianPhone || item.student.fatherPhone || item.student.motherPhone || item.student.phone}
+                                  recipientName={language === 'bn' ? item.student.nameBn || item.student.nameEn : item.student.nameEn}
+                                  message={buildExamResultMessage({
+                                    studentName: language === 'bn' ? item.student.nameBn || item.student.nameEn : item.student.nameEn,
+                                    roll: item.student.roll,
+                                    className: item.student.className,
+                                    section: item.student.section,
+                                    examName: isCombinedMode ? (language === 'bn' ? 'সমন্বিত চূড়ান্ত ফলাফল' : 'Combined Result') : examDisplayName,
+                                    totalObtained: item.totalObtained,
+                                    fullMarks: item.fullMarks,
+                                    gpa: 0,
+                                    grade: 'F',
+                                    status: 'FAILED',
+                                    schoolName: schoolCommName,
+                                    lang: language === 'bn' ? 'bn' : 'en',
+                                  })}
+                                  contextLabel="Supplementary Result"
+                                />
+                              )}
+                              <button
+                                onClick={() => handleOpenTranscript(item.student)}
+                                className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded text-[11px] whitespace-nowrap shrink-0"
+                              >
+                                Details
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -4836,10 +5228,18 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
         const targetClassSubjects = subjects.filter((s) => s.className === transcriptStudent.className);
 
+        const transcriptPoolForStats = targetClassStudentsAll.length > 0 ? targetClassStudentsAll : [transcriptStudent];
+
         const meritMap = computeClassExamMeritMap({
-          classStudents: targetClassStudentsAll.length > 0 ? targetClassStudentsAll : [transcriptStudent],
+          classStudents: transcriptPoolForStats,
           classSubjects: targetClassSubjects,
           getSubjectsForStudent: (std, subs) => getSubjectsForStudent(std, subs, academicClasses),
+          getStudentMarkForSubject,
+        });
+
+        const highestMarksBySubject = computeHighestMarksBySubject({
+          classStudents: transcriptPoolForStats,
+          classSubjects: targetClassSubjects,
           getStudentMarkForSubject,
         });
 
@@ -4856,6 +5256,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             langMode: marksheetLangMode,
             getSubjectsForStudent: (std, subs) => getSubjectsForStudent(std, subs, academicClasses),
             getStudentMarkForSubject,
+            highestMarksBySubject,
             meritMap,
             title: marksheetBulkMode
               ? `${transcriptStudent.className} - All Marksheets`
@@ -4913,6 +5314,48 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {!marksheetBulkMode && activeRole !== 'student' && activeRole !== 'guardian' && (() => {
+                      const singleMerit = meritMap.get(transcriptStudent.id);
+                      return (
+                        <QuickCommButtons
+                          phone={
+                            transcriptStudent.guardianPhone ||
+                            transcriptStudent.fatherPhone ||
+                            transcriptStudent.motherPhone ||
+                            transcriptStudent.phone
+                          }
+                          recipientName={
+                            language === 'bn'
+                              ? transcriptStudent.nameBn || transcriptStudent.nameEn
+                              : transcriptStudent.nameEn
+                          }
+                          message={buildExamResultMessage({
+                            studentName:
+                              language === 'bn'
+                                ? transcriptStudent.nameBn || transcriptStudent.nameEn
+                                : transcriptStudent.nameEn,
+                            roll: transcriptStudent.roll,
+                            className: transcriptStudent.className,
+                            section: transcriptStudent.section,
+                            examName: examDisplayName,
+                            totalObtained: singleMerit?.totalObtained ?? 0,
+                            fullMarks: singleMerit?.totalFullMarks ?? 0,
+                            gpa: singleMerit?.gpa ?? 0,
+                            grade: singleMerit?.overallGrade ?? '—',
+                            status:
+                              singleMerit?.status === 'passed'
+                                ? 'PASSED'
+                                : singleMerit?.status === 'failed'
+                                ? 'FAILED'
+                                : 'PENDING',
+                            rank: singleMerit?.classRank ?? undefined,
+                            schoolName: schoolCommName,
+                            lang: language === 'bn' ? 'bn' : 'en',
+                          })}
+                          contextLabel={`Official Marksheet (${examDisplayName})`}
+                        />
+                      );
+                    })()}
                     {canManage && !marksheetBulkMode && (
                       <button
                         type="button"
@@ -5197,6 +5640,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         langMode={marksheetLangMode}
                         getSubjectsForStudent={(s, subs) => getSubjectsForStudent(s, subs, academicClasses)}
                         getStudentMarkForSubject={getStudentMarkForSubject}
+                        highestMarksBySubject={highestMarksBySubject}
                         meritResult={meritRes}
                         isBulkPage={marksheetBulkMode && idx < studentsToRender.length - 1}
                       />
@@ -6084,6 +6528,25 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             </form>
           </div>
         </div>
+      )}
+
+      {/* Exam Result Call / SMS / WhatsApp Dispatch Modal */}
+      {examCommModalConfig && (
+        <CommunicationDispatchModal
+          isOpen={Boolean(examCommModalConfig)}
+          onClose={() => setExamCommModalConfig(null)}
+          title={examCommModalConfig.title}
+          subtitle={examCommModalConfig.subtitle}
+          recipients={examCommModalConfig.recipients}
+          defaultMessage={examCommModalConfig.defaultMessage}
+          contextLabel={`Exam Result (${examDisplayName})`}
+          initialFilter={examCommModalConfig.initialFilter || 'all'}
+          filterTabs={[
+            { id: 'all', label: language === 'bn' ? 'সকল' : 'All' },
+            { id: 'passed', label: language === 'bn' ? 'উত্তীর্ণ (Passed)' : 'Passed' },
+            { id: 'failed', label: language === 'bn' ? 'অনুত্তীর্ণ (Failed)' : 'Failed' },
+          ]}
+        />
       )}
     </div>
   );

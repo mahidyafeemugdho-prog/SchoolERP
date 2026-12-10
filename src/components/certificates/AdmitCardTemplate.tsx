@@ -7,6 +7,7 @@ import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 export type AdmitCardFormat = 'a4_full' | 'half_a4' | 'two_per_page';
 export type InstructionMode = 'full' | 'compact' | 'minimal' | 'none';
 export type TableDensity = 'auto' | 'standard' | 'compact';
+export type AdmitCardVariant = 'with_routine' | 'no_routine';
 
 interface AdmitCardTemplateProps {
   school: SchoolProfile;
@@ -17,6 +18,7 @@ interface AdmitCardTemplateProps {
   format?: AdmitCardFormat;
   instructionMode?: InstructionMode;
   density?: TableDensity;
+  templateVariant?: AdmitCardVariant;
   copyLabel?: string; // e.g. "STUDENT COPY" or "OFFICE COPY"
   language?: 'bn' | 'en';
 }
@@ -30,6 +32,7 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
   format = 'a4_full',
   instructionMode = 'auto' as any,
   density = 'auto',
+  templateVariant = 'with_routine',
   copyLabel,
   language = 'bn',
 }) => {
@@ -37,6 +40,7 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
   const isHighSubjectCount = subjectCount >= 8;
   const isUltraHigh = subjectCount >= 11;
   const isHalfA4 = format === 'half_a4' || format === 'two_per_page';
+  const isNoRoutine = templateVariant === 'no_routine';
 
   // Determine effective density
   const effectiveDensity: 'standard' | 'compact' =
@@ -47,7 +51,9 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
   // Determine effective instruction mode
   let effectiveInstructions: InstructionMode = instructionMode;
   if (instructionMode === ('auto' as any) || !instructionMode) {
-    if (isHalfA4 && subjectCount > 6) {
+    if (isNoRoutine) {
+      effectiveInstructions = isHalfA4 ? 'compact' : 'full';
+    } else if (isHalfA4 && subjectCount > 6) {
       effectiveInstructions = 'minimal';
     } else if (isHalfA4) {
       effectiveInstructions = 'compact';
@@ -58,6 +64,280 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
     } else {
       effectiveInstructions = 'full';
     }
+  }
+
+  if (isNoRoutine) {
+    const fatherDisplay = student.fatherNameEn || student.fatherNameBn || student.guardianName || '—';
+    const motherDisplay = student.motherNameEn || student.motherNameBn || '—';
+    const sessionValue = student.session || school.currentSession || '2026';
+
+    return (
+      <div
+        className={`bg-white text-slate-900 border-2 border-slate-900 print:border-black print:shadow-none flex flex-col justify-between ${
+          isHalfA4
+            ? 'p-3 sm:p-4 rounded-xl max-h-[138mm] overflow-hidden'
+            : 'p-5 sm:p-8 rounded-2xl min-h-[190mm] max-h-[280mm]'
+        }`}
+        style={{
+          boxSizing: 'border-box',
+          pageBreakInside: 'avoid',
+          breakInside: 'avoid',
+        }}
+      >
+        {/* 1. HEADER */}
+        <div className={`text-center relative ${isHalfA4 ? 'pb-1.5 border-b' : 'pb-3 border-b-2'} border-slate-900`}>
+          {copyLabel && (
+            <div className="absolute right-0 top-0 px-2 py-0.5 bg-slate-100 border border-slate-500 rounded text-[9px] font-black uppercase tracking-wider text-slate-800 print:border-black">
+              {copyLabel}
+            </div>
+          )}
+
+          <div className="flex items-center justify-center space-x-3">
+            <img
+              src={school.logoUrl || DEFAULT_SCHOOL_LOGO}
+              alt="School Logo"
+              className={`${isHalfA4 ? 'w-10 h-10' : 'w-16 h-16'} object-contain shrink-0`}
+            />
+            <div className="text-left leading-tight">
+              <h1
+                className={`font-black text-slate-950 tracking-tight ${
+                  isHalfA4 ? 'text-sm sm:text-base' : 'text-xl sm:text-2xl'
+                }`}
+              >
+                {school.nameBn}
+              </h1>
+              <h2
+                className={`font-bold text-slate-700 uppercase tracking-wider ${
+                  isHalfA4 ? 'text-[9.5px]' : 'text-xs'
+                }`}
+              >
+                {school.nameEn}
+              </h2>
+              <p className={`text-slate-600 ${isHalfA4 ? 'text-[8.5px]' : 'text-[11px] mt-0.5'}`}>
+                EIIN: {school.eiin} • {school.addressBn} • Tel: {school.phone}
+              </p>
+            </div>
+          </div>
+
+          <div
+            className={`inline-flex items-center space-x-2 bg-slate-900 text-white font-extrabold uppercase tracking-wider rounded print:bg-black ${
+              isHalfA4 ? 'mt-1.5 px-3 py-0.5 text-[9.5px]' : 'mt-3 px-4 py-1.5 text-xs'
+            }`}
+          >
+            <span>ADMIT CARD (প্রবেশপত্র) • {exam.nameEn}</span>
+            <span className="text-amber-300">({exam.nameBn})</span>
+          </div>
+        </div>
+
+        {/* 2. CANDIDATE PARTICULARS & PHOTO + ROLL BLOCK */}
+        <div
+          className={`flex items-stretch justify-between gap-4 border border-slate-300 rounded-xl bg-slate-50/60 print:bg-transparent print:border-slate-500 ${
+            isHalfA4 ? 'my-2 p-2.5' : 'my-5 p-5'
+          }`}
+        >
+          <div className={`flex-1 grid grid-cols-2 ${isHalfA4 ? 'gap-x-3 gap-y-1.5 text-[10px]' : 'gap-x-6 gap-y-3 text-xs'}`}>
+            <div className="col-span-2 border-b border-slate-200 pb-1">
+              <span className="text-[9px] text-slate-500 uppercase font-semibold block">
+                Candidate's Name (পরীক্ষার্থীর নাম)
+              </span>
+              <strong className={`text-slate-950 font-black block ${isHalfA4 ? 'text-xs' : 'text-sm'}`}>
+                {student.nameEn}
+              </strong>
+              {student.nameBn && (
+                <span className="text-slate-700 font-semibold block">{student.nameBn}</span>
+              )}
+            </div>
+
+            <div>
+              <span className="text-[9px] text-slate-500 uppercase font-semibold block">
+                Father's Name (পিতার নাম)
+              </span>
+              <strong className="text-slate-900 font-bold block truncate">{fatherDisplay}</strong>
+            </div>
+
+            <div>
+              <span className="text-[9px] text-slate-500 uppercase font-semibold block">
+                Mother's Name (মাতার নাম)
+              </span>
+              <strong className="text-slate-900 font-bold block truncate">{motherDisplay}</strong>
+            </div>
+
+            <div>
+              <span className="text-[9px] text-slate-500 uppercase font-semibold block">
+                Student ID (শিক্ষার্থী আইডি)
+              </span>
+              <strong className="text-blue-900 font-mono font-black tabular-nums block print:text-black">
+                {student.studentId || student.admissionNo}
+              </strong>
+            </div>
+
+            <div>
+              <span className="text-[9px] text-slate-500 uppercase font-semibold block">
+                Class & Section (শ্রেণি ও শাখা)
+              </span>
+              <strong className="text-slate-900 font-bold block">
+                {student.className} • Sec: {student.section}
+              </strong>
+            </div>
+
+            <div>
+              <span className="text-[9px] text-slate-500 uppercase font-semibold block">
+                Group & Shift (বিভাগ ও শিফট)
+              </span>
+              <strong className="text-slate-900 font-bold block">
+                {['Class 9', 'Class 10'].includes(student.className)
+                  ? formatGroupName(student.group || 'Science', language)
+                  : 'General'}{' '}
+                · {student.shift || 'Day'}
+              </strong>
+            </div>
+
+            <div>
+              <span className="text-[9px] text-slate-500 uppercase font-semibold block">
+                Session & Blood Group
+              </span>
+              <strong className="text-slate-900 font-semibold tabular-nums block">
+                {sessionValue} · <span className="text-rose-700 print:text-black">{student.bloodGroup || 'N/A'}</span>
+              </strong>
+            </div>
+          </div>
+
+          {/* Right Column: Candidate Photo & Prominent Roll Box */}
+          <div className="flex flex-col items-center justify-between shrink-0 gap-2">
+            <div
+              className={`border border-slate-800 bg-white rounded-lg p-0.5 overflow-hidden flex items-center justify-center print:border-black ${
+                isHalfA4 ? 'w-18 h-20' : 'w-26 h-32'
+              }`}
+            >
+              {student.photoUrl ? (
+                <img src={student.photoUrl} alt={student.nameEn} className="w-full h-full object-cover rounded" />
+              ) : (
+                <div className="w-full h-full bg-slate-100 flex flex-col items-center justify-center text-slate-400">
+                  <span className="font-extrabold text-lg text-slate-600">{student.nameEn.charAt(0)}</span>
+                  <span className="text-[8px] font-semibold text-slate-400">Photo</span>
+                </div>
+              )}
+            </div>
+
+            <div
+              className={`w-full border border-slate-900 bg-slate-900 text-white rounded-md text-center print:bg-black ${
+                isHalfA4 ? 'px-2 py-1' : 'px-3 py-1.5'
+              }`}
+            >
+              <span className="block text-[8px] font-bold uppercase tracking-wider text-amber-300">
+                Roll No (রোল)
+              </span>
+              <span className={`font-mono font-black tabular-nums block ${isHalfA4 ? 'text-sm' : 'text-lg'}`}>
+                {student.roll}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. EXAM AUTHORIZATION & CENTER STRIP (NO ROUTINE TABLE) */}
+        <div
+          className={`grid grid-cols-3 divide-x divide-slate-300 border border-slate-300 rounded-lg text-center print:border-slate-500 ${
+            isHalfA4 ? 'py-1.5 text-[9.5px]' : 'py-3 text-xs my-2'
+          }`}
+        >
+          <div className="px-2">
+            <span className="block text-[8.5px] uppercase text-slate-500 font-semibold">
+              {language === 'bn' ? 'পরীক্ষার কেন্দ্র (Exam Center)' : 'Exam Center'}
+            </span>
+            <strong className="text-slate-900 font-bold block truncate">{school.nameEn}</strong>
+          </div>
+          <div className="px-2">
+            <span className="block text-[8.5px] uppercase text-slate-500 font-semibold">
+              {language === 'bn' ? 'পরীক্ষার নাম (Examination)' : 'Examination'}
+            </span>
+            <strong className="text-slate-900 font-bold block truncate">{exam.nameBn || exam.nameEn}</strong>
+          </div>
+          <div className="px-2">
+            <span className="block text-[8.5px] uppercase text-slate-500 font-semibold">
+              {language === 'bn' ? 'ইস্যু তারিখ ও অনুমোদন' : 'Issue Date & Status'}
+            </span>
+            <strong className="text-emerald-800 font-bold tabular-nums print:text-black block">
+              {issueDate} · {language === 'bn' ? 'অনুমোদিত' : 'Verified'}
+            </strong>
+          </div>
+        </div>
+
+        {/* 4. EXAM HALL INSTRUCTIONS */}
+        {effectiveInstructions !== 'none' && (
+          <div
+            className={`bg-slate-50 border border-slate-300 rounded text-slate-700 print:bg-transparent print:border-slate-400 ${
+              isHalfA4 ? 'p-2 my-1.5 text-[9px]' : 'p-4 my-3 text-[11px]'
+            }`}
+          >
+            {effectiveInstructions === 'minimal' ? (
+              <p className="text-[8.5px] leading-tight text-slate-800">
+                <strong>জরুরি নির্দেশনাবলী:</strong> 1. পরীক্ষা শুরুর 30 মিনিট পূর্বে আসন গ্রহণ বাধ্যতামূলক • 2. প্রবেশপত্র (Admit Card) ব্যতিরেকে পরীক্ষায় অংশগ্রহণ নিষিদ্ধ • 3. মোবাইল ফোন ও অপ্রয়োজনীয় কাগজ সম্পূর্ণ নিষিদ্ধ।
+              </p>
+            ) : effectiveInstructions === 'compact' ? (
+              <div>
+                <strong className="block text-slate-900 uppercase font-bold text-[9px] mb-0.5">
+                  পরীক্ষার্থীদের জন্য বিশেষ নির্দেশনাবলী (Instructions):
+                </strong>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[8.5px] leading-tight">
+                  <p>1. পরীক্ষা শুরুর 30 মিনিট পূর্বে আসন গ্রহণ করতে হবে।</p>
+                  <p>2. প্রবেশপত্র (Admit Card) ব্যতিরেকে কক্ষে প্রবেশ নিষিদ্ধ।</p>
+                  <p>3. মোবাইল ফোন, ক্যালকুলেটর বা অপ্রয়োজনীয় কাগজ নিষিদ্ধ।</p>
+                  <p>4. উত্তরপত্রের কভার পৃষ্ঠায় রোল ও বিষয় কোড বৃত্ত ভরাট করুন।</p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1 leading-relaxed">
+                <strong className="block text-slate-900 uppercase font-bold text-[11px] mb-1">
+                  পরীক্ষার্থীদের জন্য বিশেষ নির্দেশনাবলী (Exam Hall Instructions):
+                </strong>
+                <p>1. পরীক্ষা শুরুর 30 মিনিট পূর্বে পরীক্ষার্থীদের অবশ্যই পরীক্ষা কক্ষে আসন গ্রহণ করতে হবে।</p>
+                <p>2. প্রবেশপত্র (Admit Card) ব্যতিরেকে কাউকে পরীক্ষা কক্ষে প্রবেশ করতে দেওয়া হবে না।</p>
+                <p>3. পরীক্ষা কক্ষে মোবাইল ফোন, ক্যালকুলেটর (অননুমোদিত) বা যেকোনো অপ্রয়োজনীয় কাগজ আনা সম্পূর্ণ নিষিদ্ধ।</p>
+                <p>4. উত্তরপত্রের কভার পৃষ্ঠায় রোল, রেজিস্ট্রেশন ও বিষয় কোড সঠিকভাবে লিখতে ও বৃত্ত ভরাট করতে হবে।</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 5. SIGNATURES & VERIFICATION */}
+        <div
+          className={`border-t border-slate-400 flex items-end justify-between ${
+            isHalfA4 ? 'mt-1.5 pt-2 text-[9px]' : 'mt-6 pt-4 text-xs'
+          }`}
+        >
+          <div className="text-center w-36">
+            <div className="border-t border-slate-800 pt-1 font-bold text-slate-800">
+              Candidate's Signature
+              <span className="block text-[8px] text-slate-500 font-normal">(পরীক্ষার্থীর স্বাক্ষর)</span>
+            </div>
+          </div>
+
+          <div className="text-center">
+            <div className="h-6 bg-slate-900 text-white font-mono text-[9px] px-3 flex items-center justify-center tracking-widest rounded print:bg-black">
+              *{student.studentId || student.admissionNo}*
+            </div>
+            <span className="text-[8px] text-slate-500 block mt-0.5 font-mono">
+              VERIFIED • {school.eiin} • {issueDate}
+            </span>
+          </div>
+
+          <div className="text-center w-44">
+            {school.principalSignatureUrl && (
+              <PrincipalSignatureDisplay
+                school={school}
+                fallbackText=""
+                heightClass={isHalfA4 ? 'h-7' : 'h-10'}
+                imgClassName="max-h-full max-w-[140px] object-contain mx-auto"
+              />
+            )}
+            <div className="border-t border-slate-800 pt-1 font-bold text-slate-900">
+              Controller / Principal
+              <span className="block text-[8px] text-slate-500 font-normal">(পরীক্ষা নিয়ন্ত্রক / অধ্যক্ষ)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -353,6 +633,7 @@ export const AdmitCardTemplate: React.FC<{
   format: AdmitCardFormat;
   instructionMode?: InstructionMode;
   density?: TableDensity;
+  templateVariant?: AdmitCardVariant;
   twoPerPageMode?: 'duplicate' | 'two_students';
   pairedStudent?: Student;
   pairedRoutines?: ExamScheduleItem[];
@@ -366,6 +647,7 @@ export const AdmitCardTemplate: React.FC<{
   format,
   instructionMode = 'auto' as any,
   density = 'auto',
+  templateVariant = 'with_routine',
   twoPerPageMode = 'duplicate',
   pairedStudent,
   pairedRoutines,
@@ -384,6 +666,7 @@ export const AdmitCardTemplate: React.FC<{
           format="a4_full"
           instructionMode={instructionMode}
           density={density}
+          templateVariant={templateVariant}
           language={language}
         />
       </div>
@@ -403,6 +686,7 @@ export const AdmitCardTemplate: React.FC<{
           format="half_a4"
           instructionMode={instructionMode}
           density={density}
+          templateVariant={templateVariant}
           copyLabel={language === 'bn' ? 'প্রবেশপত্র' : 'ADMIT CARD'}
           language={language}
         />
@@ -434,6 +718,7 @@ export const AdmitCardTemplate: React.FC<{
         format="two_per_page"
         instructionMode={instructionMode}
         density={density}
+        templateVariant={templateVariant}
         copyLabel={firstLabel}
         language={language}
       />
@@ -457,6 +742,7 @@ export const AdmitCardTemplate: React.FC<{
         format="two_per_page"
         instructionMode={instructionMode}
         density={density}
+        templateVariant={templateVariant}
         copyLabel={secondLabel}
         language={language}
       />

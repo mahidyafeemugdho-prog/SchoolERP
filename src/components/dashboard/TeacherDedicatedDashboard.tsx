@@ -23,8 +23,10 @@ import {
   Grid,
   CheckCircle2,
   RotateCcw,
+  Pin,
 } from 'lucide-react';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
+import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
 
 interface TeacherDedicatedDashboardProps {
   onNavigate: (tab: string) => void;
@@ -273,11 +275,12 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
       .slice(0, 5);
   }, [examRoutines]);
 
-  // Teacher/All notices
+  // Teacher/All notices (pinned first)
   const visibleNotices = useMemo(() => {
-    return notices
-      .filter((n) => !n.targetAudience || n.targetAudience === 'All' || n.targetAudience === 'Teachers')
-      .slice(0, 4);
+    const filtered = notices.filter(
+      (n) => !n.targetAudience || n.targetAudience === 'All' || n.targetAudience === 'Teachers'
+    );
+    return sortNoticesWithPinnedFirst(filtered).slice(0, 4);
   }, [notices]);
 
   const teacherDisplayName =
@@ -886,7 +889,10 @@ export const TeacherDedicatedDashboard: React.FC<TeacherDedicatedDashboardProps>
               <div className="space-y-1.5">
                 {visibleNotices.map((n) => (
                   <div key={n.id} className="p-2 rounded-lg bg-slate-50 border border-slate-100 text-xs flex items-center justify-between gap-2">
-                    <span className="font-medium text-slate-800 truncate">{n.title}</span>
+                    <span className="font-medium text-slate-800 truncate inline-flex items-center gap-1 min-w-0">
+                      {n.isPinned && <Pin className="w-3 h-3 text-indigo-600 shrink-0" />}
+                      <span className="truncate">{n.title}</span>
+                    </span>
                     <span className="text-[10px] font-mono text-slate-500 shrink-0 tabular-nums">{n.date}</span>
                   </div>
                 ))}

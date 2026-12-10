@@ -27,6 +27,7 @@ import { TransportView } from './components/transport/TransportView';
 import { InventoryView } from './components/inventory/InventoryView';
 import { CertificatesView } from './components/certificates/CertificatesView';
 import { NoticesView } from './components/notices/NoticesView';
+import { NoticePopupOverlay } from './components/notices/NoticePopupModal';
 import { BlogManagementView } from './components/blog/BlogManagementView';
 import { ReportsView, ReportType } from './components/reports/ReportsView';
 import { StudentPerformanceAnalyticsView } from './components/analytics/StudentPerformanceAnalyticsView';
@@ -505,6 +506,10 @@ function AppContent() {
           <main className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto">
             <StudentDedicatedDashboard onNavigateTab={handleNavigate} />
           </main>
+          <NoticePopupOverlay
+            activeTab={activeTab}
+            onNavigateToNotices={() => window.dispatchEvent(new CustomEvent('student_portal_open_notices'))}
+          />
         </div>
       </SaaSAccessGate>
     );
@@ -640,6 +645,10 @@ function AppContent() {
             </div>
           </div>
         )}
+        <NoticePopupOverlay
+          activeTab={activeTab}
+          onNavigateToNotices={() => handleNavigate('notices')}
+        />
       </div>
     </SaaSAccessGate>
   );

@@ -34,10 +34,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { compressImageToPassportSize } from '../../utils/storageHelper';
+import { compressImageToPassportSize, compressSignatureImage } from '../../utils/storageHelper';
 import { LiveCameraModal } from '../common/LiveCameraModal';
 import { SaaSApi } from '../../services/saasApi';
 import { resolveSchoolCode, formatSchoolScopedId } from '../../utils/schoolIdFormatter';
+import { getManagedClassNames, toggleAssignedClass } from '../../utils/academicClasses';
 import { DigitInput } from '../common/DigitInput';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import {
@@ -58,20 +59,29 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
   const { schoolProfile } = useSchool();
   const activeSchoolCode = resolveSchoolCode(saasSession?.school?.schoolId, schoolProfile);
   const [staffList, setStaffList] = useState<Staff[]>(() => StorageService.getStaff());
+  const [academicClasses, setAcademicClasses] = useState(() => StorageService.getClasses());
   const [salaryPayments, setSalaryPayments] = useState<StaffSalaryPayment[]>(() => StorageService.getStaffSalaries());
   const [activeSection, setActiveSection] = useState<'directory' | 'payroll'>('directory');
   const [payrollFocusStaffId, setPayrollFocusStaffId] = useState<string | null>(null);
   const [showPhotoCamera, setShowPhotoCamera] = useState<boolean>(false);
 
+  const managedClassNames = getManagedClassNames(academicClasses);
+
   useEffect(() => {
     const handleSync = () => {
       setStaffList(StorageService.getStaff());
+      setAcademicClasses(StorageService.getClasses());
       setSalaryPayments(StorageService.getStaffSalaries());
     };
+    const handleClassesUpdated = () => {
+      setAcademicClasses(StorageService.getClasses());
+    };
     window.addEventListener('school_cloud_data_synced', handleSync);
+    window.addEventListener('school_classes_updated', handleClassesUpdated);
     window.addEventListener('school_staff_salaries_updated', handleSync);
     return () => {
       window.removeEventListener('school_cloud_data_synced', handleSync);
+      window.removeEventListener('school_classes_updated', handleClassesUpdated);
       window.removeEventListener('school_staff_salaries_updated', handleSync);
     };
   }, []);
@@ -168,6 +178,8 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
       medicalAllowance: 2000,
       otherAllowance: 1000,
       providentFundDeduction: 3200,
+      assignedClasses: [],
+      signatureUrl: '',
       status: 'active',
       photoUrl: '',
     });
@@ -531,6 +543,16 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
                         : 'Not set'}
                     </span>
                   </div>
+                  {Array.isArray(member.assignedClasses) && member.assignedClasses.length > 0 && (
+                    <div className="flex items-start justify-between gap-2 text-slate-700">
+                      <span className="text-slate-400 shrink-0">
+                        {language === 'bn' ? 'শ্রেণি শিক্ষক:' : 'Class Teacher:'}
+                      </span>
+                      <span className="font-semibold text-blue-700 text-right">
+                        {member.assignedClasses.join(', ')}
+                      </span>
+                    </div>
+                  )}
 
                   {canViewSalary && (() => {
                     const curSummary = computeStaffMonthSummary(member, getCurrentYearMonth(), salaryPayments);
@@ -956,6 +978,114 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
                     onChange={(e) => setFormData({ ...formData, joiningDate: e.target.value })}
                     className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50/40 rounded-lg font-semibold text-slate-900"
                   />
+                </div>
+                <div className="col-span-2 p-3 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-bold text-blue-950">
+                      {language === 'bn'
+                        ? 'শ্রেণি শিক্ষক / দায়িত্বপ্রাপ্ত শ্রেণি (Class Teacher Classes)'
+                        : 'Class Teacher / Assigned Classes'}
+                    </label>
+                    <span className="text-[10px] font-semibold text-blue-700">
+                      {Array.isArray(formData.assignedClasses) && formData.assignedClasses.length > 0
+                        ? formData.assignedClasses.join(', ')
+                        : language === 'bn'
+                        ? 'কোনো শ্রেণি নির্বাচিত নয়'
+                        : 'None selected'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {managedClassNames.map((clsName) => {
+                      const isChecked = Array.isArray(formData.assignedClasses)
+                        ? formData.assignedClasses.includes(clsName)
+                        : false;
+                      return (
+                        <label
+                          key={clsName}
+                          className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer select-none transition-colors ${
+                            isChecked
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() =>
+                              setFormData((prev) => ({
+                                ...prev,
+                                assignedClasses: toggleAssignedClass(prev.assignedClasses, clsName),
+                              }))
+                            }
+                            className="sr-only"
+                          />
+                          <CheckCircle className={`w-3.5 h-3.5 shrink-0 ${isChecked ? 'text-white' : 'text-slate-300'}`} />
+                          <span className="truncate">{clsName}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="pt-2 border-t border-blue-200/70 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center space-x-2">
+                      {formData.signatureUrl ? (
+                        <img
+                          src={formData.signatureUrl}
+                          alt="Teacher Signature"
+                          className="h-8 max-w-[110px] object-contain bg-white border border-blue-200 rounded px-1.5 py-0.5"
+                        />
+                      ) : (
+                        <span className="text-[10px] text-slate-500">
+                          {language === 'bn'
+                            ? 'ডিজিটাল স্বাক্ষর (ঐচ্ছিক — মার্কশিটে দেখাতে চাইলে আপলোড করুন)'
+                            : 'Digital Signature (Optional — shown on marksheets)'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center space-x-1.5">
+                      <label className="px-2.5 py-1 bg-white hover:bg-blue-100 border border-blue-300 text-blue-800 rounded-lg text-[11px] font-semibold cursor-pointer">
+                        {formData.signatureUrl
+                          ? language === 'bn'
+                            ? 'স্বাক্ষর পরিবর্তন'
+                            : 'Change Signature'
+                          : language === 'bn'
+                          ? 'স্বাক্ষর আপলোড'
+                          : 'Upload Signature'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            try {
+                              const dataUrl = await compressSignatureImage(file, {
+                                maxWidth: 420,
+                                maxHeight: 140,
+                                autoTransparentBg: true,
+                              });
+                              setFormData((prev) => ({ ...prev, signatureUrl: dataUrl }));
+                            } catch {
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                setFormData((prev) => ({ ...prev, signatureUrl: String(reader.result || '') }));
+                              };
+                              reader.readAsDataURL(file);
+                            }
+                          }}
+                        />
+                      </label>
+                      {formData.signatureUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, signatureUrl: '' }))}
+                          className="px-2 py-1 bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 rounded-lg text-[11px] font-semibold"
+                        >
+                          {language === 'bn' ? 'মুছুন' : 'Remove'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
                 {/* Salary configuration */}
                 <div>

@@ -35,16 +35,72 @@ export function getGradeFromGPA(gpa: number): string {
   return 'F';
 }
 
-export function calculateTotalGPA(subjectGPAs: number[], hasAnyFail: boolean): { totalGPA: number; overallGrade: string; status: 'PASSED' | 'FAILED' } {
+export interface TotalGPAOptions {
+  optionalSubjectGPA?: number | null;
+}
+
+export function calculateTotalGPA(
+  subjectGPAs: number[],
+  hasAnyFail: boolean,
+  options?: TotalGPAOptions
+): { totalGPA: number; overallGrade: string; status: 'PASSED' | 'FAILED' } {
   if (hasAnyFail || subjectGPAs.length === 0) {
     return { totalGPA: 0.0, overallGrade: 'F', status: 'FAILED' };
   }
   const sum = subjectGPAs.reduce((acc, curr) => acc + curr, 0);
-  const avg = Number((sum / subjectGPAs.length).toFixed(2));
+  const optionalBonus =
+    typeof options?.optionalSubjectGPA === 'number' && Number.isFinite(options.optionalSubjectGPA)
+      ? Math.max(0, options.optionalSubjectGPA - 2.0)
+      : 0;
+  const avg = Number(((sum + optionalBonus) / subjectGPAs.length).toFixed(2));
   const capped = Math.min(5.0, avg);
   const overallGrade = getGradeFromGPA(capped);
 
   return { totalGPA: capped, overallGrade, status: 'PASSED' };
+}
+
+export interface SubjectMarkGPAItem {
+  gpa: number;
+  isFail: boolean;
+  isOptional?: boolean;
+}
+
+export function calculateExamResultFromSubjects(items: SubjectMarkGPAItem[]): {
+  totalGPA: number;
+  overallGrade: string;
+  status: 'PASSED' | 'FAILED';
+  compulsoryCount: number;
+  hasCompulsoryFail: boolean;
+  optionalSubjectGPA: number | null;
+  optionalBonusPoints: number;
+  failedCompulsoryCount: number;
+} {
+  const compulsory = items.filter((item) => !item.isOptional);
+  const optionals = items.filter((item) => item.isOptional);
+
+  const effectiveCompulsory = compulsory.length > 0 ? compulsory : optionals;
+  const effectiveOptional = compulsory.length > 0 && optionals.length > 0 ? optionals[0] : null;
+
+  const failedCompulsoryCount = effectiveCompulsory.filter((item) => item.isFail).length;
+  const hasCompulsoryFail = failedCompulsoryCount > 0;
+  const optionalSubjectGPA = effectiveOptional ? effectiveOptional.gpa : null;
+  const optionalBonusPoints =
+    optionalSubjectGPA !== null ? Number(Math.max(0, optionalSubjectGPA - 2.0).toFixed(2)) : 0;
+
+  const summary = calculateTotalGPA(
+    effectiveCompulsory.map((item) => item.gpa),
+    hasCompulsoryFail,
+    { optionalSubjectGPA }
+  );
+
+  return {
+    ...summary,
+    compulsoryCount: effectiveCompulsory.length,
+    hasCompulsoryFail,
+    optionalSubjectGPA,
+    optionalBonusPoints,
+    failedCompulsoryCount,
+  };
 }
 
 export interface ExamGPABreakdown {

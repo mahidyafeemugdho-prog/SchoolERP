@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { StorageService } from '../../services/storage';
@@ -42,6 +42,7 @@ import {
   IDCardTheme,
 } from '../common/ModernIDCardFronts';
 import { formatDisplayLoginId, isSyntheticAuthEmail, validateLoginIdentifier } from '../../utils/loginIdentifier';
+import { getManagedClassNames, toggleAssignedClass } from '../../utils/academicClasses';
 import { printStaffJoiningRecord } from '../../utils/admissionPrintHelper';
 
 const DEFAULT_PERMISSIONS: Record<string, StaffRBACPermissions> = {
@@ -124,6 +125,27 @@ export const SuperAdminStaffRBAC: React.FC = () => {
       (s) => s.role !== 'master_admin' && s.username?.toLowerCase() !== 'shafiq'
     );
   });
+  const [academicClasses, setAcademicClasses] = useState(() => StorageService.getClasses());
+
+  useEffect(() => {
+    const handleSync = () => {
+      setStaffList(
+        StorageService.getStaff().filter(
+          (s) => s.role !== 'master_admin' && s.username?.toLowerCase() !== 'shafiq'
+        )
+      );
+      setAcademicClasses(StorageService.getClasses());
+    };
+    const handleClassesUpdated = () => setAcademicClasses(StorageService.getClasses());
+    window.addEventListener('school_cloud_data_synced', handleSync);
+    window.addEventListener('school_classes_updated', handleClassesUpdated);
+    return () => {
+      window.removeEventListener('school_cloud_data_synced', handleSync);
+      window.removeEventListener('school_classes_updated', handleClassesUpdated);
+    };
+  }, []);
+
+  const managedClassNames = getManagedClassNames(academicClasses);
 
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterRole, setFilterRole] = useState<string>('all');
@@ -153,6 +175,7 @@ export const SuperAdminStaffRBAC: React.FC = () => {
   const [bloodGroup, setBloodGroup] = useState<string>('B+');
   const [emergencyContact, setEmergencyContact] = useState<string>('+880 1800-998877');
   const [joiningDate, setJoiningDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [assignedClasses, setAssignedClasses] = useState<string[]>([]);
   const [permissions, setPermissions] = useState<StaffRBACPermissions>(DEFAULT_PERMISSIONS['teacher']);
 
   // ID Card Modal states
@@ -207,6 +230,7 @@ export const SuperAdminStaffRBAC: React.FC = () => {
     setBloodGroup('B+');
     setEmergencyContact('+880 1800-998877');
     setJoiningDate(new Date().toISOString().split('T')[0]);
+    setAssignedClasses([]);
     setPermissions(DEFAULT_PERMISSIONS['teacher']);
     setShowModal(true);
   };
@@ -227,6 +251,7 @@ export const SuperAdminStaffRBAC: React.FC = () => {
     setBloodGroup(st.bloodGroup || 'B+');
     setEmergencyContact(st.emergencyContact || '');
     setJoiningDate(st.joiningDate || new Date().toISOString().split('T')[0]);
+    setAssignedClasses(Array.isArray(st.assignedClasses) ? st.assignedClasses : []);
     setPermissions(st.permissions || DEFAULT_PERMISSIONS[st.role] || DEFAULT_PERMISSIONS['teacher']);
     setShowModal(true);
   };
@@ -352,6 +377,7 @@ export const SuperAdminStaffRBAC: React.FC = () => {
           bloodGroup,
           emergencyContact,
           joiningDate: joiningDate.trim() || editingStaff.joiningDate || new Date().toISOString().split('T')[0],
+          assignedClasses,
           permissions,
           authUid: provisionedUid,
           schoolId: targetSchoolId || editingStaff.schoolId,
@@ -379,6 +405,7 @@ export const SuperAdminStaffRBAC: React.FC = () => {
           medicalAllowance: 2500,
           otherAllowance: 1500,
           providentFundDeduction: 2000,
+          assignedClasses,
           status: 'active',
           username: provisionedUsername,
           authUid: provisionedUid,
@@ -611,6 +638,11 @@ export const SuperAdminStaffRBAC: React.FC = () => {
                         {language === 'bn' ? 'যোগদান:' : 'Joined:'}{' '}
                         {st.joiningDate ? formatDate(st.joiningDate) : language === 'bn' ? 'উল্লেখ নেই' : 'N/A'}
                       </div>
+                      {Array.isArray(st.assignedClasses) && st.assignedClasses.length > 0 && (
+                        <div className="text-[10px] text-blue-700 font-semibold mt-0.5">
+                          {language === 'bn' ? 'শ্রেণি শিক্ষক:' : 'Class Teacher:'} {st.assignedClasses.join(', ')}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3 px-4">
@@ -989,6 +1021,48 @@ export const SuperAdminStaffRBAC: React.FC = () => {
                   onChange={(e) => setJoiningDate(e.target.value)}
                   className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50/40 rounded-lg font-semibold text-slate-900 text-xs"
                 />
+              </div>
+
+              {/* Class Teacher Assignment */}
+              <div className="p-3 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-blue-950">
+                    {language === 'bn'
+                      ? 'শ্রেণি শিক্ষক / দায়িত্বপ্রাপ্ত শ্রেণি (Class Teacher Classes)'
+                      : 'Class Teacher / Assigned Classes'}
+                  </label>
+                  <span className="text-[10px] font-semibold text-blue-700">
+                    {assignedClasses.length > 0
+                      ? assignedClasses.join(', ')
+                      : language === 'bn'
+                      ? 'কোনো শ্রেণি নির্বাচিত নয়'
+                      : 'None selected'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {managedClassNames.map((clsName) => {
+                    const isChecked = assignedClasses.includes(clsName);
+                    return (
+                      <label
+                        key={clsName}
+                        className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer select-none transition-colors ${
+                          isChecked
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => setAssignedClasses((prev) => toggleAssignedClass(prev, clsName))}
+                          className="sr-only"
+                        />
+                        <Check className={`w-3.5 h-3.5 shrink-0 ${isChecked ? 'text-white' : 'text-slate-300'}`} />
+                        <span className="truncate">{clsName}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Permissions Checklist */}

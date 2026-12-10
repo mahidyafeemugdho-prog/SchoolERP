@@ -1,11 +1,29 @@
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { db, auth } from './firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { safeGetLocalStorage, safeSetLocalStorage, safeRemoveLocalStorage } from '../utils/storageHelper';
 import {
   PURGEABLE_DATA_KEYS,
   sanitizeDemoArray,
   purgeAllDemoDataFromLocalStorage,
 } from '../utils/demoPurge';
+
+export function isFirestoreQuotaError(err: any): boolean {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded')
+  );
+}
+
+export function getFirestoreUpgradeUrl(): string {
+  const projectId = (firebaseConfig as any).projectId || '';
+  const dbId = (firebaseConfig as any).firestoreDatabaseId || '(default)';
+  return `https://console.firebase.google.com/project/${projectId}/firestore/databases/${dbId}/data?openUpgradeDialog=true`;
+}
 
 export const CLOUD_SYNC_COLLECTION = 'school_sync';
 export const LAST_SYNC_KEY = 'school_erp_last_cloud_sync_time';
@@ -117,6 +135,16 @@ export const DATA_SLICES = {
 export type SliceType = keyof typeof DATA_SLICES;
 export const SYNCED_STORAGE_KEYS = Object.values(DATA_SLICES).flat();
 
+const KEY_TO_SLICE: Record<string, SliceType> = Object.entries(DATA_SLICES).reduce(
+  (acc, [sliceName, keys]) => {
+    keys.forEach((k) => {
+      acc[k] = sliceName as SliceType;
+    });
+    return acc;
+  },
+  {} as Record<string, SliceType>
+);
+
 export interface SyncStatus {
   isOnline: boolean;
   isSyncing: boolean;
@@ -125,6 +153,7 @@ export interface SyncStatus {
   tenantId: string;
   domain: string;
   error?: string | null;
+  quotaExceeded?: boolean;
 }
 
 type SyncListener = (status: SyncStatus) => void;
@@ -138,6 +167,7 @@ let currentStatus: SyncStatus = {
   tenantId: typeof window !== 'undefined' ? getDomainTenantId() : 'domain_default',
   domain: typeof window !== 'undefined' ? window.location.hostname : 'localhost',
   error: null,
+  quotaExceeded: false,
 };
 
 function notifyStatus(update: Partial<SyncStatus>) {
@@ -173,7 +203,34 @@ let lastFocusPullTime = 0;
 let activeCleanup: (() => void) | null = null;
 const ALL_SLICES = Object.keys(DATA_SLICES) as SliceType[];
 const pulledSlices = new Set<SliceType>();
+const dirtySlices = new Set<SliceType>();
+const syncedSliceSignatures = new Map<SliceType, string>();
+let quotaCooldownUntil = 0;
 let pendingDemoCleanupPush = false;
+
+function computeSliceSignature(sliceData: Record<string, any>): string {
+  const sanitized = sanitizeSliceForCloudStorage(sliceData);
+  const ordered: Record<string, any> = {};
+  Object.keys(sanitized)
+    .sort()
+    .forEach((k) => {
+      ordered[k] = sanitized[k];
+    });
+  return JSON.stringify(ordered);
+}
+
+function recordPulledSliceSignature(sliceName: SliceType, resolvedData: Record<string, any>): void {
+  const keys = DATA_SLICES[sliceName];
+  const subset: Record<string, any> = {};
+  for (const k of keys) {
+    if (resolvedData[k] !== undefined) {
+      subset[k] = resolvedData[k];
+    }
+  }
+  if (Object.keys(subset).length > 0) {
+    syncedSliceSignatures.set(sliceName, computeSliceSignature(subset));
+  }
+}
 
 function sanitizeSliceForCloudStorage(sliceData: Record<string, any>): Record<string, any> {
   const sanitized = { ...sliceData };
@@ -351,10 +408,13 @@ export const CloudSyncService = {
     hasCompletedInitialPull = false;
     lastPullSucceeded = false;
     pulledSlices.clear();
+    dirtySlices.clear();
+    syncedSliceSignatures.clear();
     pendingDemoCleanupPush = false;
     notifyStatus({
       tenantId: normalizedNew || getDomainTenantId(),
       error: null,
+      quotaExceeded: false,
     });
 
     if (saasAccessAllowed) {
@@ -400,9 +460,17 @@ export const CloudSyncService = {
     hasCompletedInitialPull = false;
     lastPullSucceeded = false;
     pulledSlices.clear();
+    dirtySlices.clear();
+    syncedSliceSignatures.clear();
+    quotaCooldownUntil = 0;
     pendingDemoCleanupPush = false;
     safeRemoveLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
     clearLocalTenantCache();
+    notifyStatus({
+      isSyncing: false,
+      error: null,
+      quotaExceeded: false,
+    });
     if (activeCleanup) {
       activeCleanup();
       activeCleanup = null;
@@ -615,8 +683,16 @@ export const CloudSyncService = {
   },
 
   async pushSliceToCloud(sliceName: SliceType, force: boolean = true): Promise<boolean> {
+    dirtySlices.delete(sliceName);
+    if (dirtySlices.size === 0 && syncTimeout) {
+      clearTimeout(syncTimeout);
+      syncTimeout = null;
+    }
     if (applyingDepth > 0) return false;
     if (!auth.currentUser || !activeSaaSSchoolId || !saasAccessAllowed) {
+      return false;
+    }
+    if (Date.now() < quotaCooldownUntil) {
       return false;
     }
     if (activePullPromise && !pulledSlices.has(sliceName)) {
@@ -640,6 +716,11 @@ export const CloudSyncService = {
         return false;
       }
 
+      const signature = computeSliceSignature(sliceData);
+      if (syncedSliceSignatures.get(sliceName) === signature) {
+        return true;
+      }
+
       const timestamp = new Date().toISOString();
       const myDeviceId = getDeviceId();
       const domain = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
@@ -651,6 +732,8 @@ export const CloudSyncService = {
         clientTimestamp: Date.now(),
       });
 
+      syncedSliceSignatures.set(sliceName, signature);
+      quotaCooldownUntil = 0;
       safeSetLocalStorage(`school_erp_sync_${sliceName}`, timestamp);
       safeSetLocalStorage(LAST_SYNC_KEY, timestamp);
       notifyStatus({
@@ -659,9 +742,27 @@ export const CloudSyncService = {
         hasCloudData: true,
         tenantId: schoolId,
         error: null,
+        quotaExceeded: false,
       });
       return true;
     } catch (err: any) {
+      if (isFirestoreQuotaError(err)) {
+        quotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+        if (syncTimeout) {
+          clearTimeout(syncTimeout);
+          syncTimeout = null;
+        }
+        dirtySlices.clear();
+        const quotaMsg =
+          'Firestore daily write quota exceeded. Sync paused until midnight Pacific or plan upgrade.';
+        console.warn(`[CloudSync] ${quotaMsg} Upgrade URL: ${getFirestoreUpgradeUrl()}`);
+        notifyStatus({
+          isSyncing: false,
+          quotaExceeded: true,
+          error: quotaMsg,
+        });
+        return false;
+      }
       console.warn(`[CloudSync] pushSliceToCloud failed for ${schoolId}/${sliceName}:`, err);
       notifyStatus({
         isSyncing: false,
@@ -674,6 +775,9 @@ export const CloudSyncService = {
   async pushLocalToCloud(force: boolean = false): Promise<boolean> {
     if (applyingDepth > 0 && !force) return false;
     if (!auth.currentUser || !activeSaaSSchoolId || !saasAccessAllowed) {
+      return false;
+    }
+    if (Date.now() < quotaCooldownUntil) {
       return false;
     }
     if (activePullPromise) {
@@ -696,11 +800,15 @@ export const CloudSyncService = {
       const myDeviceId = getDeviceId();
       const domain = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
 
-      const sliceEntries = Object.entries(DATA_SLICES);
+      const sliceEntries = Object.entries(DATA_SLICES) as [SliceType, string[]][];
       await Promise.all(
         sliceEntries.map(async ([sliceName, keys]) => {
           const sliceData = this.getSlicePayload(keys);
           if (Object.keys(sliceData).length === 0) {
+            return;
+          }
+          const signature = computeSliceSignature(sliceData);
+          if (syncedSliceSignatures.get(sliceName) === signature) {
             return;
           }
           await writeSliceDocWithChunking(schoolId, sliceName, sliceData, {
@@ -709,10 +817,13 @@ export const CloudSyncService = {
             updatedAt: timestamp,
             clientTimestamp: Date.now(),
           });
+          syncedSliceSignatures.set(sliceName, signature);
+          dirtySlices.delete(sliceName);
           safeSetLocalStorage(`school_erp_sync_${sliceName}`, timestamp);
         })
       );
 
+      quotaCooldownUntil = 0;
       safeSetLocalStorage(LAST_SYNC_KEY, timestamp);
       notifyStatus({
         isSyncing: false,
@@ -720,9 +831,27 @@ export const CloudSyncService = {
         hasCloudData: true,
         tenantId: schoolId,
         error: null,
+        quotaExceeded: false,
       });
       return true;
     } catch (err: any) {
+      if (isFirestoreQuotaError(err)) {
+        quotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+        if (syncTimeout) {
+          clearTimeout(syncTimeout);
+          syncTimeout = null;
+        }
+        dirtySlices.clear();
+        const quotaMsg =
+          'Firestore daily write quota exceeded. Sync paused until midnight Pacific or plan upgrade.';
+        console.warn(`[CloudSync] ${quotaMsg} Upgrade URL: ${getFirestoreUpgradeUrl()}`);
+        notifyStatus({
+          isSyncing: false,
+          quotaExceeded: true,
+          error: quotaMsg,
+        });
+        return false;
+      }
       console.warn(`[CloudSync] Push to Firestore failed for ${schoolId}:`, err);
       notifyStatus({
         isSyncing: false,
@@ -778,6 +907,9 @@ export const CloudSyncService = {
             this.applySnapshotToLocal(entry.resolvedData, entry.rawCloudData.updatedAt, () => {
               pendingDemoCleanupPush = true;
             });
+            if (!pendingDemoCleanupPush) {
+              recordPulledSliceSignature(entry.sliceName, entry.resolvedData);
+            }
             safeSetLocalStorage(`school_erp_sync_${entry.sliceName}`, entry.rawCloudData.updatedAt || '');
           }
         }
@@ -834,6 +966,8 @@ export const CloudSyncService = {
     if (!auth.currentUser || !activeSaaSSchoolId || !saasAccessAllowed) {
       return false;
     }
+    // Allow explicit user-triggered sync to test whether quota reset
+    quotaCooldownUntil = 0;
     const pulled = await this.pullFromCloud();
     if (!pulled) {
       return false;
@@ -852,14 +986,29 @@ export const CloudSyncService = {
     notifyStatus({ tenantId: getDomainTenantId() });
   },
 
-  scheduleCloudSync(delayMs: number = 350): void {
+  scheduleCloudSync(delayMs: number = 1500, changedKey?: string): void {
     if (applyingDepth > 0) return;
     if (!hasCompletedInitialPull || !lastPullSucceeded) return;
     if (!auth.currentUser || !activeSaaSSchoolId || !saasAccessAllowed) return;
+    if (Date.now() < quotaCooldownUntil) return;
+
+    if (changedKey && KEY_TO_SLICE[changedKey]) {
+      dirtySlices.add(KEY_TO_SLICE[changedKey]);
+    }
+    if (dirtySlices.size === 0) {
+      return;
+    }
+
     if (syncTimeout) clearTimeout(syncTimeout);
+    const effectiveDelay = Math.max(delayMs, 1500);
     syncTimeout = setTimeout(() => {
-      this.pushLocalToCloud(false);
-    }, delayMs);
+      syncTimeout = null;
+      const toPush = Array.from(dirtySlices);
+      dirtySlices.clear();
+      toPush.forEach((sliceName) => {
+        void this.pushSliceToCloud(sliceName, false).catch(() => {});
+      });
+    }, effectiveDelay);
   },
 
   reinitialize(options?: { skipInitialPull?: boolean }): () => void {
@@ -901,31 +1050,32 @@ export const CloudSyncService = {
             const lastSliceTime = safeGetLocalStorage(sliceSyncKey) || '';
             const incomingDeviceId = data.deviceId || '';
 
-            if (incomingDeviceId !== myDeviceId && cloudTime && cloudTime !== lastSliceTime) {
-              try {
-                const resolvedData = await resolveSliceDocData(schoolId, sliceName, data);
-                this.applySnapshotToLocal(resolvedData, cloudTime);
-                safeSetLocalStorage(sliceSyncKey, cloudTime);
-                hasCompletedInitialPull = true;
-                lastPullSucceeded = true;
-              } catch (resolveErr) {
-                console.warn(`[CloudSync] Failed resolving snapshot for ${schoolId}/${sliceName}:`, resolveErr);
+              if (incomingDeviceId !== myDeviceId && cloudTime && cloudTime !== lastSliceTime) {
+                try {
+                  const resolvedData = await resolveSliceDocData(schoolId, sliceName, data);
+                  this.applySnapshotToLocal(resolvedData, cloudTime);
+                  recordPulledSliceSignature(sliceName, resolvedData);
+                  safeSetLocalStorage(sliceSyncKey, cloudTime);
+                  hasCompletedInitialPull = true;
+                  lastPullSucceeded = true;
+                } catch (resolveErr) {
+                  console.warn(`[CloudSync] Failed resolving snapshot for ${schoolId}/${sliceName}:`, resolveErr);
+                }
               }
+            },
+            (err: any) => {
+              console.warn(`[CloudSync] Real-time listener error for ${schoolId}/${sliceName}:`, err);
             }
-          },
-          (err: any) => {
-            console.warn(`[CloudSync] Real-time listener error for ${schoolId}/${sliceName}:`, err);
-          }
-        );
-        unsubscribers.push(unsub);
-      } catch (e) {
-        console.warn(`[CloudSync] Could not set up onSnapshot listener for ${sliceName}:`, e);
-      }
-    });
+          );
+          unsubscribers.push(unsub);
+        } catch (e) {
+          console.warn(`[CloudSync] Could not set up onSnapshot listener for ${sliceName}:`, e);
+        }
+      });
 
     const throttledPull = () => {
       const now = Date.now();
-      if (now - lastFocusPullTime > 4000) {
+      if (now - lastFocusPullTime > 120000) {
         lastFocusPullTime = now;
         this.pullFromCloud().catch(() => {});
       }

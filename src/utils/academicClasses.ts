@@ -1,4 +1,4 @@
-import { ClassInfo, ClassLevel } from '../types';
+import { ClassInfo, ClassLevel, Staff, Student, Subject } from '../types';
 
 export const DEFAULT_CLASS_LEVELS: ClassLevel[] = [
   'Nursery',
@@ -98,3 +98,103 @@ export function formatClassOptionLabel(cls: ClassInfo, language: 'bn' | 'en'): s
 export function buildClassSequence(classes: ClassInfo[]): string[] {
   return getManagedClassNames(classes, { includeInactive: false });
 }
+
+/**
+ * Determines whether a given subject acts as a student's 4th / Optional subject.
+ * Explicit student-level assignment (`student.optionalSubjectId`) takes precedence
+ * over the catalog-level `subject.isOptional` flag.
+ */
+export function isStudentOptionalSubject(
+  student?: Pick<Student, 'optionalSubjectId'> | null,
+  subject?: Pick<Subject, 'id' | 'isOptional'> | null
+): boolean {
+  if (!student || !subject) return false;
+  if (student.optionalSubjectId && student.optionalSubjectId.trim().length > 0) {
+    return student.optionalSubjectId === subject.id;
+  }
+  return Boolean(subject.isOptional);
+}
+
+/**
+ * Returns subjects applicable to a student based on class, secondary group,
+ * and assigned optional/4th subject.
+ */
+export function getSubjectsForStudentProfile(
+  student: Student,
+  allClassSubjects: Subject[],
+  academicClasses?: ClassInfo[]
+): Subject[] {
+  if (!student) return allClassSubjects;
+  const hasSecondaryGroups = academicClasses
+    ? classHasGroups(student.className, academicClasses)
+    : ['Class 9', 'Class 10'].includes(student.className);
+  if (!hasSecondaryGroups) {
+    return allClassSubjects;
+  }
+  const sGroup = (student.group || 'Science').toLowerCase();
+  const chosenOptionalId = (student.optionalSubjectId || '').trim();
+
+  return allClassSubjects.filter((sub) => {
+    if (chosenOptionalId && sub.id === chosenOptionalId) return true;
+    if (chosenOptionalId && sub.isOptional && sub.id !== chosenOptionalId) return false;
+    if (!sub.group || sub.group === 'General') return true;
+    const subGroup = sub.group.toLowerCase();
+    if (sGroup.includes('science') && subGroup.includes('science')) return true;
+    if ((sGroup.includes('commerce') || sGroup.includes('business')) && (subGroup.includes('commerce') || subGroup.includes('business'))) return true;
+    if ((sGroup.includes('humanities') || sGroup.includes('arts')) && (subGroup.includes('humanities') || subGroup.includes('arts'))) return true;
+    if (sGroup.includes('vocational') && subGroup.includes('vocational')) return true;
+    return subGroup === sGroup;
+  });
+}
+
+export function toggleAssignedClass(assignedClasses: string[] | undefined, className: string): string[] {
+  const clean = (className || '').trim();
+  const current = Array.isArray(assignedClasses) ? assignedClasses.map((c) => c.trim()).filter(Boolean) : [];
+  if (!clean) return current;
+  if (current.includes(clean)) {
+    return current.filter((c) => c !== clean);
+  }
+  return [...current, clean];
+}
+
+export function getClassTeachersForClass(staffList: Staff[], className: string): Staff[] {
+  const clean = (className || '').trim();
+  if (!clean || !Array.isArray(staffList)) return [];
+  return staffList.filter(
+    (s) => s.status === 'active' && Array.isArray(s.assignedClasses) && s.assignedClasses.includes(clean)
+  );
+}
+
+export function applyClassTeachersForClass(
+  staffList: Staff[],
+  className: string,
+  selectedStaffIds: string[]
+): { updatedStaffList: Staff[]; changed: boolean } {
+  const clean = (className || '').trim();
+  if (!clean || !Array.isArray(staffList)) {
+    return { updatedStaffList: staffList || [], changed: false };
+  }
+  const targetIds = new Set(selectedStaffIds);
+  let changed = false;
+
+  const updatedStaffList = staffList.map((member) => {
+    const existing = Array.isArray(member.assignedClasses)
+      ? member.assignedClasses.map((c) => c.trim()).filter(Boolean)
+      : [];
+    const currentlyAssigned = existing.includes(clean);
+    const shouldBeAssigned = targetIds.has(member.id);
+
+    if (shouldBeAssigned && !currentlyAssigned) {
+      changed = true;
+      return { ...member, assignedClasses: [...existing, clean] };
+    }
+    if (!shouldBeAssigned && currentlyAssigned) {
+      changed = true;
+      return { ...member, assignedClasses: existing.filter((c) => c !== clean) };
+    }
+    return member;
+  });
+
+  return { updatedStaffList, changed };
+}
+

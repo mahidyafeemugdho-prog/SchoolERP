@@ -2,8 +2,8 @@ import React, { useState, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
-import { ClassInfo, Student, StudentDocument, ClassLevel, ShiftType, GroupType } from '../../types';
-import { formatClassOptionLabel, getManagedClassList, getManagedClassNames } from '../../utils/academicClasses';
+import { ClassInfo, Student, StudentDocument, ClassLevel, ShiftType, GroupType, Subject } from '../../types';
+import { classHasGroups, formatClassOptionLabel, getManagedClassList, getManagedClassNames } from '../../utils/academicClasses';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName, toEnNumber } from '../../utils/i18n';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
@@ -70,6 +70,8 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  History,
+  UserCheck,
 } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import QRCode from 'qrcode';
@@ -101,18 +103,34 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
   const managedClassList = React.useMemo(() => getManagedClassList(academicClasses), [academicClasses]);
   const managedClassNames = React.useMemo(() => getManagedClassNames(academicClasses), [academicClasses]);
   const [students, setStudents] = useState<Student[]>(() => StorageService.getStudents());
+  const allSubjects: Subject[] = React.useMemo(() => StorageService.getSubjects(), []);
   const [selectedClass, setSelectedClass] = useState<string>('all');
   const [selectedSection, setSelectedSection] = useState<string>('all');
   const [selectedShift, setSelectedShift] = useState<string>('all');
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
-  const [selectedSessionFilter, setSelectedSessionFilter] = useState<'all' | '2026' | '2027' | '2028'>('all');
+  const [selectedSessionFilter, setSelectedSessionFilter] = useState<string>('all');
+  const [selectedStatusFilter, setSelectedStatusFilter] = useState<'all' | 'active' | 'graduated' | 'transferred' | 'inactive'>('all');
   const [selectedGender, setSelectedGender] = useState<'all' | NormalizedGender>('all');
   const [selectedReligion, setSelectedReligion] = useState<'all' | NormalizedReligion>('all');
   const [showClassBreakdown, setShowClassBreakdown] = useState<boolean>(true);
   const [searchTerm, setSearchTerm] = useState<string>('');
 
+  // Dynamic session options covering historical years (2005–2028) + any existing student sessions
+  const availableSessions = React.useMemo(() => {
+    const set = new Set<string>();
+    for (let y = 2028; y >= 2005; y--) {
+      set.add(String(y));
+    }
+    if (school.currentSession) set.add(String(school.currentSession));
+    students.forEach((s) => {
+      if (s.session && String(s.session).trim()) set.add(String(s.session).trim());
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  }, [students, school.currentSession]);
+
   // Modals state
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
+  const [studentEntryMode, setStudentEntryMode] = useState<'new' | 'old'>('new');
   const [showViewModal, setShowViewModal] = useState<boolean>(false);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [studentDetailTab, setStudentDetailTab] = useState<'info' | 'vault'>('info');
@@ -533,9 +551,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     reader.readAsDataURL(file);
   };
 
-  // Base scope for class-wise breakdown (respects session, section, shift, group, search)
+  // Base scope for class-wise breakdown (respects session, status, section, shift, group, search)
   const classBreakdownScope = students.filter((s) => {
     if (selectedSessionFilter !== 'all' && (s.session || '2026') !== selectedSessionFilter) return false;
+    if (selectedStatusFilter !== 'all' && (s.status || 'active') !== selectedStatusFilter) return false;
     if (selectedSection !== 'all' && s.section !== selectedSection) return false;
     if (selectedShift !== 'all' && s.shift !== selectedShift) return false;
     if (selectedGroup !== 'all') {
@@ -577,6 +596,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     selectedShift !== 'all' ||
     selectedGroup !== 'all' ||
     selectedSessionFilter !== 'all' ||
+    selectedStatusFilter !== 'all' ||
     selectedGender !== 'all' ||
     selectedReligion !== 'all' ||
     searchTerm.trim() !== '';
@@ -587,6 +607,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     setSelectedShift('all');
     setSelectedGroup('all');
     setSelectedSessionFilter('all');
+    setSelectedStatusFilter('all');
     setSelectedGender('all');
     setSelectedReligion('all');
     setSearchTerm('');
@@ -760,6 +781,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const curSession = school.currentSession || '2026';
     const autoId = StorageService.generateNextStudentId(curSession, activeSchoolCode);
     const nextRoll = String(students.filter((s) => s.className === 'Class 10').length + 1).padStart(2, '0');
+    setStudentEntryMode('new');
     setFormData({
       studentId: autoId,
       admissionNo: autoId,
@@ -795,6 +817,46 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     setShowAddModal(true);
   };
 
+  const handleOpenAddOld = () => {
+    const curSessionNum = parseInt(school.currentSession || '2026', 10) || 2026;
+    const prevSession = String(curSessionNum - 1);
+    const autoId = StorageService.generateNextStudentId(prevSession, activeSchoolCode);
+    setStudentEntryMode('old');
+    setFormData({
+      studentId: autoId,
+      admissionNo: autoId,
+      photoUrl: '',
+      nameEn: '',
+      nameBn: '',
+      gender: 'Male',
+      dob: `${curSessionNum - 16}-05-10`,
+      bloodGroup: 'Unknown',
+      religion: 'Islam',
+      className: 'Class 10',
+      section: 'A',
+      shift: 'Day',
+      group: 'Science',
+      roll: '',
+      session: prevSession,
+      admissionDate: `${prevSession}-01-10`,
+      fatherNameEn: '',
+      fatherNameBn: '',
+      fatherPhone: '',
+      motherNameEn: '',
+      motherNameBn: '',
+      guardianName: '',
+      guardianPhone: '',
+      guardianRelation: 'Father',
+      presentAddress: school.addressEn || school.addressBn || 'Mirpur, Dhaka',
+      permanentAddress: school.addressEn || school.addressBn || 'Mirpur, Dhaka',
+      status: 'active',
+    });
+    printAdmissionAfterSaveRef.current = false;
+    setFormError('');
+    setFormSuccess('');
+    setShowAddModal(true);
+  };
+
   const handleSaveStudent = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.nameEn || !formData.nameBn || !formData.roll || !formData.guardianPhone) {
@@ -802,20 +864,25 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       return;
     }
 
-    // Duplicate check for Roll in same class & section
+    const targetSession = (formData.session || school.currentSession || '2026').trim();
+    const targetStatus = formData.status || 'active';
+
+    // Duplicate check for Roll within the same class, section, session, and status
     const isDuplicate = students.some(
       (s) =>
         s.id !== formData.id &&
         s.className === formData.className &&
         s.section === formData.section &&
-        s.roll === formData.roll
+        s.roll === formData.roll &&
+        (s.session || school.currentSession || '2026').trim() === targetSession &&
+        (s.status || 'active') === targetStatus
     );
 
     if (isDuplicate) {
       setFormError(
         language === 'bn'
-          ? `এই শ্রেণির শাখা ${formData.section}-এ রোল ${formData.roll} ইতোমধ্যে বিদ্যমান!`
-          : `Roll No ${formData.roll} already exists in ${formData.className} Section ${formData.section}!`
+          ? `${targetSession} শিক্ষাবর্ষে এই শ্রেণির শাখা ${formData.section}-এ রোল ${formData.roll} ইতোমধ্যে বিদ্যমান!`
+          : `Roll No ${formData.roll} already exists in ${formData.className} Section ${formData.section} (${targetSession})!`
       );
       return;
     }
@@ -827,6 +894,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       // Update
       const updated: Student = {
         ...(formData as Student),
+        session: targetSession,
+        status: targetStatus,
         admissionDate: resolvedAdmissionDate,
       };
       StorageService.updateStudent(updated);
@@ -846,21 +915,27 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
         setFormSuccess('');
       }, 1000);
     } else {
-      // Create New Admission
-      const curSes = formData.session || school.currentSession || '2026';
-      const autoId = formData.studentId || StorageService.generateNextStudentId(curSes, activeSchoolCode);
+      // Create New Admission or Old Student Record
+      const curSes = targetSession;
+      const autoId = formData.studentId?.trim() || StorageService.generateNextStudentId(curSes, activeSchoolCode);
       const newStudent: Student = {
         ...(formData as Student),
         id: `std_${Date.now()}`,
         studentId: autoId,
         admissionNo: autoId,
+        session: curSes,
+        status: targetStatus,
         admissionDate: resolvedAdmissionDate,
       };
       StorageService.addStudent(newStudent);
       setStudents(StorageService.getStudents());
       setShowAddModal(false);
       setActionToast(
-        language === 'bn'
+        studentEntryMode === 'old'
+          ? language === 'bn'
+            ? `পুরাতন শিক্ষার্থী ${newStudent.nameBn || newStudent.nameEn} (সেশন: ${curSes}) তালিকাভুক্ত হয়েছে!`
+            : `Old student record added for ${newStudent.nameEn} (Session: ${curSes})!`
+          : language === 'bn'
           ? `নতুন শিক্ষার্থী ${newStudent.nameBn || newStudent.nameEn} (${formatDate(resolvedAdmissionDate)}) ভর্তি সম্পন্ন হয়েছে!`
           : `New admission saved for ${newStudent.nameEn} (${formatDate(resolvedAdmissionDate)})!`
       );
@@ -874,8 +949,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
           language,
         });
       }
-      // Immediately open newly admitted student's ID Card with generated QR code
-      handleOpenIdCardModal(newStudent);
+      // Immediately open newly admitted active student's ID Card with generated QR code
+      if (studentEntryMode === 'new' && targetStatus === 'active') {
+        handleOpenIdCardModal(newStudent);
+      }
     }
   };
 
@@ -992,6 +1069,13 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
             color: 'sky' as const,
             onClick: handleOpenAdd,
           },
+          {
+            id: 'add_old',
+            label: language === 'bn' ? 'পুরাতন শিক্ষার্থী' : 'Old Student',
+            icon: History,
+            color: 'purple' as const,
+            onClick: handleOpenAddOld,
+          },
         ]
       : []),
   ];
@@ -999,7 +1083,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
   return (
     <div className="space-y-5">
       {/* App-Launcher Icon Tile Grid */}
-      <LauncherIconGrid items={studentLauncherItems} columns={5} compact />
+      <LauncherIconGrid items={studentLauncherItems} columns={6} compact />
 
       {/* Top Action Bar */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1009,7 +1093,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {language === 'bn'
-              ? `মোট ${toBnNumber(students.length)} জন শিক্ষার্থী ${managedClassList[0]?.nameBn || managedClassNames[0] || 'প্লে'} থেকে ${managedClassList[managedClassList.length - 1]?.nameBn || managedClassNames[managedClassNames.length - 1] || 'দশম'} শ্রেণিতে ভর্তি রয়েছে`
+              ? `মোট ${toBnNumber(students.length)} জন শিক্ষার্থী ${managedClassList[0]?.nameBn || managedClassNames[0] || 'প্লে'} থেকে ${managedClassList[managedClassList.length - 1]?.nameBn || managedClassNames[managedClassNames.length - 1] || 'দশম'} শ্রেণিতে তালিকাভুক্ত রয়েছে`
               : `Total ${students.length} students enrolled from ${managedClassNames[0] || 'Play'} to ${managedClassNames[managedClassNames.length - 1] || 'Class 10'}`}
           </p>
         </div>
@@ -1035,14 +1119,24 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
             <span>{language === 'bn' ? 'CSV টেমপ্লেট' : 'CSV Template'}</span>
           </button>
           {canEdit && (
-            <button
-              type="button"
-              onClick={handleOpenAdd}
-              className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{language === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি' : 'New Admission'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleOpenAddOld}
+                className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-amber-600 hover:bg-amber-700 text-white transition-colors shadow-xs cursor-pointer"
+              >
+                <History className="w-4 h-4" />
+                <span>{language === 'bn' ? 'পুরাতন শিক্ষার্থী যোগ' : 'Add Old Student'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAdd}
+                className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{language === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি' : 'New Admission'}</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1406,7 +1500,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
       {/* Filter and Search Controls */}
       <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           {/* Search box */}
           <div className="relative sm:col-span-2">
             <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
@@ -1424,13 +1518,33 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
             <select
               aria-label="Filter by session"
               value={selectedSessionFilter}
-              onChange={(e) => setSelectedSessionFilter(e.target.value as any)}
+              onChange={(e) => setSelectedSessionFilter(e.target.value)}
               className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-blue-900"
             >
               <option value="all">{language === 'bn' ? 'সকল শিক্ষাবর্ষ (All Sessions)' : 'All Sessions'}</option>
-              <option value="2026">শিক্ষাবর্ষ ২০২৬ (রানিং)</option>
-              <option value="2027">শিক্ষাবর্ষ ২০২৭ (অগ্রিম ভর্তি)</option>
-              <option value="2028">শিক্ষাবর্ষ ২০২৮</option>
+              {availableSessions.map((yr) => (
+                <option key={yr} value={yr}>
+                  {language === 'bn'
+                    ? `শিক্ষাবর্ষ ${toBnNumber(yr)}${yr === (school.currentSession || '2026') ? ' (রানিং)' : ''}`
+                    : `Session ${yr}${yr === (school.currentSession || '2026') ? ' (Current)' : ''}`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Status Filter */}
+          <div>
+            <select
+              aria-label="Filter by status"
+              value={selectedStatusFilter}
+              onChange={(e) => setSelectedStatusFilter(e.target.value as any)}
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-slate-800"
+            >
+              <option value="all">{language === 'bn' ? 'সকল অবস্থা (All Status)' : 'All Status'}</option>
+              <option value="active">{language === 'bn' ? 'অধ্যয়নরত (Active)' : 'Active (Studying)'}</option>
+              <option value="graduated">{language === 'bn' ? 'প্রাক্তন / পাশ (Alumni)' : 'Graduated / Alumni'}</option>
+              <option value="transferred">{language === 'bn' ? 'ছাড়পত্র / টিসি (TC)' : 'Transferred (TC)'}</option>
+              <option value="inactive">{language === 'bn' ? 'নিষ্ক্রিয় (Inactive)' : 'Inactive'}</option>
             </select>
           </div>
         </div>
@@ -1636,9 +1750,23 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                       </div>
                     </td>
                     <td className="py-3 px-4">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Active
-                      </span>
+                      {s.status === 'graduated' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                          {language === 'bn' ? 'প্রাক্তন (Alumni)' : 'Graduated'}
+                        </span>
+                      ) : s.status === 'transferred' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                          {language === 'bn' ? 'টিসিপ্রাপ্ত (TC)' : 'Transferred'}
+                        </span>
+                      ) : s.status === 'inactive' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                          {language === 'bn' ? 'নিষ্ক্রিয়' : 'Inactive'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          {language === 'bn' ? 'অধ্যয়নরত' : 'Active'}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end space-x-1">
@@ -1724,6 +1852,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                         {canEdit && (
                           <button
                             onClick={() => {
+                              setStudentEntryMode(s.status && s.status !== 'active' ? 'old' : 'new');
                               setFormData({
                                 ...s,
                                 admissionDate: s.admissionDate || new Date().toISOString().split('T')[0],
@@ -1767,11 +1896,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-2xl w-full p-6 my-8 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900">
-                {formData.id
-                  ? language === 'bn' ? 'শিক্ষার্থী তথ্য পরিবর্তন' : 'Edit Student Details'
-                  : language === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি ফরম' : 'New Student Admission Form'}
-              </h3>
+              <div className="flex items-center space-x-2">
+                {studentEntryMode === 'old' && !formData.id && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                    <History className="w-3 h-3 mr-1" />
+                    {language === 'bn' ? 'পুরাতন/প্রাক্তন' : 'Old/Alumni'}
+                  </span>
+                )}
+                <h3 className="text-base font-bold text-slate-900">
+                  {formData.id
+                    ? language === 'bn' ? 'শিক্ষার্থী তথ্য পরিবর্তন' : 'Edit Student Details'
+                    : studentEntryMode === 'old'
+                    ? language === 'bn' ? 'পুরাতন / প্রাক্তন শিক্ষার্থী যোগ ফরম' : 'Add Old / Former Student Record'
+                    : language === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি ফরম' : 'New Student Admission Form'}
+                </h3>
+              </div>
               <button
                 onClick={() => setShowAddModal(false)}
                 className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
@@ -1795,6 +1934,74 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
             )}
 
             <form onSubmit={handleSaveStudent} className="mt-4 space-y-4 text-xs">
+              {(studentEntryMode === 'old' || formData.id) && (
+                <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-amber-900 flex items-center space-x-1.5">
+                      <UserCheck className="w-4 h-4 text-amber-700" />
+                      <span>
+                        {language === 'bn'
+                          ? 'শিক্ষার্থীর বর্তমান অবস্থা / ধরন নির্বাচন করুন'
+                          : 'Select Student Enrollment Status'}
+                      </span>
+                    </span>
+                    <span className="text-[10px] text-amber-700 font-medium">
+                      {language === 'bn' ? 'পুরাতন ও প্রাক্তন উভয়ই যোগ করা যাবে' : 'Supports active & alumni records'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, status: 'active' })}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                        (formData.status || 'active') === 'active'
+                          ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-bold text-[11px]">
+                        {language === 'bn' ? 'অধ্যয়নরত (Active)' : 'Active (Current)'}
+                      </div>
+                      <div className={`text-[9px] ${(formData.status || 'active') === 'active' ? 'text-emerald-100' : 'text-slate-500'}`}>
+                        {language === 'bn' ? 'আগে ভর্তি, এখনও পড়ছে' : 'Existing current student'}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, status: 'graduated' })}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                        formData.status === 'graduated'
+                          ? 'bg-purple-600 text-white border-purple-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-bold text-[11px]">
+                        {language === 'bn' ? 'প্রাক্তন / পাশ (Alumni)' : 'Graduated (Alumni)'}
+                      </div>
+                      <div className={`text-[9px] ${formData.status === 'graduated' ? 'text-purple-100' : 'text-slate-500'}`}>
+                        {language === 'bn' ? 'পাশ করে চলে গেছে' : 'Former passed-out student'}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, status: 'transferred' })}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                        formData.status === 'transferred'
+                          ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-bold text-[11px]">
+                        {language === 'bn' ? 'টিসি / ছাড়পত্র (TC)' : 'Transferred (TC)'}
+                      </div>
+                      <div className={`text-[9px] ${formData.status === 'transferred' ? 'text-amber-100' : 'text-slate-500'}`}>
+                        {language === 'bn' ? 'ছাড়পত্র নিয়েছে' : 'Left with Transfer Cert'}
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Section 1: Basic Info */}
               <div className="font-bold text-slate-700 pb-1 border-b border-slate-100">
                 {language === 'bn' ? '১. শিক্ষার্থীর মৌলিক তথ্য' : '1. Student Basic Information'}
@@ -2085,7 +2292,13 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
                 <div>
                   <label className="block font-semibold text-emerald-800 mb-1">
-                    {language === 'bn' ? 'ভর্তির তারিখ (Admission Date) *' : 'Admission Date *'}
+                    {studentEntryMode === 'old'
+                      ? language === 'bn'
+                        ? 'পূর্ববর্তী ভর্তির তারিখ (Admission Date) *'
+                        : 'Original Admission Date *'
+                      : language === 'bn'
+                      ? 'ভর্তির তারিখ (Admission Date) *'
+                      : 'Admission Date *'}
                   </label>
                   <input
                     type="date"
@@ -2102,13 +2315,25 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                   </label>
                   <select
                     value={formData.session || school.currentSession || '2026'}
-                    onChange={(e) => setFormData({ ...formData, session: e.target.value })}
+                    onChange={(e) => {
+                      const nextSession = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        session: nextSession,
+                        ...(studentEntryMode === 'old' && !prev.id
+                          ? {
+                              admissionDate: `${nextSession}-01-10`,
+                            }
+                          : {}),
+                      }));
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white font-semibold"
                   >
-                    <option value="2025">2025</option>
-                    <option value="2026">2026</option>
-                    <option value="2027">2027</option>
-                    <option value="2028">2028</option>
+                    {availableSessions.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -2170,28 +2395,68 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                 </div>
               </div>
 
-              {/* Group if Class 9 or 10 */}
-              {(formData.className === 'Class 9' || formData.className === 'Class 10') && (
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Secondary Group (মাধ্যমিক বিভাগ)
-                  </label>
-                  <select
-                    value={
-                      formData.group === 'Commerce'
-                        ? 'Business Studies'
-                        : formData.group === 'Arts'
-                        ? 'Humanities'
-                        : formData.group || 'Science'
-                    }
-                    onChange={(e) => setFormData({ ...formData, group: e.target.value as GroupType })}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  >
-                    <option value="Science">Science (বিজ্ঞান)</option>
-                    <option value="Business Studies">Business Studies (ব্যবসায় শিক্ষা)</option>
-                    <option value="Humanities">Humanities (মানবিক)</option>
-                    <option value="Vocational">Vocational (ভোকেশনাল / কারিগরি শাখা)</option>
-                  </select>
+              {/* Group & 4th/Optional Subject if Class 9 or 10 (or group-enabled class) */}
+              {classHasGroups(formData.className || 'Class 10', academicClasses) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-indigo-50/50 border border-indigo-200 rounded-xl">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Secondary Group (মাধ্যমিক বিভাগ)
+                    </label>
+                    <select
+                      value={
+                        formData.group === 'Commerce'
+                          ? 'Business Studies'
+                          : formData.group === 'Arts'
+                          ? 'Humanities'
+                          : formData.group || 'Science'
+                      }
+                      onChange={(e) => setFormData({ ...formData, group: e.target.value as GroupType })}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    >
+                      <option value="Science">Science (বিজ্ঞান)</option>
+                      <option value="Business Studies">Business Studies (ব্যবসায় শিক্ষা)</option>
+                      <option value="Humanities">Humanities (মানবিক)</option>
+                      <option value="Vocational">Vocational (ভোকেশনাল / কারিগরি শাখা)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-indigo-950 mb-1">
+                      {language === 'bn'
+                        ? '৪র্থ / ঐচ্ছিক বিষয় (4th / Optional Subject)'
+                        : '4th / Optional Subject (SSC)'}
+                    </label>
+                    <select
+                      value={formData.optionalSubjectId || ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          optionalSubjectId: e.target.value || undefined,
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-indigo-200 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                    >
+                      <option value="">
+                        {language === 'bn'
+                          ? '-- কোনোটি নয় / সাধারণ নিয়ম --'
+                          : '-- None / Default --'}
+                      </option>
+                      {allSubjects
+                        .filter((sub) => sub.className === (formData.className || 'Class 10'))
+                        .sort((a, b) => {
+                          if (Boolean(a.isOptional) !== Boolean(b.isOptional)) {
+                            return a.isOptional ? -1 : 1;
+                          }
+                          return a.code.localeCompare(b.code);
+                        })
+                        .map((sub) => (
+                          <option key={sub.id} value={sub.id}>
+                            {sub.code} - {language === 'bn' ? sub.nameBn || sub.nameEn : sub.nameEn}
+                            {sub.isOptional ? ' ★' : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
                 </div>
               )}
 
@@ -2427,7 +2692,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     }}
                     className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-sm transition-colors"
                   >
-                    {formData.id ? t('save') : language === 'bn' ? 'ভর্তি সম্পন্ন করুন' : 'Confirm Admission'}
+                    {formData.id
+                      ? t('save')
+                      : studentEntryMode === 'old'
+                      ? language === 'bn'
+                        ? 'পুরাতন শিক্ষার্থী সংরক্ষণ করুন'
+                        : 'Save Old Student'
+                      : language === 'bn'
+                      ? 'ভর্তি সম্পন্ন করুন'
+                      : 'Confirm Admission'}
                   </button>
                 </div>
               </div>
@@ -2523,6 +2796,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     <p className="font-bold text-slate-800">
                       {selectedStudent.className} - {selectedStudent.section} ({selectedStudent.shift} Shift)
                     </p>
+                    {selectedStudent.optionalSubjectId && (() => {
+                      const optSub = allSubjects.find((sub) => sub.id === selectedStudent.optionalSubjectId);
+                      if (!optSub) return null;
+                      return (
+                        <p className="text-[11px] font-bold text-indigo-700 mt-0.5">
+                          {language === 'bn' ? '৪র্থ / ঐচ্ছিক বিষয়:' : '4th / Optional:'}{' '}
+                          {optSub.code} - {language === 'bn' ? optSub.nameBn || optSub.nameEn : optSub.nameEn}
+                        </p>
+                      );
+                    })()}
                   </div>
                   <div>
                     <span className="text-slate-400">Blood Group & Religion:</span>

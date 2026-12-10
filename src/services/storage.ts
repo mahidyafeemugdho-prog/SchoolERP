@@ -52,6 +52,7 @@ import {
   buildSuperAdminRejectMeta,
 } from '../utils/approvalWorkflow';
 import { canEditOrDeleteInvoice, canEditOrDeleteFinanceRecord } from '../utils/permissions';
+import { applyClassTeachersForClass } from '../utils/academicClasses';
 import { DEFAULT_TRANSACTION_SECURITY_CONFIG } from '../utils/transactionAuth';
 import { getFreshIdToken } from './firebase';
 import {
@@ -88,8 +89,6 @@ import {
   initialOnlinePaymentRequests,
 } from '../data/initialData';
 import { DEFAULT_SCHOOL_LOGO } from '../data/schoolLogo';
-import { db, handleFirestoreError, OperationType } from './firebase';
-import { doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { safeSetLocalStorage, safeGetLocalStorage, cleanupOversizedLocalStorage } from '../utils/storageHelper';
 import { CloudSyncService, SAAS_ACTIVE_SCHOOL_KEY } from './cloudSync';
 import JSZip from 'jszip';
@@ -250,25 +249,11 @@ function getStored<T>(key: string, defaultValue: T): T {
   }
 }
 
-function cleanForFirestore<T>(obj: T): T {
-  if (obj === null || typeof obj !== 'object') return obj;
-  if (Array.isArray(obj)) {
-    return obj.map((item) => cleanForFirestore(item)) as unknown as T;
-  }
-  const cleaned: Record<string, any> = {};
-  for (const [k, v] of Object.entries(obj as Record<string, any>)) {
-    if (v !== undefined) {
-      cleaned[k] = cleanForFirestore(v);
-    }
-  }
-  return cleaned as T;
-}
-
 function setStored<T>(key: string, value: T, skipGlobalSyncSchedule: boolean = false): void {
   try {
     safeSetLocalStorage(key, JSON.stringify(value));
     if (!skipGlobalSyncSchedule) {
-      CloudSyncService.scheduleCloudSync();
+      CloudSyncService.scheduleCloudSync(1500, key);
     }
   } catch (e) {
     console.error(`Error writing ${key} to storage:`, e);
@@ -563,6 +548,21 @@ export const StorageService = {
       this.saveSchoolProfile({ ...profile, classTeacherSignatures: nextMap });
     }
 
+    const staffList = this.getStaff();
+    let staffChanged = false;
+    const nextStaffList = staffList.map((st) => {
+      if (Array.isArray(st.assignedClasses) && st.assignedClasses.includes(from)) {
+        staffChanged = true;
+        const renamed = Array.from(new Set(st.assignedClasses.map((c) => (c === from ? to : c))));
+        return { ...st, assignedClasses: renamed };
+      }
+      return st;
+    });
+    if (staffChanged) {
+      setStored(STORAGE_KEYS.STAFF, nextStaffList);
+      CloudSyncService.pushSliceToCloud('staff', true);
+    }
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('school_cloud_data_synced'));
     }
@@ -639,25 +639,26 @@ export const StorageService = {
     const updated = [member, ...current];
     setStored(STORAGE_KEYS.STAFF, updated);
     CloudSyncService.pushSliceToCloud('staff');
-    try {
-      setDoc(doc(db, 'staff', member.id), cleanForFirestore(member)).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `staff/${member.id}`)
-      );
-    } catch {}
   },
   updateStaff(member: Staff): void {
     const current = this.getStaff();
     const updated = current.map((s) => (s.id === member.id ? member : s));
     setStored(STORAGE_KEYS.STAFF, updated);
     CloudSyncService.pushSliceToCloud('staff', true);
-    try {
-      setDoc(doc(db, 'staff', member.id), cleanForFirestore(member)).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `staff/${member.id}`)
-      );
-    } catch {}
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
     }
+  },
+  setClassTeachersForClass(className: string, teacherIds: string[]): Staff[] {
+    const current = this.getStaff();
+    const { updatedStaffList, changed } = applyClassTeachersForClass(current, className, teacherIds);
+    if (!changed) return current;
+    setStored(STORAGE_KEYS.STAFF, updatedStaffList);
+    CloudSyncService.pushSliceToCloud('staff', true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
+    }
+    return updatedStaffList;
   },
   deleteStaff(id: string): void {
     const current = this.getStaff();
@@ -665,11 +666,6 @@ export const StorageService = {
       STORAGE_KEYS.STAFF,
       current.filter((s) => s.id !== id)
     );
-    try {
-      deleteDoc(doc(db, 'staff', id)).catch((err: any) =>
-        handleFirestoreError(err, OperationType.DELETE, `staff/${id}`)
-      );
-    } catch {}
     CloudSyncService.pushSliceToCloud('staff');
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
@@ -757,11 +753,6 @@ export const StorageService = {
         session: u.session,
         status: u.status ?? s.status,
       };
-      try {
-        setDoc(doc(db, 'students', nextStudent.id), cleanForFirestore(nextStudent)).catch((err: any) =>
-          handleFirestoreError(err, OperationType.WRITE, `students/${nextStudent.id}`)
-        );
-      } catch {}
       return nextStudent;
     });
 
@@ -794,11 +785,6 @@ export const StorageService = {
     }
     const updated = [...current, studentToSave].sort(compareStudentsByClassAndRoll);
     setStored(STORAGE_KEYS.STUDENTS, updated);
-    try {
-      setDoc(doc(db, 'students', studentToSave.id), cleanForFirestore(studentToSave)).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `students/${studentToSave.id}`)
-      );
-    } catch {}
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
@@ -817,11 +803,6 @@ export const StorageService = {
       .map((s) => (s.id === student.id ? studentToSave : s))
       .sort(compareStudentsByClassAndRoll);
     setStored(STORAGE_KEYS.STUDENTS, updated);
-    try {
-      setDoc(doc(db, 'students', studentToSave.id), cleanForFirestore(studentToSave)).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `students/${studentToSave.id}`)
-      );
-    } catch {}
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
@@ -833,11 +814,6 @@ export const StorageService = {
       STORAGE_KEYS.STUDENTS,
       current.filter((s) => s.id !== id)
     );
-    try {
-      deleteDoc(doc(db, 'students', id)).catch((err: any) =>
-        handleFirestoreError(err, OperationType.DELETE, `students/${id}`)
-      );
-    } catch {}
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
@@ -863,7 +839,6 @@ export const StorageService = {
     const current = this.getAttendance();
     // Replace records for the same targetId, targetType, and date
     const updated = [...current];
-    const isSaaSTenant = Boolean(safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY));
     records.forEach((rec) => {
       const recType = rec.targetType || 'student';
       const idx = updated.findIndex(
@@ -876,11 +851,6 @@ export const StorageService = {
         updated[idx] = rec;
       } else {
         updated.push(rec);
-      }
-      if (!isSaaSTenant) {
-        try {
-          setDoc(doc(db, 'attendance', rec.id), cleanForFirestore(rec)).catch(() => {});
-        } catch {}
       }
     });
     setStored(STORAGE_KEYS.ATTENDANCE, updated, true);
@@ -934,9 +904,6 @@ export const StorageService = {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('school_cloud_data_synced'));
     }
-    try {
-      setDoc(doc(db, 'exams', exam.id), exam).catch(() => {});
-    } catch {}
   },
   deleteExam(id: string): void {
     const current = this.getExams();
@@ -1162,7 +1129,17 @@ export const StorageService = {
     });
     return true;
   },
-  submitMarksDraft(examId: string, subjectId: string, actor?: { name: string; id?: string }): number {
+  submitMarksDraft(
+    examId: string,
+    subjectId: string,
+    actor?: { name: string; id?: string; role?: UserRole }
+  ): number {
+    if (actor?.role === 'teacher') {
+      const targetExam = this.getExams().find((e) => e.id === examId);
+      if (targetExam?.isPublished) {
+        return 0;
+      }
+    }
     const current = this.getMarks();
     const now = new Date().toISOString();
     let count = 0;
@@ -1521,10 +1498,18 @@ export const StorageService = {
   getMarks(): MarksEntry[] {
     return getStored<MarksEntry[]>(STORAGE_KEYS.MARKS, initialMarks || []);
   },
-  saveMarksBatch(marks: MarksEntry[]): void {
+  saveMarksBatch(marks: MarksEntry[], options?: { actorRole?: UserRole }): void {
+    const exams = options?.actorRole === 'teacher' ? this.getExams() : [];
+    const publishedExamIds = new Set(exams.filter((e) => e.isPublished).map((e) => e.id));
+    const allowedMarks =
+      options?.actorRole === 'teacher'
+        ? marks.filter((m) => !publishedExamIds.has(m.examId))
+        : marks;
+    if (allowedMarks.length === 0) return;
+
     const current = this.getMarks();
     const updated = [...current];
-    marks.forEach((m) => {
+    allowedMarks.forEach((m) => {
       const idx = updated.findIndex((item) => item.examId === m.examId && item.studentId === m.studentId && item.subjectId === m.subjectId);
       if (idx >= 0) {
         updated[idx] = m;
@@ -1711,9 +1696,6 @@ export const StorageService = {
   },
   saveClassFeeConfigs(configs: ClassFeeConfig[]): void {
     setStored(STORAGE_KEYS.CLASS_FEES, configs);
-    try {
-      setDoc(doc(db, 'config', 'classFees'), { configs, updatedAt: new Date().toISOString() }).catch(() => {});
-    } catch {}
   },
   getClassFee(className: ClassLevel): ClassFeeConfig {
     const configs = this.getClassFeeConfigs();
@@ -1756,9 +1738,6 @@ export const StorageService = {
   },
   saveScheduledFees(fees: ScheduledFee[]): void {
     setStored(STORAGE_KEYS.SCHEDULED_FEES, fees);
-    try {
-      setDoc(doc(db, 'config', 'scheduledFees'), { fees, updatedAt: new Date().toISOString() }).catch(() => {});
-    } catch {}
   },
   addScheduledFee(fee: ScheduledFee): void {
     const current = this.getScheduledFees();
@@ -1780,9 +1759,6 @@ export const StorageService = {
   },
   saveStudentTransports(list: StudentTransport[]): void {
     setStored(STORAGE_KEYS.STUDENT_TRANSPORTS, list);
-    try {
-      setDoc(doc(db, 'config', 'studentTransports'), { list, updatedAt: new Date().toISOString() }).catch(() => {});
-    } catch {}
   },
   addStudentTransport(assignment: StudentTransport): void {
     const current = this.getStudentTransports();
@@ -2346,13 +2322,6 @@ export const StorageService = {
   addExpense(expense: Expense): void {
     const current = this.getExpenses();
     setStored(STORAGE_KEYS.EXPENSES, [expense, ...current]);
-    if (!safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY)) {
-      try {
-        setDoc(doc(db, 'expenses', expense.id), cleanForFirestore(expense)).catch((err: any) =>
-          handleFirestoreError(err, OperationType.WRITE, `expenses/${expense.id}`)
-        );
-      } catch {}
-    }
     CloudSyncService.pushSliceToCloud('finance', true);
   },
   updateExpense(expense: Expense, actorRole?: UserRole | null): boolean {
@@ -2362,13 +2331,6 @@ export const StorageService = {
     const current = this.getExpenses();
     const updated = current.map((e) => (e.id === expense.id ? expense : e));
     setStored(STORAGE_KEYS.EXPENSES, updated);
-    if (!safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY)) {
-      try {
-        setDoc(doc(db, 'expenses', expense.id), cleanForFirestore(expense)).catch((err: any) =>
-          handleFirestoreError(err, OperationType.WRITE, `expenses/${expense.id}`)
-        );
-      } catch {}
-    }
     CloudSyncService.pushSliceToCloud('finance', true);
     return true;
   },
@@ -2379,13 +2341,6 @@ export const StorageService = {
     const current = this.getExpenses();
     const updated = current.filter((e) => e.id !== id);
     setStored(STORAGE_KEYS.EXPENSES, updated);
-    if (!safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY)) {
-      try {
-        deleteDoc(doc(db, 'expenses', id)).catch((err: any) =>
-          handleFirestoreError(err, OperationType.DELETE, `expenses/${id}`)
-        );
-      } catch {}
-    }
     CloudSyncService.pushSliceToCloud('finance', true);
     return true;
   },
@@ -2640,21 +2595,11 @@ export const StorageService = {
   addHomework(hw: Homework): void {
     const current = this.getHomework();
     setStored(STORAGE_KEYS.HOMEWORK, [hw, ...current]);
-    try {
-      setDoc(doc(db, 'homework', hw.id), hw).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `homework/${hw.id}`)
-      );
-    } catch {}
   },
   updateHomework(hw: Homework): void {
     const current = this.getHomework();
     const updated = current.map((h) => (h.id === hw.id ? hw : h));
     setStored(STORAGE_KEYS.HOMEWORK, updated);
-    try {
-      setDoc(doc(db, 'homework', hw.id), hw).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `homework/${hw.id}`)
-      );
-    } catch {}
   },
   deleteHomework(id: string): void {
     const current = this.getHomework();
@@ -2896,11 +2841,6 @@ export const StorageService = {
   saveAttendanceRules(rules: AttendanceRuleConfig): void {
     setStored(STORAGE_KEYS.ATTENDANCE_RULES, rules);
     CloudSyncService.pushSliceToCloud('attendance', true);
-    if (!safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY)) {
-      try {
-        setDoc(doc(db, 'school_settings', 'attendance_rules'), cleanForFirestore(rules)).catch(() => {});
-      } catch {}
-    }
   },
 
   // 1-Click Saturday Weekend / Open Day Switch (স্কুল: শনিবার ছুটি, মাদরাসা/অন্যান্য: শনিবার খোলা)
@@ -2965,11 +2905,6 @@ export const StorageService = {
     setStored(STORAGE_KEYS.ATTENDANCE_AUDIT, [lightweightLog, ...cleanedExisting], true);
     if (syncToCloud) {
       CloudSyncService.pushSliceToCloud('attendance', true);
-    }
-    if (!safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY)) {
-      try {
-        setDoc(doc(db, 'attendance_audit_logs', lightweightLog.id), cleanForFirestore(lightweightLog)).catch(() => {});
-      } catch {}
     }
   },
   generateStudentQRData(student: Student): string {
@@ -4239,25 +4174,27 @@ export const StorageService = {
   addNotice(notice: Notice): void {
     const current = this.getNotices();
     setStored(STORAGE_KEYS.NOTICES, [notice, ...current]);
-    try {
-      setDoc(doc(db, 'notices', notice.id), notice).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `notices/${notice.id}`)
-      );
-    } catch {}
+    CloudSyncService.pushSliceToCloud('finance', true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
+    }
   },
   updateNotice(notice: Notice): void {
     const current = this.getNotices();
     const updated = current.map((n) => (n.id === notice.id ? notice : n));
     setStored(STORAGE_KEYS.NOTICES, updated);
-    try {
-      setDoc(doc(db, 'notices', notice.id), notice).catch((err: any) =>
-        handleFirestoreError(err, OperationType.WRITE, `notices/${notice.id}`)
-      );
-    } catch {}
+    CloudSyncService.pushSliceToCloud('finance', true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
+    }
   },
   deleteNotice(id: string): void {
     const current = this.getNotices();
     setStored(STORAGE_KEYS.NOTICES, current.filter((n) => n.id !== id));
+    CloudSyncService.pushSliceToCloud('finance', true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
+    }
   },
 
   // Enquiries
@@ -4505,17 +4442,11 @@ export const StorageService = {
     const current = this.getBlogPosts();
     const updated = [post, ...current];
     setStored(STORAGE_KEYS.BLOG_POSTS, updated);
-    try {
-      setDoc(doc(db, 'blog_posts', post.id), post).catch(() => {});
-    } catch {}
   },
   updateBlogPost(post: BlogPost): void {
     const current = this.getBlogPosts();
     const updated = current.map((p) => (p.id === post.id ? post : p));
     setStored(STORAGE_KEYS.BLOG_POSTS, updated);
-    try {
-      setDoc(doc(db, 'blog_posts', post.id), post).catch(() => {});
-    } catch {}
   },
   deleteBlogPost(id: string): void {
     const current = this.getBlogPosts();
@@ -4676,45 +4607,14 @@ export const StorageService = {
     }
   },
 
-  // Sync to live Firestore
+  // Sync to live Firestore via tenant slice storage
   async syncAllToFirestore(): Promise<{ success: boolean; count: number; error?: string }> {
     try {
-      let count = 0;
-      const school = this.getSchoolProfile();
-      await setDoc(doc(db, 'schools', school.id), school);
-      count++;
-
-      const students = this.getStudents();
-      for (const s of students) {
-        await setDoc(doc(db, 'students', s.id), s);
-        count++;
+      const ok = await CloudSyncService.pushLocalToCloud(true);
+      if (!ok) {
+        return { success: false, count: 0, error: 'Cloud sync paused or unavailable' };
       }
-
-      const staff = this.getStaff();
-      for (const st of staff) {
-        await setDoc(doc(db, 'staff', st.id), st);
-        count++;
-      }
-
-      const exams = this.getExams();
-      for (const ex of exams) {
-        await setDoc(doc(db, 'exams', ex.id), ex);
-        count++;
-      }
-
-      const payments = this.getPayments();
-      for (const p of payments) {
-        await setDoc(doc(db, 'feePayments', p.id), p);
-        count++;
-      }
-
-      const notices = this.getNotices();
-      for (const n of notices) {
-        await setDoc(doc(db, 'notices', n.id), n);
-        count++;
-      }
-
-      return { success: true, count };
+      return { success: true, count: 1 };
     } catch (err: any) {
       console.error('Sync error:', err);
       return { success: false, count: 0, error: err.message };

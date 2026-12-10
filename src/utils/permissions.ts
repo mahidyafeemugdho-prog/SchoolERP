@@ -1,4 +1,4 @@
-import { UserRole, UserProfile } from '../types';
+import { Exam, UserRole, UserProfile } from '../types';
 
 /**
  * Validates whether a user with given role and custom permissions
@@ -141,6 +141,21 @@ export const canManageExamRoutine = (role?: UserRole | null, user?: UserProfile 
     user?.permissions?.manageExams !== false
   );
 };
+
+/**
+ * Once an exam is published, teachers can no longer enter or modify marks.
+ * Only Super Admin / Admin / Master Admin may unpublish or adjust marks.
+ */
+export const canTeacherEditExamMarks = (
+  role?: UserRole | null,
+  exam?: Pick<Exam, 'isPublished'> | null
+): boolean => {
+  if (role === 'teacher' && exam?.isPublished) {
+    return false;
+  }
+  return true;
+};
+
 
 
 

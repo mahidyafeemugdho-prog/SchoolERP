@@ -4,6 +4,8 @@ import {
   formatBnOrdinal,
   formatEnOrdinal,
 } from '../examMeritHelper';
+import { calculateExamResultFromSubjects, calculateTotalGPA } from '../grading';
+import { getSubjectsForStudentProfile, isStudentOptionalSubject } from '../academicClasses';
 import { MarksEntry, Student, Subject } from '../../types';
 
 const makeStudent = (id: string, roll: string, section = 'A'): Student => ({
@@ -173,5 +175,90 @@ describe('examMeritHelper', () => {
     });
     expect(result.status).toBe('pending');
     expect(result.classRank).toBeNull();
+  });
+
+  it('applies NCTB Class 9-10 4th/optional subject GPA bonus and does not fail student if only 4th subject fails', () => {
+    // 2 compulsory subjects with GPA 3.0 & 4.0 (sum 7.0) + 4th subject GPA 5.0 (bonus = 5 - 2 = 3.0) => (7 + 3) / 2 = 5.00
+    expect(calculateTotalGPA([3.0, 4.0], false, { optionalSubjectGPA: 5.0 })).toEqual({
+      totalGPA: 5.0,
+      overallGrade: 'A+',
+      status: 'PASSED',
+    });
+
+    // If 4th subject GPA <= 2.0, bonus is 0 (never subtracts points)
+    expect(calculateTotalGPA([4.0, 4.0], false, { optionalSubjectGPA: 1.0 })).toEqual({
+      totalGPA: 4.0,
+      overallGrade: 'A',
+      status: 'PASSED',
+    });
+
+    const optSubjectAgr: Subject = {
+      id: 'sub_10_agr',
+      code: '134',
+      nameEn: 'Agriculture Studies',
+      nameBn: 'কৃষিশিক্ষা',
+      className: 'Class 10',
+      fullMarks: 100,
+      passMarks: 33,
+      writtenMarks: 50,
+      mcqMarks: 25,
+      practicalMarks: 25,
+      isOptional: true,
+    };
+    const optSubjectHom: Subject = {
+      id: 'sub_10_hom',
+      code: '151',
+      nameEn: 'Home Science',
+      nameBn: 'গার্হস্থ্য বিজ্ঞান',
+      className: 'Class 10',
+      fullMarks: 100,
+      passMarks: 33,
+      writtenMarks: 50,
+      mcqMarks: 25,
+      practicalMarks: 25,
+      isOptional: true,
+    };
+
+    const studentWithChosenOpt: Student = {
+      ...makeStudent('s_opt', '05', 'A'),
+      optionalSubjectId: 'sub_10_agr',
+    };
+
+    const classSubs = [...subjects, optSubjectAgr, optSubjectHom];
+    const studentSubs = getSubjectsForStudentProfile(studentWithChosenOpt, classSubs);
+    expect(studentSubs.map((s) => s.id)).toEqual(['sub1', 'sub2', 'sub_10_agr']);
+    expect(isStudentOptionalSubject(studentWithChosenOpt, optSubjectAgr)).toBe(true);
+    expect(isStudentOptionalSubject(studentWithChosenOpt, subjects[0])).toBe(false);
+
+    // Failing ONLY the 4th subject keeps the student PASSED in merit ranking
+    const meritMarks: MarksEntry[] = [
+      makeMark('s_opt', 'sub1', 75, 'A', 4.0),
+      makeMark('s_opt', 'sub2', 65, 'A-', 3.5),
+      makeMark('s_opt', 'sub_10_agr', 22, 'F', 0.0),
+    ];
+
+    const meritRes = computeSingleExamStudentMeritRank({
+      targetStudent: studentWithChosenOpt,
+      classStudents: [studentWithChosenOpt],
+      classSubjects: classSubs,
+      getSubjectsForStudent: (st, subs) => getSubjectsForStudentProfile(st, subs),
+      getStudentMarkForSubject: (stdId, subId) =>
+        meritMarks.find((m) => m.studentId === stdId && m.subjectId === subId),
+    });
+
+    expect(meritRes.status).toBe('passed');
+    expect(meritRes.classRank).toBe(1);
+    expect(meritRes.gpa).toBe(3.75);
+    expect(meritRes.failedCount).toBe(0);
+
+    // Direct helper check for bonus calculation
+    const directRes = calculateExamResultFromSubjects([
+      { gpa: 4.0, isFail: false, isOptional: false },
+      { gpa: 3.0, isFail: false, isOptional: false },
+      { gpa: 4.0, isFail: false, isOptional: true }, // bonus = 2.0 -> (4 + 3 + 2)/2 = 4.50
+    ]);
+    expect(directRes.totalGPA).toBe(4.5);
+    expect(directRes.optionalBonusPoints).toBe(2.0);
+    expect(directRes.status).toBe('PASSED');
   });
 });

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Exam, MarksEntry, SchoolProfile, Student, Subject } from '../../types';
-import { computeClassExamMeritMap, computeSingleExamStudentMeritRank } from '../examMeritHelper';
+import {
+  computeClassExamMeritMap,
+  computeHighestMarksBySubject,
+  computeSingleExamStudentMeritRank,
+} from '../examMeritHelper';
 import {
   buildMarksheetsPrintableHtml,
   formatMeritSummaryTexts,
@@ -158,10 +162,13 @@ describe('marksheetLocale & bulk merit helpers', () => {
     const bnTexts = getMarksheetTexts('bn', mockExam, '2026');
 
     expect(enTexts.colSubject).toBe('Subject');
+    expect(enTexts.colHighestMarks).toBe('Highest Mark');
     expect(enTexts.classTeacherSig).toBe('Class Teacher Signature');
     expect(biTexts.colSubject).toContain('বিষয়');
     expect(biTexts.colSubject).toContain('Subject');
+    expect(biTexts.colHighestMarks).toBe('সর্বোচ্চ / Highest');
     expect(bnTexts.colFullMarks).toBe('পূর্ণমান');
+    expect(bnTexts.colHighestMarks).toBe('সর্বোচ্চ নম্বর');
 
     expect(formatSubjectDisplayName(mockSubjects[0], 'en')).toEqual({
       primary: 'Bangla 1st & 2nd Paper',
@@ -230,5 +237,69 @@ describe('marksheetLocale & bulk merit helpers', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).toContain('Bangla 1st &amp; 2nd Paper');
     expect(html).toContain('বাংলা ১ম ও ২য় পত্র');
+    expect(html).toContain('colspan="6"');
+    expect(html).toContain('class="grade-rows"');
+  });
+
+  it('computes highest marks per subject and places Highest Mark column immediately after Full Marks', () => {
+    const students = [
+      makeStudent('s1', '01', 'A'),
+      makeStudent('s2', '02', 'A'),
+      makeStudent('s3', '03', 'B'),
+    ];
+    const marks: Record<string, MarksEntry> = {
+      's1:sub_bn': {
+        id: 'm1', examId: 'ex_1', studentId: 's1', className: 'Class 10', subjectId: 'sub_bn',
+        subjectName: 'Bangla', written: 55, mcq: 22, practical: 0, total: 77, grade: 'A', gpa: 4.0,
+      },
+      's2:sub_bn': {
+        id: 'm2', examId: 'ex_1', studentId: 's2', className: 'Class 10', subjectId: 'sub_bn',
+        subjectName: 'Bangla', written: 64, mcq: 27, practical: 0, total: 91, grade: 'A+', gpa: 5.0,
+      },
+      's1:sub_en': {
+        id: 'm3', examId: 'ex_1', studentId: 's1', className: 'Class 10', subjectId: 'sub_en',
+        subjectName: 'English', written: 83, mcq: 0, practical: 0, total: 83, grade: 'A+', gpa: 5.0,
+      },
+    };
+    const getMark = (sid: string, subId: string) => marks[`${sid}:${subId}`];
+
+    const highest = computeHighestMarksBySubject({
+      classStudents: students,
+      classSubjects: mockSubjects,
+      getStudentMarkForSubject: getMark,
+    });
+    expect(highest).toEqual({ sub_bn: 91, sub_en: 83 });
+
+    const meritMap = computeClassExamMeritMap({
+      classStudents: students,
+      classSubjects: mockSubjects,
+      getSubjectsForStudent: (_s, subs) => subs,
+      getStudentMarkForSubject: getMark,
+    });
+
+    const html = buildMarksheetsPrintableHtml({
+      studentsToRender: [students[0], students[2]],
+      school: mockSchool,
+      defaultLogoUrl: '/logo.png',
+      exam: mockExam,
+      classSubjects: mockSubjects,
+      staffList: [],
+      langMode: 'en',
+      getSubjectsForStudent: (_s, subs) => subs,
+      getStudentMarkForSubject: getMark,
+      highestMarksBySubject: highest,
+      meritMap,
+    });
+
+    const fullIdx = html.indexOf('>Full Marks<');
+    const highestIdx = html.indexOf('>Highest Mark<');
+    const writtenIdx = html.indexOf('>Written<');
+    expect(fullIdx).toBeGreaterThan(-1);
+    expect(highestIdx).toBeGreaterThan(fullIdx);
+    expect(writtenIdx).toBeGreaterThan(highestIdx);
+    expect(html).toContain('>91<');
+    expect(html).toContain('>83<');
+    expect(html).toContain('colspan="6"');
   });
 });
+

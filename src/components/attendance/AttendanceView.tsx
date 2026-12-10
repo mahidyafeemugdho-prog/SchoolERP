@@ -45,6 +45,12 @@ import { resolveTeacherStaffProfile } from '../../utils/teacherResolver';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { ClassTeacherSignatureDisplay } from '../common/ClassTeacherSignatureDisplay';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
+import { CommunicationDispatchModal, QuickCommButtons } from '../common/CommunicationDispatchModal';
+import {
+  buildAttendanceMessage,
+  buildStaffAttendanceMessage,
+  CommunicationRecipient,
+} from '../../utils/communicationHelper';
 
 export type AttendanceSubTab =
   | 'daily'
@@ -162,9 +168,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
     }
   }, [ALL_CLASSES, selectedClass]);
 
-  const [showSmsModal, setShowSmsModal] = useState<boolean>(false);
-  const [smsSending, setSmsSending] = useState<boolean>(false);
-  const [smsSentNotice, setSmsSentNotice] = useState<string>('');
+  const [commModalMode, setCommModalMode] = useState<'absent' | 'all' | 'staff' | null>(null);
 
   const canEdit = activeRole === 'super_admin' || activeRole === 'admin' || activeRole === 'teacher' || activeRole === 'master_admin';
 
@@ -335,21 +339,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
   const lateStudents = classStudents.filter((s) => getStudentStatus(s.id, effectiveDate) === 'Late');
   const unmarkedStudents = classStudents.filter((s) => getStudentStatus(s.id, effectiveDate) === 'Unmarked');
 
-  const handleSendAbsentSms = () => {
-    setSmsSending(true);
-    setTimeout(() => {
-      setSmsSending(false);
-      setSmsSentNotice(
-        language === 'bn'
-          ? `মোট ${toBnNumber(absentStudents.length)} জন শিক্ষার্থীর অভিভাবকের মোবাইলে অনুপস্থিতির SMS পাঠানো সম্পন্ন হয়েছে।`
-          : `SMS alert dispatched to ${absentStudents.length} guardians via Bangladesh SMS Gateway.`
-      );
-      setTimeout(() => {
-        setShowSmsModal(false);
-        setSmsSentNotice('');
-      }, 2500);
-    }, 1200);
-  };
+  const schoolCommName =
+    language === 'bn' ? school.nameBn || school.nameEn || 'School' : school.nameEn || school.nameBn || 'School';
 
   // PERIOD DATE RANGE CALCULATION
   const { dateRangeStart, dateRangeEnd, periodLabel } = useMemo(() => {
@@ -832,14 +823,28 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
 
                 {absentStudents.length > 0 && (
                   <button
-                    onClick={() => setShowSmsModal(true)}
-                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shadow-xs transition-colors"
+                    type="button"
+                    onClick={() => setCommModalMode('absent')}
+                    className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shadow-xs transition-colors whitespace-nowrap shrink-0"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>
                       {language === 'bn'
-                        ? `অনুপস্থিতদের SMS পাঠান (${toBnNumber(absentStudents.length)})`
-                        : `SMS Absentee Alert (${absentStudents.length})`}
+                        ? `অনুপস্থিত কল/SMS/WA (${toBnNumber(absentStudents.length)})`
+                        : `Absent Alert (${absentStudents.length})`}
+                    </span>
+                  </button>
+                )}
+
+                {classStudents.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCommModalMode('all')}
+                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shadow-xs transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {language === 'bn' ? 'কল / SMS / WhatsApp' : 'Call / SMS / WA'}
                     </span>
                   </button>
                 )}
@@ -917,7 +922,25 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                           </td>
                           <td className="py-3 px-4 text-slate-600">
                             <div className="font-medium text-slate-900">{std.guardianName}</div>
-                            <div className="text-[11px] text-blue-600 font-mono">{std.guardianPhone}</div>
+                            <div className="text-[11px] text-blue-600 font-mono tabular-nums mb-1">{std.guardianPhone}</div>
+                            <QuickCommButtons
+                              compact
+                              phone={std.guardianPhone || std.fatherPhone || std.motherPhone}
+                              recipientName={language === 'bn' ? std.nameBn || std.nameEn : std.nameEn}
+                              message={buildAttendanceMessage({
+                                studentName: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+                                roll: std.roll,
+                                className: std.className,
+                                section: std.section,
+                                date: effectiveDate,
+                                status,
+                                inTime: rec?.inTime || rec?.scanTime,
+                                outTime: rec?.outTime,
+                                schoolName: schoolCommName,
+                                lang: language === 'bn' ? 'bn' : 'en',
+                              })}
+                              contextLabel={`Attendance (${effectiveDate})`}
+                            />
                           </td>
                           <td className="py-3 px-4 text-center">
                             <span
@@ -1340,13 +1363,27 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
               )}
             </div>
 
-            <button
-              onClick={() => window.print()}
-              className="flex items-center space-x-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition-colors"
-            >
-              <Printer className="w-4 h-4" />
-              <span>{language === 'bn' ? 'হাজিরা কার্ড প্রিন্ট' : 'Print Student Attendance Card'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              {selectedStudent && selectedStudentStats && (
+                <QuickCommButtons
+                  phone={selectedStudent.guardianPhone || selectedStudent.fatherPhone || selectedStudent.motherPhone}
+                  recipientName={language === 'bn' ? selectedStudent.nameBn || selectedStudent.nameEn : selectedStudent.nameEn}
+                  message={
+                    language === 'bn'
+                      ? `সম্মানিত অভিভাবক, ${selectedStudent.nameBn || selectedStudent.nameEn} (${selectedStudent.className}, রোল ${selectedStudent.roll})-এর ${periodLabel} উপস্থিতি রিপোর্ট: উপস্থিত ${selectedStudentStats.presentCount} দিন, অনুপস্থিত ${selectedStudentStats.absentCount} দিন, উপস্থিতির হার ${selectedStudentStats.rate}%। — ${schoolCommName}`
+                      : `Dear Guardian, attendance summary (${periodLabel}) for ${selectedStudent.nameEn} (${selectedStudent.className}, Roll ${selectedStudent.roll}): Present ${selectedStudentStats.presentCount}d, Absent ${selectedStudentStats.absentCount}d, Rate ${selectedStudentStats.rate}%. — ${schoolCommName}`
+                  }
+                  contextLabel="Attendance Report"
+                />
+              )}
+              <button
+                onClick={() => window.print()}
+                className="flex items-center space-x-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition-colors"
+              >
+                <Printer className="w-4 h-4" />
+                <span>{language === 'bn' ? 'হাজিরা কার্ড প্রিন্ট' : 'Print Student Attendance Card'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Printable Student Attendance Card */}
@@ -1999,11 +2036,23 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
 
               {/* Staff Daily Table */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="p-4 border-b border-slate-100 flex items-center justify-between text-xs">
+                <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="font-bold text-slate-800">
                     {language === 'bn' ? `স্টাফ ও শিক্ষক তালিকা (মোট: ${toBnNumber(activeStaff.length)} জন)` : `Staff Members (Total: ${activeStaff.length})`}
                   </div>
-                  <div className="text-slate-500 font-mono">{effectiveDate}</div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-slate-500 font-mono tabular-nums">{effectiveDate}</span>
+                    {activeStaff.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCommModalMode('staff')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold print:hidden whitespace-nowrap shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{language === 'bn' ? 'স্টাফ কল / SMS / WhatsApp' : 'Staff Call / SMS / WA'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -2049,9 +2098,23 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                               <div className="text-[11px] text-slate-400">{st.department}</div>
                             </td>
                             <td className="py-3 px-4 text-slate-600">
-                              <div className="font-mono text-slate-800 font-medium">{st.phone}</div>
+                              <div className="font-mono text-slate-800 font-medium tabular-nums mb-1">{st.phone}</div>
+                              <QuickCommButtons
+                                compact
+                                phone={st.phone || st.emergencyContact}
+                                recipientName={language === 'bn' ? st.nameBn || st.nameEn : st.nameEn}
+                                message={buildStaffAttendanceMessage({
+                                  staffName: language === 'bn' ? st.nameBn || st.nameEn : st.nameEn,
+                                  designation: st.designation,
+                                  date: effectiveDate,
+                                  status,
+                                  schoolName: schoolCommName,
+                                  lang: language === 'bn' ? 'bn' : 'en',
+                                })}
+                                contextLabel={`Staff Attendance (${effectiveDate})`}
+                              />
                               {st.bloodGroup && (
-                                <span className="inline-flex items-center text-[10px] font-bold text-rose-600">
+                                <span className="inline-flex items-center text-[10px] font-bold text-rose-600 mt-1">
                                   Blood: {st.bloodGroup}
                                 </span>
                               )}
@@ -2779,76 +2842,96 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
         </div>
       )}
 
-      {/* SMS Absentee Alert Simulator Modal */}
-      {showSmsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-900 text-sm flex items-center space-x-2">
-                <MessageSquare className="w-4 h-4 text-blue-600" />
-                <span>
-                  {language === 'bn' ? 'অনুপস্থিত শিক্ষার্থীদের SMS অ্যালার্ট' : 'Send Absentee SMS Alert'}
-                </span>
-              </h3>
-              <button onClick={() => setShowSmsModal(false)} className="text-slate-400 hover:text-slate-600">
-                ✕
-              </button>
-            </div>
+      {/* Real Call / SMS / WhatsApp Dispatch Modal for Attendance */}
+      {commModalMode && (() => {
+        const isStaffMode = commModalMode === 'staff';
+        const recipients: CommunicationRecipient[] = isStaffMode
+          ? activeStaff
+              .filter((st) => Boolean(st.phone || st.emergencyContact))
+              .map((st) => {
+                const status = getStaffStatus(st.id, effectiveDate);
+                return {
+                  id: `staff-${st.id}`,
+                  name: language === 'bn' ? st.nameBn || st.nameEn : st.nameEn,
+                  subLabel: `${st.designation || 'Staff'} · ${status}`,
+                  phone: st.phone || st.emergencyContact || '',
+                  category: status.toLowerCase(),
+                  message: buildStaffAttendanceMessage({
+                    staffName: language === 'bn' ? st.nameBn || st.nameEn : st.nameEn,
+                    designation: st.designation,
+                    date: effectiveDate,
+                    status,
+                    schoolName: schoolCommName,
+                    lang: language === 'bn' ? 'bn' : 'en',
+                  }),
+                };
+              })
+          : classStudents
+              .filter((std) => Boolean(std.guardianPhone || std.fatherPhone || std.motherPhone))
+              .map((std) => {
+                const status = getStudentStatus(std.id, effectiveDate);
+                const rec = getStudentAttendanceRecord(std.id, effectiveDate);
+                return {
+                  id: `std-${std.id}`,
+                  name: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+                  subLabel: `Roll ${std.roll} · ${std.className} (${std.section}) · ${status}`,
+                  guardianName: std.guardianName,
+                  phone: std.guardianPhone || std.fatherPhone || std.motherPhone || '',
+                  category: status.toLowerCase(),
+                  message: buildAttendanceMessage({
+                    studentName: language === 'bn' ? std.nameBn || std.nameEn : std.nameEn,
+                    roll: std.roll,
+                    className: std.className,
+                    section: std.section,
+                    date: effectiveDate,
+                    status,
+                    inTime: rec?.inTime || rec?.scanTime,
+                    outTime: rec?.outTime,
+                    schoolName: schoolCommName,
+                    lang: language === 'bn' ? 'bn' : 'en',
+                  }),
+                };
+              });
 
-            {smsSentNotice ? (
-              <div className="my-6 p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-center font-semibold">
-                {smsSentNotice}
-              </div>
-            ) : (
-              <div className="mt-4 space-y-3">
-                <p className="text-slate-600">
-                  {language === 'bn'
-                    ? `আজ ${selectedClass} (শাখা ${selectedSection})-এর মোট ${toBnNumber(absentStudents.length)} জন শিক্ষার্থী অনুপস্থিত রয়েছে।`
-                    : `Total ${absentStudents.length} students are marked Absent today in ${selectedClass} (${selectedSection}).`}
-                </p>
+        const defaultMsg = isStaffMode
+          ? language === 'bn'
+            ? `সম্মানিত শিক্ষক/স্টাফ, আজ (${effectiveDate}) বিদ্যালয়ের উপস্থিতি সংক্রান্ত তথ্যের জন্য অফিসের সাথে যোগাযোগ করুন। — ${schoolCommName}`
+            : `Dear Staff Member, please check in with the office regarding attendance on ${effectiveDate}. — ${schoolCommName}`
+          : language === 'bn'
+          ? `সম্মানিত অভিভাবক, আজ (${effectiveDate}) ${selectedClass}-এর উপস্থিতি সংক্রান্ত বার্তা। — ${schoolCommName}`
+          : `Dear Guardian, attendance update for ${selectedClass} on ${effectiveDate}. — ${schoolCommName}`;
 
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="text-[11px] font-bold text-slate-700 uppercase mb-1">
-                    SMS Gateway Preview (বাংলা/English):
-                  </div>
-                  <p className="text-slate-800 italic bg-white p-2 border border-slate-100 rounded">
-                    &ldquo;সম্মানিত অভিভাবক, আপনার সন্তান আজ ({effectiveDate}) বিদ্যালয়ে অনুপস্থিত রয়েছে। - প্রধান শিক্ষক, {school.nameBn || school.nameEn}&rdquo;
-                  </p>
-                </div>
-
-                <div className="text-[11px] text-slate-500">
-                  Recipients ({absentStudents.length}):
-                  <div className="mt-1 max-h-24 overflow-y-auto space-y-0.5">
-                    {absentStudents.map((s) => (
-                      <div key={s.id} className="flex justify-between font-medium">
-                        <span>{s.nameEn} (Roll {s.roll})</span>
-                        <span className="text-blue-600">{s.guardianPhone}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-end space-x-2">
-                  <button
-                    onClick={() => setShowSmsModal(false)}
-                    className="px-3 py-1.5 border border-slate-200 rounded-lg text-slate-700"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    disabled={smsSending}
-                    onClick={handleSendAbsentSms}
-                    className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold flex items-center space-x-1 shadow-xs"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{smsSending ? 'Sending SMS...' : 'Send SMS Now'}</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+        return (
+          <CommunicationDispatchModal
+            isOpen={Boolean(commModalMode)}
+            onClose={() => setCommModalMode(null)}
+            title={
+              isStaffMode
+                ? language === 'bn'
+                  ? `স্টাফ হাজিরা · কল / SMS / WhatsApp (${effectiveDate})`
+                  : `Staff Attendance Call / SMS / WhatsApp (${effectiveDate})`
+                : language === 'bn'
+                ? `শিক্ষার্থী হাজিরা · কল / SMS / WhatsApp (${selectedClass})`
+                : `Attendance Call / SMS / WhatsApp (${selectedClass})`
+            }
+            subtitle={
+              isStaffMode
+                ? `${effectiveDate} · সরাসরি ফোন কল, SMS বা WhatsApp পাঠান`
+                : `${selectedClass}${selectedSection !== 'all' ? ` · Sec ${selectedSection}` : ''} · ${effectiveDate}`
+            }
+            recipients={recipients}
+            defaultMessage={defaultMsg}
+            contextLabel={isStaffMode ? `Staff Attendance (${effectiveDate})` : `Attendance (${selectedClass})`}
+            initialFilter={commModalMode === 'absent' ? 'absent' : 'all'}
+            filterTabs={[
+              { id: 'all', label: language === 'bn' ? 'সকল' : 'All' },
+              { id: 'absent', label: language === 'bn' ? 'অনুপস্থিত (Absent)' : 'Absent' },
+              { id: 'late', label: language === 'bn' ? 'দেরি (Late)' : 'Late' },
+              { id: 'present', label: language === 'bn' ? 'উপস্থিত (Present)' : 'Present' },
+            ]}
+          />
+        );
+      })()}
     </div>
   );
 };

@@ -7,8 +7,11 @@ import {
   isEarlyChildhoodClass,
   formatClassOptionLabel,
   buildClassSequence,
+  toggleAssignedClass,
+  getClassTeachersForClass,
+  applyClassTeachersForClass,
 } from '../academicClasses';
-import { ClassInfo } from '../../types';
+import { ClassInfo, Staff } from '../../types';
 
 const sampleClasses: ClassInfo[] = [
   { id: 'c_play', name: 'Play', nameBn: 'প্লে', order: 0, sections: ['A'], shifts: ['Morning'], hasGroups: false, isActive: true },
@@ -54,4 +57,47 @@ describe('academicClasses helper', () => {
     expect(formatClassOptionLabel(sampleClasses[0], 'en')).toBe('Play');
     expect(buildClassSequence(sampleClasses)).toEqual(['Play', 'Nursery', 'Class 9', 'Hifz-1']);
   });
+
+  it('toggles, queries, and updates class teacher assignments across staff records cleanly', () => {
+    expect(toggleAssignedClass([], 'Class 10')).toEqual(['Class 10']);
+    expect(toggleAssignedClass(['Class 9', 'Class 10'], 'Class 10')).toEqual(['Class 9']);
+
+    const staff: Staff[] = [
+      {
+        id: 't1', employeeId: 'T-101', nameEn: 'Rahim', nameBn: 'রহিম', gender: 'Male',
+        designation: 'Assistant Teacher', department: 'Science', role: 'teacher',
+        email: 'r@s.edu', phone: '0171', qualification: 'B.Sc', joiningDate: '2024-01-01',
+        basicSalary: 20000, houseRentAllowance: 5000, medicalAllowance: 1000,
+        otherAllowance: 0, providentFundDeduction: 0, status: 'active',
+        assignedClasses: ['Class 9', 'Class 10'],
+      },
+      {
+        id: 't2', employeeId: 'T-102', nameEn: 'Karim', nameBn: 'করিম', gender: 'Male',
+        designation: 'Assistant Teacher', department: 'Languages', role: 'teacher',
+        email: 'k@s.edu', phone: '0172', qualification: 'M.A', joiningDate: '2024-01-01',
+        basicSalary: 20000, houseRentAllowance: 5000, medicalAllowance: 1000,
+        otherAllowance: 0, providentFundDeduction: 0, status: 'active',
+        assignedClasses: ['Class 8'],
+      },
+      {
+        id: 't3', employeeId: 'T-103', nameEn: 'Inactive Teacher', nameBn: 'নিষ্ক্রিয়', gender: 'Female',
+        designation: 'Assistant Teacher', department: 'Arts', role: 'teacher',
+        email: 'i@s.edu', phone: '0173', qualification: 'B.A', joiningDate: '2024-01-01',
+        basicSalary: 20000, houseRentAllowance: 5000, medicalAllowance: 1000,
+        otherAllowance: 0, providentFundDeduction: 0, status: 'resigned',
+        assignedClasses: ['Class 10'],
+      },
+    ];
+
+    expect(getClassTeachersForClass(staff, 'Class 10').map((s) => s.id)).toEqual(['t1']);
+
+    const { updatedStaffList, changed } = applyClassTeachersForClass(staff, 'Class 10', ['t2']);
+    expect(changed).toBe(true);
+    expect(updatedStaffList.find((s) => s.id === 't1')?.assignedClasses).toEqual(['Class 9']);
+    expect(updatedStaffList.find((s) => s.id === 't2')?.assignedClasses).toEqual(['Class 8', 'Class 10']);
+
+    const noOp = applyClassTeachersForClass(updatedStaffList, 'Class 10', ['t2']);
+    expect(noOp.changed).toBe(false);
+  });
 });
+

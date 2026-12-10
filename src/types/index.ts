@@ -124,6 +124,7 @@ export interface Subject {
   practicalMarks?: number;
   oralMarks?: number;
   teacherId?: string;
+  isOptional?: boolean; // Optional / Additional / 4th Subject (ঐচ্ছিক / ৪র্থ বিষয়)
 }
 
 export interface Student {
@@ -140,6 +141,7 @@ export interface Student {
   section: string;
   shift: ShiftType;
   group?: GroupType;
+  optionalSubjectId?: string; // Assigned Class 9-10 Optional / 4th Subject ID
   roll: string;
   session: string;
   fatherNameEn: string;
@@ -856,11 +858,16 @@ export interface Notice {
   title: string;
   content: string;
   date: string;
+  publishedAt?: string;
   category: 'General' | 'Academic' | 'Exam' | 'Holiday' | 'Emergency';
   targetAudience: 'All' | 'Teachers' | 'Guardians' | 'Class';
   targetClass?: ClassLevel;
   author: string;
   isImportant?: boolean;
+  isPinned?: boolean;
+  showAsPopup?: boolean;
+  bannerImageUrl?: string;
+  expiresAt?: string;
 }
 
 export interface NotificationLog {
