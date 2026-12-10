@@ -1033,25 +1033,36 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   // Total student dues
   const studentTotalDueAmount = studentAllDues.reduce((sum, d) => sum + d.amount, 0);
 
-  // Compute which months student has already paid
+  // Compute which months student has already paid for the selected academicYear
   const paidMonthsForSelectedStudent = useMemo(() => {
     if (!selectedStudent) return new Set<string>();
     const paidSet = new Set<string>();
     const studentInvoices = invoices.filter(
       (i) => (i.studentId === selectedStudent.id || i.studentId === selectedStudent.studentId) && (i.status === 'Paid' || i.paidAmount > 0)
     );
+    const extractYear = (txt?: string): string | null => {
+      const m = String(txt || '').match(/\b(20\d{2})\b/);
+      return m ? m[1] : null;
+    };
     studentInvoices.forEach((inv) => {
       const feeTypeNorm = (inv.feeType || '').normalize('NFC');
       const monthNorm = (inv.month || '').normalize('NFC');
+      const invYear = (inv.session || '').trim() || extractYear(inv.month) || extractYear(inv.feeType);
       MONTH_NAMES.forEach((m) => {
         const mBn = (MONTH_NAMES_BN[m] || '').normalize('NFC');
-        const matchInType = feeTypeNorm.includes(m) || (mBn && feeTypeNorm.includes(mBn));
-        const matchInMonth = monthNorm.includes(m) || (mBn && monthNorm.includes(mBn));
+        const matchInType =
+          (feeTypeNorm.includes(m) || (mBn && feeTypeNorm.includes(mBn))) &&
+          (!invYear || invYear === academicYear);
+        const matchInMonth =
+          (monthNorm.includes(m) || (mBn && monthNorm.includes(mBn))) &&
+          (!invYear || invYear === academicYear);
         const matchInItems =
           inv.items &&
           inv.items.some((it) => {
             const headNorm = (it.headName || '').normalize('NFC');
             const itemMonthNorm = (it.month || '').normalize('NFC');
+            const itemYear = extractYear(it.month) || extractYear(it.headName) || invYear;
+            if (itemYear && itemYear !== academicYear) return false;
             return (
               headNorm.includes(m) ||
               (mBn && headNorm.includes(mBn)) ||
@@ -1065,7 +1076,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       });
     });
     return paidSet;
-  }, [selectedStudent, invoices]);
+  }, [selectedStudent, invoices, academicYear]);
 
   // Duplicate Fee Alert State
   const [duplicateWarning, setDuplicateWarning] = useState<{
@@ -1101,6 +1112,9 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     if (selectedStudent) {
       const classFee = StorageService.getClassFee(selectedStudent.className);
       setMonthlyTuitionRate(classFee.tuitionFee);
+      if (selectedStudent.session && /^\d{4}$/.test(String(selectedStudent.session).trim())) {
+        setAcademicYear(String(selectedStudent.session).trim());
+      }
 
       if (skipNextAutoItemsRef.current) {
         skipNextAutoItemsRef.current = false;
@@ -1116,7 +1130,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       setLateFineAmount(0);
       setIsManualPaidAmount(false);
     }
-  }, [selectedStudent?.id, selectedStudent?.className]);
+  }, [selectedStudent?.id, selectedStudent?.className, selectedStudent?.session]);
 
   // Search filtered students for Counter selection
   const searchedStudents = useMemo(() => {
@@ -2652,8 +2666,10 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                 onChange={(e) => setAcademicYear(e.target.value)}
                 className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-bold text-blue-800"
               >
+                <option value="2025">2025 Session</option>
                 <option value="2026">2026 Session</option>
                 <option value="2027">2027 Session</option>
+                <option value="2028">2028 Session</option>
               </select>
             </div>
           </div>
@@ -2935,7 +2951,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                               <div className="min-w-0 flex-1 mr-2">
                                 <div className="font-bold text-slate-900 text-[11px] truncate">{d.headName}</div>
                                 <div className="text-[10px] text-slate-500 flex items-center space-x-2 mt-0.5">
-                                  <span>{d.month || '2026 Session'}</span>
+                                  <span>{d.month || `${selectedStudent.session || '2026'} Session`}</span>
                                   {d.dueDate && (
                                     <span className={`font-mono ${d.isOverdue ? 'text-rose-600 font-bold' : 'text-slate-500'}`}>
                                       • {language === 'bn' ? 'শেষ তারিখ:' : 'Last Date:'} {d.dueDate}
@@ -2970,6 +2986,23 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                         <div>
                           <div className="font-bold">{language === 'bn' ? 'সকল সক্রিয় ও বকেয়া ফি ইনভয়েসে যুক্ত হয়েছে' : 'All Due Fees Included in Invoice'}</div>
                           <div className="text-[11px] text-emerald-700">{language === 'bn' ? 'ডান পাশের ইনভয়েস আইটেমাইজড ব্রেকডাউনে সকল ফি দেখতে পাবেন।' : 'Review fee items in the breakdown table on the right.'}</div>
+                        </div>
+                      </div>
+                    ) : Number(selectedStudent.session) >= 2027 &&
+                      new Date().toISOString().split('T')[0] < `${selectedStudent.session}-02-01` ? (
+                      <div className="p-3 bg-sky-50 border border-sky-200 rounded-2xl text-xs flex items-center space-x-2.5 text-sky-900 animate-in fade-in">
+                        <CheckCircle className="w-5 h-5 text-sky-600 shrink-0" />
+                        <div>
+                          <div className="font-bold">
+                            {language === 'bn'
+                              ? `${toBnNumber(selectedStudent.session || '2027')} সেশন — কোনো বকেয়া নেই`
+                              : `${selectedStudent.session} Session — No Current Dues`}
+                          </div>
+                          <div className="text-[11px] text-sky-700">
+                            {language === 'bn'
+                              ? `জানুয়ারি ${toBnNumber(selectedStudent.session || '2027')} শেষ হওয়ার পর (১ ফেব্রুয়ারি থেকে) নিয়মিত বকেয়া যুক্ত হবে। অগ্রিম ফি নিতে চাইলে ডান পাশ থেকে যোগ করুন।`
+                              : `Automatic dues will start after January ${selectedStudent.session} ends (from 1 Feb ${selectedStudent.session}). Use the panel on the right for advance payment.`}
+                          </div>
                         </div>
                       </div>
                     ) : null}
@@ -5410,7 +5443,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                     </div>
                     <div>
                       <span className="text-slate-500 block text-[10px]">Academic Session:</span>
-                      <strong>{school.currentSession || selectedReceiptInvoice?.session || '2026'} Session</strong>
+                      <strong>{selectedReceiptInvoice?.session || school.currentSession || '2026'} Session</strong>
                     </div>
                   </div>
 
@@ -5439,7 +5472,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                           <tr>
                             <td className="py-1 px-3 text-center text-slate-400 font-mono text-[10px]">1</td>
                             <td className="py-1 px-3 font-medium text-slate-900">{selectedReceipt.notes || 'School Tuition Fee'}</td>
-                            <td className="py-1 px-3 text-slate-500">2026</td>
+                            <td className="py-1 px-3 text-slate-500">{selectedReceiptInvoice?.session || '2026'}</td>
                             <td className="py-1 px-3 text-right font-bold">{selectedReceipt.amount.toLocaleString('en-IN')}</td>
                           </tr>
                         )}

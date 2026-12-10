@@ -198,3 +198,81 @@ export function applyClassTeachersForClass(
   return { updatedStaffList, changed };
 }
 
+export interface DashboardClassCountItem {
+  cls: string;
+  bn: string;
+  count: number;
+}
+
+const DEFAULT_BN_CLASS_NAMES: Record<string, string> = {
+  nursery: 'প্লে / নার্সারি',
+  'play nursery': 'প্লে / নার্সারি',
+  play: 'প্লে',
+  kg: 'কেজি (KG)',
+  'class 1': '১ম শ্রেণি',
+  'class 2': '২য় শ্রেণি',
+  'class 3': '৩য় শ্রেণি',
+  'class 4': '৪র্থ শ্রেণি',
+  'class 5': '৫ম শ্রেণি',
+  'class 6': '৬ষ্ঠ শ্রেণি',
+  'class 7': '৭ম শ্রেণি',
+  'class 8': '৮ম শ্রেণি',
+  'class 9': '৯ম শ্রেণি',
+  'class 10': '১০ম শ্রেণি',
+};
+
+/**
+ * Builds the Dashboard class-wise student enrollment breakdown dynamically from
+ * managed Academic Classes while preserving any extra/custom/case-variant class names
+ * found among active students so the sum always matches activeStudents.length.
+ */
+export function buildDashboardClassCounts(
+  classes: ClassInfo[],
+  activeStudents: Array<Pick<Student, 'className'>>
+): DashboardClassCountItem[] {
+  const managed = getManagedClassList(classes, { includeInactive: false });
+  const items: DashboardClassCountItem[] = managed.map((c) => {
+    const cleanName = (c.name || '').trim();
+    const key = cleanName.toLowerCase();
+    const bnName =
+      c.nameBn && c.nameBn.trim() && c.nameBn.trim().toLowerCase() !== key
+        ? c.nameBn.trim()
+        : DEFAULT_BN_CLASS_NAMES[key] || cleanName;
+    return {
+      cls: cleanName,
+      bn: bnName,
+      count: 0,
+    };
+  });
+
+  const indexByLower = new Map<string, number>();
+  items.forEach((item, idx) => {
+    indexByLower.set(item.cls.toLowerCase(), idx);
+  });
+
+  for (const st of activeStudents || []) {
+    const rawClass = (st.className || '').trim() || 'Unassigned';
+    const lower = rawClass.toLowerCase();
+    let targetIdx = indexByLower.get(lower);
+
+    if (targetIdx === undefined && (lower === 'play nursery' || lower === 'play')) {
+      targetIdx = indexByLower.get('nursery');
+    }
+
+    if (targetIdx !== undefined) {
+      items[targetIdx].count += 1;
+    } else {
+      const bnName = DEFAULT_BN_CLASS_NAMES[lower] || rawClass;
+      const newIdx = items.length;
+      items.push({
+        cls: rawClass,
+        bn: bnName,
+        count: 1,
+      });
+      indexByLower.set(lower, newIdx);
+    }
+  }
+
+  return items;
+}
+

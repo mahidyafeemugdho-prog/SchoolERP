@@ -10,6 +10,7 @@ import {
   toggleAssignedClass,
   getClassTeachersForClass,
   applyClassTeachersForClass,
+  buildDashboardClassCounts,
 } from '../academicClasses';
 import { ClassInfo, Staff } from '../../types';
 
@@ -99,5 +100,31 @@ describe('academicClasses helper', () => {
     const noOp = applyClassTeachersForClass(updatedStaffList, 'Class 10', ['t2']);
     expect(noOp.changed).toBe(false);
   });
+
+  it('aggregates Dashboard class counts across case-variants (kg vs KG) and custom classes (Play nursery)', () => {
+    const schoolClasses: ClassInfo[] = [
+      { id: 'c1', name: 'Nursery', nameBn: 'প্লে / নার্সারি', order: 0, sections: ['A'], shifts: ['Morning'], hasGroups: false, isActive: true },
+      { id: 'c2', name: 'KG', nameBn: 'কেজি (KG)', order: 1, sections: ['A'], shifts: ['Morning'], hasGroups: false, isActive: true },
+      { id: 'c10', name: 'Class 10', nameBn: '১০ম শ্রেণি', order: 10, sections: ['A'], shifts: ['Day'], hasGroups: true, isActive: true },
+    ];
+
+    const students = [
+      { className: 'Class 10' },
+      { className: 'Class 10' },
+      { className: 'kg' },
+      { className: 'Play nursery' },
+      { className: 'Special Prep' },
+    ];
+
+    const breakdown = buildDashboardClassCounts(schoolClasses, students);
+    const total = breakdown.reduce((sum, item) => sum + item.count, 0);
+
+    expect(total).toBe(5);
+    expect(breakdown.find((c) => c.cls === 'Nursery')?.count).toBe(1);
+    expect(breakdown.find((c) => c.cls === 'KG')?.count).toBe(1);
+    expect(breakdown.find((c) => c.cls === 'Class 10')?.count).toBe(2);
+    expect(breakdown.find((c) => c.cls === 'Special Prep')?.count).toBe(1);
+  });
 });
+
 

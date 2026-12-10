@@ -2115,7 +2115,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                         const val = e.target.value;
                         setFormData({ ...formData, studentId: val, admissionNo: val });
                       }}
-                      placeholder={`e.g. ${activeSchoolCode}-S-2026-1001`}
+                      placeholder={`e.g. ${formData.session || '2027'}0001`}
                       className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg font-mono font-bold text-blue-800 bg-white text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
                     />
                     <button
@@ -2126,7 +2126,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                         setFormData({ ...formData, studentId: nextId, admissionNo: nextId });
                       }}
                       className="p-1.5 border border-slate-200 bg-slate-50 hover:bg-slate-100 rounded-lg text-slate-700 shrink-0 shadow-2xs"
-                      title="Generate new ID according to school & session"
+                      title="Generate new ID according to session & serial"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                     </button>
@@ -2139,7 +2139,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                         <span>স্কুল অনুযায়ী আইডি প্রিসেট ({activeSchoolCode}):</span>
                         <span className="text-[9px] font-mono text-slate-500">সেশন: {formData.session || '2026'}</span>
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const curSes = formData.session || school.currentSession || '2026';
+                            const nextId = StorageService.generateNextStudentId(curSes, activeSchoolCode, 'SERIAL');
+                            setFormData({ ...formData, studentId: nextId, admissionNo: nextId });
+                          }}
+                          className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 rounded-md font-mono text-[10px] font-bold truncate"
+                          title="Session + 4-Digit Serial (e.g. 20270001)"
+                        >
+                          {formData.session || '2027'}0001
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -2317,15 +2329,26 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     value={formData.session || school.currentSession || '2026'}
                     onChange={(e) => {
                       const nextSession = e.target.value;
-                      setFormData((prev) => ({
-                        ...prev,
-                        session: nextSession,
-                        ...(studentEntryMode === 'old' && !prev.id
-                          ? {
-                              admissionDate: `${nextSession}-01-10`,
-                            }
-                          : {}),
-                      }));
+                      setFormData((prev) => {
+                        const regeneratedId = !prev.id
+                          ? StorageService.generateNextStudentId(nextSession, activeSchoolCode)
+                          : prev.studentId;
+                        return {
+                          ...prev,
+                          session: nextSession,
+                          ...(!prev.id
+                            ? {
+                                studentId: regeneratedId,
+                                admissionNo: regeneratedId,
+                              }
+                            : {}),
+                          ...(studentEntryMode === 'old' && !prev.id
+                            ? {
+                                admissionDate: `${nextSession}-01-10`,
+                              }
+                            : {}),
+                        };
+                      });
                     }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white font-semibold"
                   >

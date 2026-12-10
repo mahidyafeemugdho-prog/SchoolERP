@@ -487,7 +487,7 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                             <strong>Shift:</strong> {selectedStudent.shift}
                           </span>
                           <span>
-                            <strong>Session:</strong> 2026
+                            <strong>Session:</strong> {selectedStudent.session || '2026'}
                           </span>
                           <span>
                             <strong>Father:</strong>{' '}
@@ -1432,7 +1432,7 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                     <strong>Guardian Contact:</strong> {selectedStudent.guardianPhone || selectedStudent.fatherPhone}
                   </div>
                   <div>
-                    <strong>Academic Session:</strong> 2026
+                    <strong>Academic Session:</strong> {selectedStudent.session || '2026'}
                   </div>
                   <div>
                     <strong>Statement Date:</strong> {new Date().toLocaleDateString('en-GB')}
@@ -1879,7 +1879,7 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                           <strong>Guardian Contact:</strong> {st.guardianPhone || st.fatherPhone}
                         </div>
                         <div>
-                          <strong>Academic Session:</strong> 2026
+                          <strong>Academic Session:</strong> {st.session || '2026'}
                         </div>
                         <div>
                           <strong>Statement Date:</strong> {new Date().toLocaleDateString('en-GB')}

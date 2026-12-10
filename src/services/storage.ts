@@ -710,7 +710,7 @@ export const StorageService = {
     const staffList = this.getStaff();
     return generateNextSchoolEmployeeId(staffList, schoolCode);
   },
-  generateNextStudentId(session?: string, explicitSchoolId?: string | null, variant: 'S' | 'STU' = 'S'): string {
+  generateNextStudentId(session?: string, explicitSchoolId?: string | null, variant: 'SERIAL' | 'S' | 'STU' = 'SERIAL'): string {
     const effectiveSession = session || this.getSchoolProfile().currentSession || '2026';
     const schoolCode = this.getActiveSchoolCode(explicitSchoolId);
     const students = this.getStudents();
@@ -1788,9 +1788,20 @@ export const StorageService = {
     const classFee = this.getClassFee(student.className);
     const transport = this.getStudentTransportByStudentId(student.id);
 
+    // Students enrolled in session 2027+ accrue no automatic dues until January of that session ends (Feb 1)
+    const studentSessionNum = parseInt(String(student.session || '').trim(), 10);
+    const hasFutureSessionBillingDelay = Number.isFinite(studentSessionNum) && studentSessionNum >= 2027;
+    const sessionBillingStartDate = hasFutureSessionBillingDelay ? `${studentSessionNum}-02-01` : '';
+    const isBeforeSessionBillingStart = Boolean(
+      hasFutureSessionBillingDelay && todayStr < sessionBillingStartDate
+    );
+
     // 1. Existing invoices with unpaid dueAmount
     invoices.forEach((inv) => {
       if (inv.dueAmount > 0) {
+        if (isBeforeSessionBillingStart && (Number(inv.paidAmount || 0) <= 0 || !inv.dueDate || inv.dueDate >= sessionBillingStartDate)) {
+          return;
+        }
         dues.push({
           id: `due_inv_${inv.id}`,
           headName: `Previous Invoice Due (${inv.invoiceNo}): ${inv.feeType}`,
@@ -1803,8 +1814,14 @@ export const StorageService = {
     });
 
     // 2. Scheduled Fees (e.g. 1st Model Test Exam Fee: March 25, Sports Fee, Study Tour, Session Charge)
-    const scheduledFees = this.getScheduledFees().filter((sf) => sf.status === 'active');
+    const scheduledFees = isBeforeSessionBillingStart
+      ? []
+      : this.getScheduledFees().filter((sf) => sf.status === 'active');
     scheduledFees.forEach((sf) => {
+      const sfSession = String(sf.session || '').trim();
+      const stSession = String(student.session || '').trim();
+      if (sfSession && stSession && sfSession !== stSession) return;
+
       const applies = sf.applicableClasses === 'all' || sf.applicableClasses.includes(student.className);
       if (!applies) return;
 
@@ -1946,6 +1963,7 @@ export const StorageService = {
     };
 
     MONTHS.forEach((mObj, idx) => {
+      if (isBeforeSessionBillingStart) return;
       const monthNum = idx + 1;
       const monthDueDate = `${currentYear}-${mObj.key}-10`;
 
@@ -2107,7 +2125,7 @@ export const StorageService = {
 
     // 4. Custom Fee Items & Columns with Due Date (যেমন ল্যাব ফি, স্পোর্টস ফি, সেশন ফি ইত্যাদি)
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (!isBeforeSessionBillingStart && typeof window !== 'undefined' && window.localStorage) {
         const customColsRaw = localStorage.getItem('school_erp_custom_class_fee_columns');
         if (customColsRaw) {
           const customCols: any[] = JSON.parse(customColsRaw);
@@ -2115,6 +2133,10 @@ export const StorageService = {
             if (!col || !col.id) return;
             // If due date is specified
             if (col.dueDate) {
+              const colDueYear = parseInt(String(col.dueDate).slice(0, 4), 10);
+              if (Number.isFinite(studentSessionNum) && Number.isFinite(colDueYear) && colDueYear < studentSessionNum) {
+                return;
+              }
               const isOverdue = todayStr > col.dueDate;
               // Fee is due if today is past or on due date, or if overdue
               if (!isOverdue && todayStr < col.dueDate) {
@@ -4356,6 +4378,11 @@ export const StorageService = {
       const classFee = this.getClassFee(newStudent.className);
       const admissionFeeAmount = classFee.admissionFee || 1500;
       const todayStr = new Date().toISOString().split('T')[0];
+      const effectiveSessionNum = parseInt(effectiveSession, 10);
+      const deferredDueDate =
+        Number.isFinite(effectiveSessionNum) && effectiveSessionNum >= 2027 && todayStr < `${effectiveSessionNum}-02-01`
+          ? `${effectiveSessionNum}-02-01`
+          : todayStr;
       const invNo = `INV-${effectiveSession}-${Math.floor(10000 + Math.random() * 90000)}`;
 
       const admissionInvoice: FeeInvoice = {
@@ -4384,7 +4411,7 @@ export const StorageService = {
         paidAmount: 0,
         dueAmount: admissionFeeAmount,
         status: 'Unpaid',
-        dueDate: todayStr,
+        dueDate: deferredDueDate,
         issueDate: todayStr,
       };
 

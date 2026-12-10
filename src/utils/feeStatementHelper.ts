@@ -531,7 +531,7 @@ export function buildPrintableStatementHtml(params: {
             <div><strong>Guardian Contact:</strong> ${escapeHtml(
               st.guardianPhone || st.fatherPhone || '-'
             )}</div>
-            <div><strong>Academic Session:</strong> 2026</div>
+            <div><strong>Academic Session:</strong> ${escapeHtml(st.session || '2026')}</div>
             <div><strong>Statement Date:</strong> ${statementDate}</div>
           </div>
         </div>

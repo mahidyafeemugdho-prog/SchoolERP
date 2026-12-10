@@ -65,6 +65,11 @@ export function formatSchoolScopedId(rawId?: string | null, schoolCode?: string 
   const trimmed = (rawId || '').trim();
   if (!trimmed) return '';
 
+  // Compact Session + Serial Student IDs (e.g. "20270001", "20260001") are already canonical
+  if (/^20\d{2}\d{4,}$/.test(trimmed)) {
+    return trimmed;
+  }
+
   const normalizedSchool = resolveSchoolCode(schoolCode);
   const upperTrimmed = trimmed.toUpperCase();
 
@@ -113,17 +118,50 @@ export function isMatchingScopedId(storedId?: string | null, scannedId?: string 
 }
 
 /**
- * Generates the next sequential Student ID scoped to a school & academic session:
- * e.g., "SCH001-S-2026-1001", "SCH002-S-2026-1001"
+ * Generates the next sequential Student ID for a school & academic session.
+ * Default ('SERIAL'): "<YYYY><4-digit-serial>", e.g., "20270001", "20270002", "20260001".
+ * Optional legacy variants ('S' | 'STU'): "<SCHOOL>-<S|STU>-<YYYY>-1001".
  */
 export function generateNextSchoolStudentId(
   students: Array<{ studentId?: string; admissionNo?: string }>,
   session: string,
   schoolCode: string,
-  variant: 'S' | 'STU' = 'S'
+  variant: 'SERIAL' | 'S' | 'STU' = 'SERIAL'
 ): string {
   const normalizedSchool = resolveSchoolCode(schoolCode);
   const effectiveSession = (session || '2026').trim();
+
+  if (variant === 'SERIAL') {
+    const sessionDigits = effectiveSession.match(/\d{4}/)?.[0] || effectiveSession.replace(/\D/g, '') || '2026';
+    const existingIds = new Set<string>();
+    const compactSerialRe = new RegExp(`^(?:${normalizedSchool}-)?${sessionDigits}(\\d{4,})$`, 'i');
+
+    let maxSerial = 0;
+    for (const s of students || []) {
+      const candidates = [s.studentId, s.admissionNo]
+        .map((val) => (val || '').trim())
+        .filter(Boolean);
+      for (const idStr of candidates) {
+        existingIds.add(idStr.toLowerCase());
+        const m = idStr.match(compactSerialRe);
+        if (m) {
+          const parsed = parseInt(m[1], 10);
+          if (!isNaN(parsed) && parsed > maxSerial) {
+            maxSerial = parsed;
+          }
+        }
+      }
+    }
+
+    let nextSerial = maxSerial + 1;
+    let candidate = `${sessionDigits}${String(nextSerial).padStart(4, '0')}`;
+    while (existingIds.has(candidate.toLowerCase())) {
+      nextSerial += 1;
+      candidate = `${sessionDigits}${String(nextSerial).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
   const scopedPrefix = `${normalizedSchool}-${variant}-${effectiveSession}-`;
   const legacyPrefix = `${variant}-${effectiveSession}-`;
 

@@ -46,6 +46,7 @@ import { TeacherDedicatedDashboard } from './TeacherDedicatedDashboard';
 import { SuperAdminDraftApprovals } from './SuperAdminDraftApprovals';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
+import { buildDashboardClassCounts } from '../../utils/academicClasses';
 
 interface DashboardViewProps {
   onNavigate: (tab: string) => void;
@@ -134,11 +135,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
   })();
   const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
 
-  // Class wise distribution (matches active enrollment count)
-  const classCounts: Record<string, number> = {};
-  activeStudents.forEach((s) => {
-    classCounts[s.className] = (classCounts[s.className] || 0) + 1;
-  });
+  // Class wise distribution (matches active enrollment count dynamically across all managed & student classes)
+  const managedClasses = StorageService.getClasses();
+  const classSummaryCards = buildDashboardClassCounts(managedClasses, activeStudents);
 
   const dashboardLaunchTiles: LauncherTileItem[] = (() => {
     const raw: {
@@ -305,7 +304,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
             </span>
           </div>
           <div className="mt-3 text-xs text-slate-500 font-medium flex items-center justify-between border-t border-slate-100 pt-2.5">
-            <span>{language === 'bn' ? '12টি সক্রিয় শ্রেণি' : '12 Active Classes'}</span>
+            <span>
+              {language === 'bn'
+                ? `${toBnNumber(classSummaryCards.length)}টি সক্রিয় শ্রেণি`
+                : `${classSummaryCards.length} Active Classes`}
+            </span>
             {isTabAuthorized('students', activeRole, currentUser) && (
               <button onClick={() => onNavigate('students')} className="text-blue-600 font-bold hover:underline">
                 {t('details')} &rarr;
@@ -441,10 +444,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                {language === 'bn' ? 'শ্রেণিভিত্তিক শিক্ষার্থী সংখ্যা (প্লে - দশম শ্রেণি)' : 'Class-wise Enrollment (Nursery to Class 10)'}
+                {language === 'bn'
+                  ? `শ্রেণিভিত্তিক শিক্ষার্থী সংখ্যা (মোট ${toBnNumber(activeStudentsCount)} জন)`
+                  : `Class-wise Enrollment (Total ${activeStudentsCount})`}
               </h3>
               <p className="text-xs text-slate-500">
-                {language === 'bn' ? 'প্রভাতি ও দিবা শিফটের মোট উপস্থিতি' : 'Distribution across Morning and Day shifts'}
+                {language === 'bn' ? 'প্রভাতি ও দিবা শিফটের মোট শিক্ষার্থী' : 'Distribution across Morning and Day shifts'}
               </p>
             </div>
             <button
@@ -455,38 +460,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
             </button>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {[
-              { cls: 'Nursery', bn: 'প্লে / নার্সারি' },
-              { cls: 'KG', bn: 'কেজি (KG)' },
-              { cls: 'Class 1', bn: '1ম শ্রেণি' },
-              { cls: 'Class 2', bn: '2য় শ্রেণি' },
-              { cls: 'Class 3', bn: '3য় শ্রেণি' },
-              { cls: 'Class 4', bn: '4র্থ শ্রেণি' },
-              { cls: 'Class 5', bn: '5ম শ্রেণি' },
-              { cls: 'Class 6', bn: '6ষ্ঠ শ্রেণি' },
-              { cls: 'Class 7', bn: '7ম শ্রেণি' },
-              { cls: 'Class 8', bn: '8ম শ্রেণি' },
-              { cls: 'Class 9', bn: '9ম শ্রেণি' },
-              { cls: 'Class 10', bn: '10ম শ্রেণি' },
-            ].map((item) => {
-              const count = classCounts[item.cls] || 0;
-              return (
-                <div
-                  key={item.cls}
-                  className="p-3 rounded-lg border border-slate-100 bg-slate-50 hover:bg-blue-50/50 hover:border-blue-200 transition-all text-center"
-                >
-                  <div className="text-[11px] font-semibold text-slate-600">
-                    {language === 'bn' ? item.bn : item.cls}
-                  </div>
-                  <div className="text-lg font-bold text-slate-900 mt-0.5">
-                    {language === 'bn' ? toBnNumber(count) : count}
-                  </div>
-                  <div className="text-[10px] text-slate-400">
-                    {language === 'bn' ? 'জন শিক্ষার্থী' : 'Students'}
-                  </div>
+            {classSummaryCards.map((item) => (
+              <div
+                key={item.cls}
+                className="p-3 rounded-lg border border-slate-100 bg-slate-50 hover:bg-blue-50/50 hover:border-blue-200 transition-all text-center"
+              >
+                <div className="text-[11px] font-semibold text-slate-600">
+                  {language === 'bn' ? item.bn : item.cls}
                 </div>
-              );
-            })}
+                <div className="text-lg font-bold text-slate-900 mt-0.5 tabular-nums">
+                  {language === 'bn' ? toBnNumber(item.count) : item.count}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {language === 'bn' ? 'জন শিক্ষার্থী' : 'Students'}
+                </div>
+              </div>
+            ))}
           </div>
 
           {/* Quick Academic Highlights */}

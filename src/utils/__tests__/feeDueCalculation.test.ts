@@ -112,7 +112,7 @@ const setupClassFeeAndCleanState = (tuitionFee = 1200) => {
   };
   globalThis.localStorage.setItem('school_erp_class_fees', JSON.stringify([classFee]));
   globalThis.localStorage.setItem('school_erp_scheduled_fees', JSON.stringify([]));
-  globalThis.localStorage.setItem('school_erp_transport_students', JSON.stringify([]));
+  globalThis.localStorage.setItem('school_erp_student_transports', JSON.stringify([]));
   globalThis.localStorage.setItem('school_erp_invoices', JSON.stringify([]));
   globalThis.localStorage.setItem('school_erp_payments', JSON.stringify([]));
   globalThis.localStorage.setItem('school_erp_online_payment_requests', JSON.stringify([]));
@@ -387,3 +387,153 @@ describe('StorageService.getStudentDueFees — Online bKash Pay-All & Deduplicat
     expect(janDues).toEqual([]);
   });
 });
+
+describe('StorageService.getStudentDueFees — 2027 Session Deferred Billing (After January 2027)', () => {
+  beforeEach(() => {
+    setupClassFeeAndCleanState(1200);
+  });
+
+  const create2027Student = (): Student => ({
+    ...createTestStudent(),
+    id: 'stu_2027_1',
+    studentId: 'SCH001-S-2027-1001',
+    admissionNo: 'ADM-2027-1001',
+    session: '2027',
+    admissionDate: '2026-12-10',
+  });
+
+  it('has zero dues in Dec 2026 and throughout Jan 2027, then starts accruing from Feb 1, 2027 onward', () => {
+    const student2027 = create2027Student();
+
+    // Active 2026 scheduled fee + active 2027 scheduled fee + active transport
+    globalThis.localStorage.setItem(
+      'school_erp_scheduled_fees',
+      JSON.stringify([
+        {
+          id: 'sf_2026_tour',
+          titleEn: 'Study Tour 2026',
+          titleBn: 'শিক্ষা সফর ২০২৬',
+          category: 'Study Tour',
+          amount: 800,
+          applicableClasses: 'all',
+          dueDate: '2026-10-15',
+          session: '2026',
+          month: 'October 2026',
+          isCompulsory: true,
+          status: 'active',
+        },
+        {
+          id: 'sf_2027_session',
+          titleEn: 'Session Charge 2027',
+          titleBn: 'সেশন ফি ২০২৭',
+          category: 'Session Fee',
+          amount: 2000,
+          applicableClasses: 'all',
+          dueDate: '2027-02-15',
+          session: '2027',
+          month: 'Session 2027',
+          isCompulsory: true,
+          status: 'active',
+        },
+      ])
+    );
+
+    globalThis.localStorage.setItem(
+      'school_erp_student_transports',
+      JSON.stringify([
+        {
+          id: 'tr_2027_1',
+          studentId: student2027.id,
+          studentName: student2027.nameEn,
+          studentNameBn: student2027.nameBn,
+          className: student2027.className,
+          section: student2027.section,
+          roll: student2027.roll,
+          guardianPhone: student2027.guardianPhone,
+          routeId: 'route_1',
+          routeName: 'Route A',
+          monthlyFare: 500,
+          startDate: '2027-01-01',
+          status: 'active',
+        },
+      ])
+    );
+
+    // 1. In Dec 2026 (admission time): 0 dues
+    expect(StorageService.getStudentDueFees(student2027, '2026-12-10')).toEqual([]);
+
+    // 2. Mid-January & end of January 2027 (before January ends): still 0 dues
+    expect(StorageService.getStudentDueFees(student2027, '2027-01-15')).toEqual([]);
+    expect(StorageService.getStudentDueFees(student2027, '2027-01-31')).toEqual([]);
+
+    // 3. On 2027-02-01 (after January 2027 ends): Jan 2027 Tuition + Jan 2027 Transport + 2027 Session Charge accrue; 2026 scheduled fee NEVER applies
+    const feb1Dues = StorageService.getStudentDueFees(student2027, '2027-02-01');
+    expect(feb1Dues.some((d) => d.headName.includes('Study Tour 2026'))).toBe(false);
+    expect(feb1Dues.some((d) => d.month === 'January 2027' && d.headName.includes('Tuition'))).toBe(true);
+    expect(feb1Dues.some((d) => d.month === 'January 2027' && d.headName.includes('Transport'))).toBe(true);
+    expect(feb1Dues.some((d) => d.headName.includes('Session Charge 2027'))).toBe(true);
+    expect(feb1Dues.some((d) => d.month === 'February 2027')).toBe(false);
+
+    // 4. On 2027-02-15 (past Feb 10): February 2027 also accrues
+    const feb15Dues = StorageService.getStudentDueFees(student2027, '2027-02-15');
+    expect(feb15Dues.some((d) => d.month === 'February 2027' && d.headName.includes('Tuition'))).toBe(true);
+  });
+
+  it('does not show deferred unpaid admission invoice until 2027-02-01 and respects advance payment of Jan 2027', () => {
+    const student2027 = create2027Student();
+
+    const unpaidAdmInv: FeeInvoice = {
+      id: 'inv_adm_2027',
+      invoiceNo: 'INV-2027-10001',
+      studentId: student2027.id,
+      studentNameEn: student2027.nameEn,
+      studentNameBn: student2027.nameBn,
+      className: student2027.className,
+      section: student2027.section,
+      roll: student2027.roll,
+      session: '2027',
+      feeType: 'নতুন ভর্তি ফি (2027 সেশন)',
+      month: '2027 Session Admission',
+      amount: 2500,
+      discount: 0,
+      netAmount: 2500,
+      paidAmount: 0,
+      dueAmount: 2500,
+      dueDate: '2027-02-01',
+      status: 'Unpaid',
+    };
+
+    const advanceJanTuitionInv: FeeInvoice = {
+      id: 'inv_adv_jan_2027',
+      invoiceNo: 'INV-2027-10002',
+      studentId: student2027.id,
+      studentNameEn: student2027.nameEn,
+      studentNameBn: student2027.nameBn,
+      className: student2027.className,
+      section: student2027.section,
+      roll: student2027.roll,
+      session: '2027',
+      feeType: 'Monthly Tuition Fee (জানুয়ারি - মাসিক বেতন)',
+      month: 'January 2027',
+      amount: 1200,
+      discount: 0,
+      netAmount: 1200,
+      paidAmount: 1200,
+      dueAmount: 0,
+      dueDate: '2026-12-10',
+      status: 'Paid',
+    };
+
+    globalThis.localStorage.setItem('school_erp_invoices', JSON.stringify([unpaidAdmInv, advanceJanTuitionInv]));
+
+    // Still 0 dues before Feb 1, 2027
+    expect(StorageService.getStudentDueFees(student2027, '2026-12-10')).toEqual([]);
+    expect(StorageService.getStudentDueFees(student2027, '2027-01-25')).toEqual([]);
+
+    // On Feb 1, 2027: unpaid admission invoice shows up, while pre-paid Jan 2027 tuition does NOT appear as due
+    const feb1Dues = StorageService.getStudentDueFees(student2027, '2027-02-01');
+    expect(feb1Dues).toHaveLength(1);
+    expect(feb1Dues[0].id).toBe('due_inv_inv_adm_2027');
+  });
+});
+
