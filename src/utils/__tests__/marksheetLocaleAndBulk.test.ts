@@ -301,5 +301,51 @@ describe('marksheetLocale & bulk merit helpers', () => {
     expect(html).toContain('>83<');
     expect(html).toContain('colspan="6"');
   });
+
+  it('always places the student 4th/optional subject at the very bottom of marksheet tables', () => {
+    const optFirstSubjects: Subject[] = [
+      {
+        id: 'sub_agr',
+        code: '134',
+        nameEn: 'Agriculture Studies',
+        nameBn: 'কৃষিশিক্ষা',
+        className: 'Class 10',
+        fullMarks: 100,
+        passMarks: 33,
+        writtenMarks: 50,
+        mcqMarks: 25,
+        practicalMarks: 25,
+        isOptional: true,
+      },
+      ...mockSubjects,
+    ];
+    const student = makeStudent('s_opt', '04', 'A', { optionalSubjectId: 'sub_agr' });
+    const meritMap = computeClassExamMeritMap({
+      classStudents: [student],
+      classSubjects: optFirstSubjects,
+      getSubjectsForStudent: (_s, subs) => subs,
+      getStudentMarkForSubject: () => undefined,
+    });
+
+    const html = buildMarksheetsPrintableHtml({
+      studentsToRender: [student],
+      school: mockSchool,
+      defaultLogoUrl: '/logo.png',
+      exam: mockExam,
+      classSubjects: optFirstSubjects,
+      staffList: [],
+      langMode: 'en',
+      getSubjectsForStudent: (_s, subs) => subs,
+      getStudentMarkForSubject: () => undefined,
+      meritMap,
+    });
+
+    const banglaIdx = html.indexOf('Bangla 1st &amp; 2nd Paper');
+    const englishIdx = html.indexOf('English 1st &amp; 2nd Paper');
+    const agrIdx = html.indexOf('Agriculture Studies');
+    expect(banglaIdx).toBeGreaterThan(-1);
+    expect(englishIdx).toBeGreaterThan(banglaIdx);
+    expect(agrIdx).toBeGreaterThan(englishIdx);
+  });
 });
 

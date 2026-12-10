@@ -52,7 +52,7 @@ import {
   buildSuperAdminRejectMeta,
 } from '../utils/approvalWorkflow';
 import { canEditOrDeleteInvoice, canEditOrDeleteFinanceRecord } from '../utils/permissions';
-import { applyClassTeachersForClass } from '../utils/academicClasses';
+import { applyClassTeachersForClass, classHasGroups, normalizeAcademicGroup } from '../utils/academicClasses';
 import { DEFAULT_TRANSACTION_SECURITY_CONFIG } from '../utils/transactionAuth';
 import { getFreshIdToken } from './firebase';
 import {
@@ -1353,12 +1353,12 @@ export const StorageService = {
       const clsSubjects = this.getSubjects().filter((s) => s.className === cls);
       if (clsSubjects.length === 0) return;
 
-      const isSecondaryGroupClass = ['Class 9', 'Class 10'].includes(cls);
+      const isSecondaryGroupClass = classHasGroups(cls, this.getClasses());
       const slots: { title: string; subjects: Subject[]; isParallel: boolean }[] = [];
 
       if (isSecondaryGroupClass && parallelGroupSubjects) {
         // 1. Compulsory common subjects (Bangla, English, Math, BGS, ICT, etc.)
-        const compulsory = clsSubjects.filter((s) => !s.group || s.group.toLowerCase() === 'all');
+        const compulsory = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'general');
         compulsory.forEach((sub) => {
           slots.push({
             title: sub.nameBn || sub.nameEn,
@@ -1368,14 +1368,10 @@ export const StorageService = {
         });
 
         // 2. Departmental / Group subjects paired on the same dates in parallel slots
-        const scienceSubs = clsSubjects.filter((s) => s.group?.toLowerCase().includes('science'));
-        const commerceSubs = clsSubjects.filter(
-          (s) => s.group?.toLowerCase().includes('commerce') || s.group?.toLowerCase().includes('business')
-        );
-        const humanitiesSubs = clsSubjects.filter(
-          (s) => s.group?.toLowerCase().includes('humanities') || s.group?.toLowerCase().includes('arts')
-        );
-        const vocationalSubs = clsSubjects.filter((s) => s.group?.toLowerCase().includes('vocational'));
+        const scienceSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'science');
+        const commerceSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'commerce');
+        const humanitiesSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'humanities');
+        const vocationalSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'vocational');
 
         const maxGroupLen = Math.max(
           scienceSubs.length,

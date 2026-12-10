@@ -4,7 +4,11 @@ import { useLanguage } from '../../context/LanguageContext';
 import { useSchool } from '../../context/SchoolContext';
 import { StorageService } from '../../services/storage';
 import { ClassInfo, Student } from '../../types';
-import { formatClassOptionLabel, getManagedClassList } from '../../utils/academicClasses';
+import {
+  filterExamRoutinesForStudent,
+  formatClassOptionLabel,
+  getManagedClassList,
+} from '../../utils/academicClasses';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
 import { resolveSchoolCode, formatSchoolScopedId } from '../../utils/schoolIdFormatter';
@@ -59,6 +63,7 @@ export const CertificatesView: React.FC = () => {
   const managedClassList = React.useMemo(() => getManagedClassList(academicClasses), [academicClasses]);
   const students = StorageService.getStudents();
   const exams = StorageService.getExams();
+  const allSubjects = StorageService.getSubjects();
   const [, setSyncTick] = useState<number>(0);
 
   useEffect(() => {
@@ -129,24 +134,15 @@ export const CertificatesView: React.FC = () => {
     }
   }, [student]);
 
-  // Helper to fetch routines strictly matching student's class and group
+  // Helper to fetch routines strictly matching student's class, group, religion, and optional subject
   const getRoutinesForStudent = (std: Student) => {
     if (!std) return [];
     let all = StorageService.getRoutinesForClassAndExam(selectedExamId, std.className);
     if (all.length === 0) {
       all = StorageService.autoGenerateRoutineFromSubjects(selectedExamId, std.className);
     }
-    return all.filter((item) => {
-      if (!['Class 9', 'Class 10'].includes(std.className)) return true;
-      const sGroup = (std.group || 'Science').toLowerCase();
-      if (!item.group || item.group.toLowerCase() === 'all' || item.group.toLowerCase() === 'general') return true;
-      const iGroup = item.group.toLowerCase();
-      if (sGroup.includes('science') && iGroup.includes('science')) return true;
-      if ((sGroup.includes('commerce') || sGroup.includes('business')) && (iGroup.includes('commerce') || iGroup.includes('business'))) return true;
-      if ((sGroup.includes('humanities') || sGroup.includes('arts')) && (iGroup.includes('humanities') || iGroup.includes('arts'))) return true;
-      if (sGroup.includes('vocational') && iGroup.includes('vocational')) return true;
-      return iGroup === sGroup;
-    });
+    const clsSubjects = allSubjects.filter((s) => s.className === std.className);
+    return filterExamRoutinesForStudent(all, std, clsSubjects, academicClasses);
   };
 
   const classRoutines = student ? getRoutinesForStudent(student) : [];

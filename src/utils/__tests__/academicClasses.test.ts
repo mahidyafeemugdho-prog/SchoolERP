@@ -11,8 +11,13 @@ import {
   getClassTeachersForClass,
   applyClassTeachersForClass,
   buildDashboardClassCounts,
+  doesAcademicGroupMatch,
+  filterExamRoutinesForStudent,
+  getSubjectsForStudentProfile,
+  sortSubjectsWithOptionalLast,
 } from '../academicClasses';
-import { ClassInfo, Staff } from '../../types';
+import { ALL_DEFAULT_SUBJECTS } from '../nctbSubjects';
+import { ClassInfo, ExamScheduleItem, Staff, Student, Subject } from '../../types';
 
 const sampleClasses: ClassInfo[] = [
   { id: 'c_play', name: 'Play', nameBn: 'প্লে', order: 0, sections: ['A'], shifts: ['Morning'], hasGroups: false, isActive: true },
@@ -125,6 +130,160 @@ describe('academicClasses helper', () => {
     expect(breakdown.find((c) => c.cls === 'Class 10')?.count).toBe(2);
     expect(breakdown.find((c) => c.cls === 'Special Prep')?.count).toBe(1);
   });
-});
 
+  it('matches Science, Business Studies (Commerce), Humanities (Arts), and Vocational groups consistently', () => {
+    expect(doesAcademicGroupMatch('Commerce', 'Business Studies')).toBe(true);
+    expect(doesAcademicGroupMatch('Business Studies', 'Commerce')).toBe(true);
+    expect(doesAcademicGroupMatch('Humanities', 'Arts')).toBe(true);
+    expect(doesAcademicGroupMatch('Arts', 'Humanities')).toBe(true);
+    expect(doesAcademicGroupMatch('Science', 'Science')).toBe(true);
+    expect(doesAcademicGroupMatch('Vocational', 'Vocational')).toBe(true);
+    expect(doesAcademicGroupMatch('General', 'Business Studies')).toBe(true);
+    expect(doesAcademicGroupMatch('Science', 'Business Studies')).toBe(false);
+    expect(doesAcademicGroupMatch('Commerce', 'Science')).toBe(false);
+  });
+
+  it('filters admit card exam routines by stream, student religion (Muslim/Hindu/Buddhist/Christian), and optional subject', () => {
+    const class10Subs = ALL_DEFAULT_SUBJECTS.filter((s) => s.className === 'Class 10');
+    const routines: ExamScheduleItem[] = class10Subs.map((sub, i) => ({
+      id: `er_${sub.id}`,
+      examId: 'ex_1',
+      className: 'Class 10',
+      group: sub.group,
+      subjectCode: sub.code,
+      // Simulate legacy custom catalog where 111 is named "Religion & Moral Education"
+      subjectNameEn: sub.code === '111' ? 'Religion & Moral Education' : sub.nameEn,
+      subjectNameBn: sub.code === '111' ? 'ধর্ম ও নৈতিক শিক্ষা' : sub.nameBn,
+      examDate: `2026-06-${String(10 + i).padStart(2, '0')}`,
+      startTime: '10:00 AM',
+      endTime: '01:00 PM',
+    }));
+
+    // 1. Business Studies + Muslim + Agriculture optional
+    const bizMuslim = filterExamRoutinesForStudent(
+      routines,
+      {
+        className: 'Class 10',
+        group: 'Business Studies',
+        religion: 'Islam',
+        optionalSubjectId: 'sub_10_agr',
+      },
+      class10Subs
+    );
+    const bizCodes = bizMuslim.map((r) => r.subjectCode);
+    expect(bizCodes).toContain('146'); // Accounting
+    expect(bizCodes).toContain('152'); // Finance & Banking
+    expect(bizCodes).toContain('143'); // Business Entrepreneurship
+    expect(bizCodes).toContain('127'); // General Science (Commerce)
+    expect(bizCodes).toContain('111'); // Islam / Religion & Moral Education
+    expect(bizCodes).toContain('134'); // Chosen optional Agriculture
+    expect(bizCodes).not.toContain('151'); // Excluded Home Science
+    expect(bizCodes).not.toContain('112'); // Excluded Hindu
+    expect(bizCodes).not.toContain('113'); // Excluded Buddhist
+    expect(bizCodes).not.toContain('114'); // Excluded Christian
+    expect(bizCodes).not.toContain('136'); // Excluded Physics
+    expect(bizCodes).not.toContain('153'); // Excluded History
+    expect(bizCodes).not.toContain('191'); // Excluded Vocational
+
+    // 2. Humanities (Arts) + Hindu + Home Science optional
+    const humHindu = filterExamRoutinesForStudent(
+      routines,
+      {
+        className: 'Class 10',
+        group: 'Arts',
+        religion: 'Hinduism',
+        optionalSubjectId: 'sub_10_hom',
+      },
+      class10Subs
+    );
+    const humCodes = humHindu.map((r) => r.subjectCode);
+    expect(humCodes).toContain('153'); // History
+    expect(humCodes).toContain('140'); // Civics
+    expect(humCodes).toContain('110'); // Geography
+    expect(humCodes).toContain('141'); // Economics
+    expect(humCodes).toContain('127'); // General Science (Humanities)
+    expect(humCodes).toContain('112'); // Hindu Religion
+    expect(humCodes).toContain('151'); // Chosen optional Home Science
+    expect(humCodes).not.toContain('111'); // Excluded Islam
+    expect(humCodes).not.toContain('134'); // Excluded Agriculture
+    expect(humCodes).not.toContain('146'); // Excluded Accounting
+
+    // 3. Science + Buddhist + Higher Math optional
+    const sciBuddhist = filterExamRoutinesForStudent(
+      routines,
+      {
+        className: 'Class 10',
+        group: 'Science',
+        religion: 'Buddhism',
+        optionalSubjectId: 'sub_10_hmt',
+      },
+      class10Subs
+    );
+    const sciCodes = sciBuddhist.map((r) => r.subjectCode);
+    expect(sciCodes).toContain('136');
+    expect(sciCodes).toContain('137');
+    expect(sciCodes).toContain('138');
+    expect(sciCodes).toContain('126');
+    expect(sciCodes).toContain('113'); // Buddhist
+    expect(sciCodes).not.toContain('111');
+    expect(sciCodes).not.toContain('112');
+    expect(sciCodes).not.toContain('134'); // Excluded optional Agriculture
+    expect(sciCodes).not.toContain('151'); // Excluded optional Home Science
+
+    // 4. Vocational + Christian
+    const vocChristian = filterExamRoutinesForStudent(
+      routines,
+      {
+        className: 'Class 10',
+        group: 'Vocational',
+        religion: 'Christianity',
+      },
+      class10Subs
+    );
+    const vocCodes = vocChristian.map((r) => r.subjectCode);
+    expect(vocCodes).toContain('191');
+    expect(vocCodes).toContain('192');
+    expect(vocCodes).toContain('114');
+    expect(vocCodes).not.toContain('111');
+    expect(vocCodes).not.toContain('136');
+
+    // 5. Class 1 shared generic religion (104) stays for Hindu & Muslim alike
+    const class1Subs = ALL_DEFAULT_SUBJECTS.filter((s) => s.className === 'Class 1');
+    const c1Hindu = getSubjectsForStudentProfile(
+      { className: 'Class 1', religion: 'Hinduism' },
+      class1Subs
+    );
+    expect(c1Hindu.some((s) => s.code === '104')).toBe(true);
+
+    // 6. Class 6 Hindu student gets only Hindu religion (070)
+    const class6Subs = ALL_DEFAULT_SUBJECTS.filter((s) => s.className === 'Class 6');
+    const c6Hindu = getSubjectsForStudentProfile(
+      { className: 'Class 6', religion: 'Hinduism' },
+      class6Subs
+    );
+    expect(c6Hindu.some((s) => s.code === '070')).toBe(true);
+    expect(c6Hindu.some((s) => s.code === '069')).toBe(false);
+  });
+
+  it('sorts optional/4th subject to the very bottom while preserving compulsory order', () => {
+    const class10Subs: Subject[] = [
+      { id: 'sub_ban', code: '101', nameEn: 'Bangla', nameBn: 'বাংলা', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 70 },
+      { id: 'sub_agr', code: '134', nameEn: 'Agriculture', nameBn: 'কৃষিশিক্ষা', className: 'Class 10', fullMarks: 100, passMarks: 33, writtenMarks: 50, isOptional: true },
+      { id: 'sub_phy', code: '136', nameEn: 'Physics', nameBn: 'পদার্থবিজ্ঞান', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50 },
+      { id: 'sub_hmt', code: '126', nameEn: 'Higher Math', nameBn: 'উচ্চতর গণিত', className: 'Class 10', group: 'Science', fullMarks: 100, passMarks: 33, writtenMarks: 50 },
+    ];
+
+    // Default isOptional flag on Agriculture -> moves to end after Higher Math
+    const defaultSorted = sortSubjectsWithOptionalLast({} as Student, class10Subs);
+    expect(defaultSorted.map((s) => s.id)).toEqual(['sub_ban', 'sub_phy', 'sub_hmt', 'sub_agr']);
+
+    // Student explicitly picks Physics or Agriculture or Higher Math? Suppose Biology/Higher Math picked when Agriculture is earlier:
+    // Say student picks 'sub_phy' as optional (or say 'sub_agr' with explicit optionalSubjectId) -> 'sub_phy' moves to bottom!
+    const customSorted = sortSubjectsWithOptionalLast(
+      { optionalSubjectId: 'sub_phy' },
+      class10Subs
+    );
+    expect(customSorted.map((s) => s.id)).toEqual(['sub_ban', 'sub_agr', 'sub_hmt', 'sub_phy']);
+  });
+});
 

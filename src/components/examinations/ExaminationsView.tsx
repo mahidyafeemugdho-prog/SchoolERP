@@ -23,6 +23,9 @@ import {
   formatClassOptionLabel,
   isStudentOptionalSubject,
   getSubjectsForStudentProfile,
+  normalizeAcademicGroup,
+  doesAcademicGroupMatch,
+  filterExamRoutinesForStudent,
 } from '../../utils/academicClasses';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { ClassTeacherSignatureDisplay } from '../common/ClassTeacherSignatureDisplay';
@@ -804,6 +807,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     if (editingRoutineItem) {
       const updated: ExamScheduleItem = {
         ...editingRoutineItem,
+        group: sub.group,
         subjectCode: sub.code,
         subjectNameEn: sub.nameEn,
         subjectNameBn: sub.nameBn,
@@ -820,6 +824,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
         id: `er_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
         examId: selectedExamId,
         className: selectedClass as ClassLevel,
+        group: sub.group,
         subjectCode: sub.code,
         subjectNameEn: sub.nameEn,
         subjectNameBn: sub.nameBn,
@@ -1008,7 +1013,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     const slots: { slotNumber: number; title: string; subjects: Subject[]; isParallel: boolean }[] = [];
 
     if (isSecondaryGroupClass && autoRoutineParallelGroup) {
-      const compulsory = clsSubjects.filter((s) => !s.group || s.group.toLowerCase() === 'all');
+      const compulsory = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'general');
       compulsory.forEach((sub) => {
         slots.push({
           slotNumber: slots.length + 1,
@@ -1018,14 +1023,10 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
         });
       });
 
-      const scienceSubs = clsSubjects.filter((s) => s.group?.toLowerCase().includes('science'));
-      const commerceSubs = clsSubjects.filter(
-        (s) => s.group?.toLowerCase().includes('commerce') || s.group?.toLowerCase().includes('business')
-      );
-      const humanitiesSubs = clsSubjects.filter(
-        (s) => s.group?.toLowerCase().includes('humanities') || s.group?.toLowerCase().includes('arts')
-      );
-      const vocationalSubs = clsSubjects.filter((s) => s.group?.toLowerCase().includes('vocational'));
+      const scienceSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'science');
+      const commerceSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'commerce');
+      const humanitiesSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'humanities');
+      const vocationalSubs = clsSubjects.filter((s) => normalizeAcademicGroup(s.group) === 'vocational');
 
       const maxGroupLen = Math.max(
         scienceSubs.length,
@@ -1089,12 +1090,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
   const displayClassRoutines = currentClassRoutines.filter((item) => {
     if (!classHasGroups(selectedClass, academicClasses)) return true;
     if (routineGroupFilter === 'all') return true;
-    if (routineGroupFilter === 'compulsory') return !item.group || item.group.toLowerCase() === 'all';
-    return (
-      !item.group ||
-      item.group.toLowerCase() === 'all' ||
-      item.group.toLowerCase().includes(routineGroupFilter.toLowerCase())
-    );
+    if (routineGroupFilter === 'compulsory') return normalizeAcademicGroup(item.group) === 'general';
+    return doesAcademicGroupMatch(item.group, routineGroupFilter);
   });
 
   // Group routines by date for modern parallel view
@@ -1109,20 +1106,13 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [displayClassRoutines]);
 
-  // Routine filtered strictly for the specific student's group on Admit Card
-  const admitCardRoutines = currentClassRoutines.filter((item) => {
-    if (!admitCardStudent) return true;
-    if (!classHasGroups(admitCardStudent.className, academicClasses)) return true;
-    const sGroup = (admitCardStudent.group || 'Science').toLowerCase();
-    // Compulsory subjects with no group or 'all' apply to all students
-    if (!item.group || item.group.toLowerCase() === 'all') return true;
-    const iGroup = item.group.toLowerCase();
-    if (sGroup.includes('science') && iGroup.includes('science')) return true;
-    if ((sGroup.includes('commerce') || sGroup.includes('business')) && (iGroup.includes('commerce') || iGroup.includes('business'))) return true;
-    if ((sGroup.includes('humanities') || sGroup.includes('arts')) && (iGroup.includes('humanities') || iGroup.includes('arts'))) return true;
-    if (sGroup.includes('vocational') && iGroup.includes('vocational')) return true;
-    return iGroup === sGroup;
-  });
+  const getAdmitCardRoutinesForStudent = (std?: Student) =>
+    std
+      ? filterExamRoutinesForStudent(currentClassRoutines, std, classSubjects, academicClasses)
+      : currentClassRoutines;
+
+  // Routine filtered strictly for the specific student's group, religion & optional subject on Admit Card
+  const admitCardRoutines = getAdmitCardRoutinesForStudent(admitCardStudent);
 
   const examLauncherItems: LauncherTileItem[] = [
     {
@@ -2238,20 +2228,32 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               <div className="w-full">
                 {!showPrintAllAdmitCards ? (
                   /* Single Card Mode */
-                  <AdmitCardTemplate
-                    school={school}
-                    student={admitCardStudent}
-                    exam={currentExam}
-                    routines={admitCardRoutines}
-                    format={admitFormat}
-                    instructionMode={admitInstructionMode}
-                    density={admitDensity}
-                    templateVariant={admitTemplateVariant}
-                    twoPerPageMode={admitTwoPerPageMode}
-                    pairedStudent={classStudents.find((s) => s.id !== admitCardStudent.id) || admitCardStudent}
-                    pairedRoutines={currentClassRoutines}
-                    language={language}
-                  />
+                  (() => {
+                    const pairedStd =
+                      admitTwoPerPageMode === 'two_students'
+                        ? classStudents.find((s) => s.id !== admitCardStudent.id) || admitCardStudent
+                        : admitCardStudent;
+                    const pairedRoutines =
+                      admitTwoPerPageMode === 'two_students'
+                        ? getAdmitCardRoutinesForStudent(pairedStd)
+                        : admitCardRoutines;
+                    return (
+                      <AdmitCardTemplate
+                        school={school}
+                        student={admitCardStudent}
+                        exam={currentExam}
+                        routines={admitCardRoutines}
+                        format={admitFormat}
+                        instructionMode={admitInstructionMode}
+                        density={admitDensity}
+                        templateVariant={admitTemplateVariant}
+                        twoPerPageMode={admitTwoPerPageMode}
+                        pairedStudent={pairedStd}
+                        pairedRoutines={pairedRoutines}
+                        language={language}
+                      />
+                    );
+                  })()
                 ) : (
                   /* Bulk Print Mode for Selected Class */
                   <div className="space-y-6 print:space-y-0">
@@ -2265,19 +2267,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                           : firstStd;
                         if (!firstStd) return null;
 
-                        const firstRoutines = currentClassRoutines.filter((item) => {
-                          if (!classHasGroups(firstStd.className, academicClasses)) return true;
-                          const sGroup = (firstStd.group || 'Science').toLowerCase();
-                          if (!item.group || item.group.toLowerCase() === 'all') return true;
-                          return item.group.toLowerCase().includes(sGroup);
-                        });
-
-                        const secondRoutines = secondStd ? currentClassRoutines.filter((item) => {
-                          if (!classHasGroups(secondStd.className, academicClasses)) return true;
-                          const sGroup = (secondStd.group || 'Science').toLowerCase();
-                          if (!item.group || item.group.toLowerCase() === 'all') return true;
-                          return item.group.toLowerCase().includes(sGroup);
-                        }) : firstRoutines;
+                        const firstRoutines = getAdmitCardRoutinesForStudent(firstStd);
+                        const secondRoutines = secondStd ? getAdmitCardRoutinesForStudent(secondStd) : firstRoutines;
 
                         return (
                           <div key={sheetIdx} className="print-page-break pb-6 print:pb-0">
@@ -2300,12 +2291,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                       })
                     ) : (
                       classStudents.map((std, idx) => {
-                        const stdRoutines = currentClassRoutines.filter((item) => {
-                          if (!classHasGroups(std.className, academicClasses)) return true;
-                          const sGroup = (std.group || 'Science').toLowerCase();
-                          if (!item.group || item.group.toLowerCase() === 'all') return true;
-                          return item.group.toLowerCase().includes(sGroup);
-                        });
+                        const stdRoutines = getAdmitCardRoutinesForStudent(std);
 
                         return (
                           <div key={std.id || idx} className="print-page-break pb-6 print:pb-0">
@@ -3274,7 +3260,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           if (s.status !== 'active') return false;
           if (meritSection !== 'all' && s.section !== meritSection) return false;
           if (meritShift !== 'all' && s.shift !== meritShift) return false;
-          if (meritGroup !== 'all' && s.group !== meritGroup) return false;
+          if (meritGroup !== 'all' && !doesAcademicGroupMatch(s.group || 'Science', meritGroup)) return false;
           return true;
         });
 

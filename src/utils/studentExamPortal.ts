@@ -1,11 +1,14 @@
 import {
+  ClassInfo,
   Exam,
   ExamScheduleItem,
   ExamSeatAssignment,
   ExamSeatPlanConfig,
   ExamSeatRoom,
   Student,
+  Subject,
 } from '../types';
+import { filterExamRoutinesForStudent } from './academicClasses';
 import {
   isPublishedForStudents,
   isSeatPlanPublishedForStudents,
@@ -77,17 +80,19 @@ export function doesAssignmentBelongToStudent(
 
 /**
  * Returns only SuperAdmin-published exam routine items for the student's class,
- * sorted chronologically and grouped by exam.
+ * filtered by group/religion/optional subject, sorted chronologically and grouped by exam.
  */
 export function getPublishedExamRoutineGroupsForStudent(
   allExamRoutines: ExamScheduleItem[],
   allExams: Exam[],
-  student: Pick<Student, 'className'>
+  student: Pick<Student, 'className'> & Partial<Pick<Student, 'group' | 'religion' | 'optionalSubjectId'>>,
+  allSubjects?: Subject[],
+  academicClasses?: ClassInfo[]
 ): {
   flatItems: ExamScheduleItem[];
   groups: PublishedExamRoutineGroup[];
 } {
-  const flatItems = (allExamRoutines || [])
+  const classPublishedItems = (allExamRoutines || [])
     .filter(
       (er) =>
         er.className === student.className &&
@@ -98,6 +103,13 @@ export function getPublishedExamRoutineGroupsForStudent(
       if (dateCmp !== 0) return dateCmp;
       return (a.startTime || '').localeCompare(b.startTime || '');
     });
+
+  const flatItems = filterExamRoutinesForStudent(
+    classPublishedItems,
+    student,
+    allSubjects,
+    academicClasses
+  );
 
   const examMap = new Map((allExams || []).map((e) => [e.id, e]));
   const groupMap = new Map<string, PublishedExamRoutineGroup>();

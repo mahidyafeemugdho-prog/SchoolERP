@@ -1,4 +1,5 @@
-import { ClassInfo, ClassLevel, Staff, Student, Subject } from '../types';
+import { ClassInfo, ClassLevel, ExamScheduleItem, Staff, Student, Subject } from '../types';
+import { NormalizedReligion, normalizeStudentReligion } from './studentDemographics';
 
 export const DEFAULT_CLASS_LEVELS: ClassLevel[] = [
   'Nursery',
@@ -99,6 +100,135 @@ export function buildClassSequence(classes: ClassInfo[]): string[] {
   return getManagedClassNames(classes, { includeInactive: false });
 }
 
+export type CanonicalAcademicGroup =
+  | 'general'
+  | 'science'
+  | 'commerce'
+  | 'humanities'
+  | 'vocational'
+  | string;
+
+/**
+ * Normalizes stream/group names across NCTB aliases:
+ * - Business Studies / Commerce -> 'commerce'
+ * - Humanities / Arts -> 'humanities'
+ * - Science -> 'science'
+ * - Vocational -> 'vocational'
+ * - Empty / All / General / Compulsory -> 'general'
+ */
+export function normalizeAcademicGroup(group?: string | null): CanonicalAcademicGroup {
+  const g = (group || '').trim().toLowerCase();
+  if (
+    !g ||
+    g === 'all' ||
+    g === 'general' ||
+    g === 'compulsory' ||
+    g === 'সকল' ||
+    g === 'সাধারণ' ||
+    g === 'আবশ্যিক'
+  ) {
+    return 'general';
+  }
+  if (g.includes('science') || g.includes('বিজ্ঞান')) return 'science';
+  if (
+    g.includes('commerce') ||
+    g.includes('business') ||
+    g.includes('ব্যবসায়') ||
+    g.includes('ব্যবসায়') ||
+    g.includes('বাণিজ্য')
+  ) {
+    return 'commerce';
+  }
+  if (g.includes('humanities') || g.includes('arts') || g.includes('মানবিক')) {
+    return 'humanities';
+  }
+  if (
+    g.includes('vocational') ||
+    g.includes('technical') ||
+    g.includes('ভোকেশনাল') ||
+    g.includes('কারিগরি')
+  ) {
+    return 'vocational';
+  }
+  return g;
+}
+
+export function doesAcademicGroupMatch(
+  itemGroup?: string | null,
+  studentGroup?: string | null
+): boolean {
+  const normItem = normalizeAcademicGroup(itemGroup);
+  if (normItem === 'general') return true;
+  const normStudent = normalizeAcademicGroup(studentGroup || 'Science');
+  return normItem === normStudent;
+}
+
+export interface ReligionClassifiableItem {
+  code?: string;
+  subjectCode?: string;
+  nameEn?: string;
+  nameBn?: string;
+  subjectNameEn?: string;
+  subjectNameBn?: string;
+}
+
+const NCTB_ISLAM_SUBJECT_CODES = new Set(['111', '306', '406', '506', '069', '079', '089']);
+
+function detectExplicitSubjectReligion(item: ReligionClassifiableItem): NormalizedReligion | null {
+  const text = `${item.nameEn || item.subjectNameEn || ''} ${item.nameBn || item.subjectNameBn || ''}`.trim();
+  if (!text) return null;
+  if (/\b(hindu|hinduism|sanatan)\b|হিন্দু|সনাতন/i.test(text)) return 'hinduism';
+  if (/\b(buddhist|buddhism)\b|বৌদ্ধ/i.test(text)) return 'buddhism';
+  if (/\b(christian|christianity)\b|খ্রিস্ট|খ্রিষ্ট/i.test(text)) return 'christianity';
+  if (/\b(islam|islamic|muslim|islamiat|quran)\b|ইসলাম|মুসলিম|কুরআন/i.test(text)) return 'islam';
+  return null;
+}
+
+export function hasMultipleReligionSubjects(items: ReligionClassifiableItem[]): boolean {
+  if (!Array.isArray(items) || items.length === 0) return false;
+  const seen = new Set<NormalizedReligion>();
+  for (const item of items) {
+    const rel = detectExplicitSubjectReligion(item);
+    if (rel) {
+      if (rel === 'hinduism' || rel === 'buddhism' || rel === 'christianity') {
+        return true;
+      }
+      seen.add(rel);
+      if (seen.size > 1) return true;
+    }
+  }
+  return false;
+}
+
+export function classifySubjectReligion(
+  item: ReligionClassifiableItem,
+  hasMultiReligionSubjectsInClass: boolean
+): NormalizedReligion | null {
+  const explicit = detectExplicitSubjectReligion(item);
+  if (explicit) return explicit;
+
+  const text = `${item.nameEn || item.subjectNameEn || ''} ${item.nameBn || item.subjectNameBn || ''}`.trim();
+  const code = String(item.code || item.subjectCode || '').trim();
+  const isGenericReligionTitle = /\breligion\b|ধর্ম\s*ও\s*নৈতিক|ধর্ম/i.test(text);
+
+  if (isGenericReligionTitle && (NCTB_ISLAM_SUBJECT_CODES.has(code) || hasMultiReligionSubjectsInClass)) {
+    return 'islam';
+  }
+  return null;
+}
+
+export function isSubjectMatchingStudentReligion(
+  item: ReligionClassifiableItem,
+  studentReligion: string | undefined | null,
+  hasMultiReligionSubjectsInClass: boolean
+): boolean {
+  const subjectRel = classifySubjectReligion(item, hasMultiReligionSubjectsInClass);
+  if (!subjectRel) return true;
+  const cleanStudentRel = (studentReligion || '').trim();
+  const stdRel = normalizeStudentReligion(cleanStudentRel || 'Islam');
+  return subjectRel === stdRel;
+}
+
 /**
  * Determines whether a given subject acts as a student's 4th / Optional subject.
  * Explicit student-level assignment (`student.optionalSubjectId`) takes precedence
@@ -116,11 +246,35 @@ export function isStudentOptionalSubject(
 }
 
 /**
- * Returns subjects applicable to a student based on class, secondary group,
+ * Places optional/4th subject(s) at the very bottom of a student's marksheet subject list,
+ * preserving the original relative order of compulsory subjects and optional subjects.
+ */
+export function sortSubjectsWithOptionalLast(
+  student: Pick<Student, 'optionalSubjectId'> | null | undefined,
+  subjectsList: Subject[]
+): Subject[] {
+  if (!Array.isArray(subjectsList) || subjectsList.length <= 1) return subjectsList || [];
+  const compulsory: Subject[] = [];
+  const optional: Subject[] = [];
+  for (const sub of subjectsList) {
+    if (isStudentOptionalSubject(student, sub)) {
+      optional.push(sub);
+    } else {
+      compulsory.push(sub);
+    }
+  }
+  return [...compulsory, ...optional];
+}
+
+/**
+ * Returns subjects applicable to a student based on class, religion, secondary group,
  * and assigned optional/4th subject.
  */
 export function getSubjectsForStudentProfile(
-  student: Student,
+  student:
+    | (Pick<Student, 'className'> & Partial<Pick<Student, 'group' | 'religion' | 'optionalSubjectId'>>)
+    | null
+    | undefined,
   allClassSubjects: Subject[],
   academicClasses?: ClassInfo[]
 ): Subject[] {
@@ -128,22 +282,109 @@ export function getSubjectsForStudentProfile(
   const hasSecondaryGroups = academicClasses
     ? classHasGroups(student.className, academicClasses)
     : ['Class 9', 'Class 10'].includes(student.className);
-  if (!hasSecondaryGroups) {
-    return allClassSubjects;
-  }
-  const sGroup = (student.group || 'Science').toLowerCase();
   const chosenOptionalId = (student.optionalSubjectId || '').trim();
+  const hasMultiReligions = hasMultipleReligionSubjects(allClassSubjects);
 
   return allClassSubjects.filter((sub) => {
+    if (!isSubjectMatchingStudentReligion(sub, student.religion, hasMultiReligions)) {
+      return false;
+    }
+    if (!hasSecondaryGroups) {
+      return true;
+    }
     if (chosenOptionalId && sub.id === chosenOptionalId) return true;
     if (chosenOptionalId && sub.isOptional && sub.id !== chosenOptionalId) return false;
-    if (!sub.group || sub.group === 'General') return true;
-    const subGroup = sub.group.toLowerCase();
-    if (sGroup.includes('science') && subGroup.includes('science')) return true;
-    if ((sGroup.includes('commerce') || sGroup.includes('business')) && (subGroup.includes('commerce') || subGroup.includes('business'))) return true;
-    if ((sGroup.includes('humanities') || sGroup.includes('arts')) && (subGroup.includes('humanities') || subGroup.includes('arts'))) return true;
-    if (sGroup.includes('vocational') && subGroup.includes('vocational')) return true;
-    return subGroup === sGroup;
+    return doesAcademicGroupMatch(sub.group, student.group || 'Science');
+  });
+}
+
+function doesRoutineItemMatchCatalogSubject(item: ExamScheduleItem, sub: Subject): boolean {
+  const itemCode = (item.subjectCode || '').trim().toLowerCase();
+  const subCode = (sub.code || '').trim().toLowerCase();
+  const itemName = (item.subjectNameEn || '').trim().toLowerCase();
+  const subName = (sub.nameEn || '').trim().toLowerCase();
+  const codeMatch = Boolean(itemCode && subCode && itemCode === subCode);
+  const nameMatch = Boolean(itemName && subName && itemName === subName);
+  if (codeMatch && nameMatch) return true;
+  if (codeMatch && item.group && sub.group) {
+    return normalizeAcademicGroup(item.group) === normalizeAcademicGroup(sub.group);
+  }
+  if (codeMatch && !item.group) return true;
+  if (nameMatch && !itemCode) return true;
+  return false;
+}
+
+/**
+ * Filters exam routine items strictly for an individual student (Admit Card / Student Portal):
+ * - Matches student's secondary stream/group (Science / Business Studies-Commerce / Humanities-Arts / Vocational)
+ * - Filters religion subjects to match student.religion (Islam, Hindu, Buddhist, Christian)
+ * - Respects student.optionalSubjectId (includes chosen 4th subject, excludes other isOptional subjects)
+ */
+export function filterExamRoutinesForStudent(
+  routines: ExamScheduleItem[],
+  student:
+    | (Pick<Student, 'className'> & Partial<Pick<Student, 'group' | 'religion' | 'optionalSubjectId'>>)
+    | null
+    | undefined,
+  allSubjects: Subject[] = [],
+  academicClasses?: ClassInfo[]
+): ExamScheduleItem[] {
+  if (!Array.isArray(routines) || routines.length === 0 || !student) {
+    return routines || [];
+  }
+
+  const classScopedSubjects = (allSubjects || []).filter(
+    (s) => !s.className || s.className === student.className
+  );
+  const hasSecondaryGroups = academicClasses
+    ? classHasGroups(student.className, academicClasses)
+    : ['Class 9', 'Class 10'].includes(student.className);
+  const hasMultiReligions =
+    hasMultipleReligionSubjects(routines) || hasMultipleReligionSubjects(classScopedSubjects);
+
+  const chosenOptionalId = (student.optionalSubjectId || '').trim();
+  const chosenOptionalSub = chosenOptionalId
+    ? classScopedSubjects.find((s) => s.id === chosenOptionalId)
+    : undefined;
+
+  return routines.filter((item) => {
+    // 1. Religion filter applies across all classes (Class 3-10, etc.)
+    if (!isSubjectMatchingStudentReligion(item, student.religion, hasMultiReligions)) {
+      return false;
+    }
+
+    if (!hasSecondaryGroups) {
+      return true;
+    }
+
+    const matchingCatalogSubs = classScopedSubjects.filter((s) =>
+      doesRoutineItemMatchCatalogSubject(item, s)
+    );
+
+    // 2. Explicit 4th/optional subject handling
+    if (chosenOptionalId && chosenOptionalSub) {
+      if (doesRoutineItemMatchCatalogSubject(item, chosenOptionalSub)) {
+        return true;
+      }
+      if (matchingCatalogSubs.some((s) => s.isOptional)) {
+        return false;
+      }
+    }
+
+    // 3. Group / stream matching (prefer explicit item.group when non-general)
+    const itemGroupNorm = normalizeAcademicGroup(item.group);
+    if (itemGroupNorm !== 'general') {
+      return doesAcademicGroupMatch(item.group, student.group || 'Science');
+    }
+
+    // Fallback: if routine item had empty group, check catalog subject metadata
+    if (matchingCatalogSubs.length > 0) {
+      return matchingCatalogSubs.some((s) =>
+        doesAcademicGroupMatch(s.group, student.group || 'Science')
+      );
+    }
+
+    return true;
   });
 }
 

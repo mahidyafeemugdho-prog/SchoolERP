@@ -436,7 +436,7 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
           </div>
           <div>
             <span className="text-[9px] text-slate-500 uppercase block font-semibold">Group / Dept:</span>
-            {['Class 9', 'Class 10'].includes(student.className) ? (
+            {['Class 9', 'Class 10'].includes(student.className) || (student.group && student.group !== 'General') ? (
               <span className="inline-block px-1.5 py-0.2 bg-amber-400 text-slate-950 font-black text-[10px] rounded uppercase border border-amber-500 print:border-black print:bg-transparent">
                 {formatGroupName(student.group || 'Science', language)}
               </span>
@@ -478,7 +478,11 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
       <div className={isHalfA4 ? 'my-1' : isHighSubjectCount ? 'my-1.5' : 'my-2'}>
         <div className="flex items-center justify-between mb-1">
           <h3 className={`font-extrabold text-slate-900 uppercase tracking-wider ${isHalfA4 ? 'text-[10px]' : 'text-xs'}`}>
-            Routine for {student.className} {['Class 9', 'Class 10'].includes(student.className) ? `(${student.group || 'Science'})` : ''} (পরীক্ষার সময়সূচি)
+            Routine for {student.className}{' '}
+            {['Class 9', 'Class 10'].includes(student.className) || (student.group && student.group !== 'General')
+              ? `(${formatGroupName(student.group || 'Science', 'en')})`
+              : ''}{' '}
+            (পরীক্ষার সময়সূচি)
           </h3>
           <span className="text-[9px] font-semibold text-slate-500">
             {routines.length} Subject(s) Scheduled

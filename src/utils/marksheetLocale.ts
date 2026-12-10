@@ -1,7 +1,7 @@
 import { Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../types';
 import { SingleExamMeritResult, formatBnOrdinal, formatEnOrdinal } from './examMeritHelper';
 import { calculateExamResultFromSubjects } from './grading';
-import { isStudentOptionalSubject } from './academicClasses';
+import { isStudentOptionalSubject, sortSubjectsWithOptionalLast } from './academicClasses';
 import { getMarksheetRowBreakdown } from './marksheetBreakdown';
 import { buildClassTeacherSignatureHtml, buildPrincipalSignatureHtml } from './signatureHelper';
 import { toEnNumber } from './i18n';
@@ -346,7 +346,10 @@ export function buildMarksheetsPrintableHtml({
 
   const sheetsHtml = studentsToRender
     .map((std, index) => {
-      const studentSubjects = getSubjectsForStudent(std, classSubjects);
+      const studentSubjects = sortSubjectsWithOptionalLast(
+        std,
+        getSubjectsForStudent(std, classSubjects)
+      );
       const enteredEntries = studentSubjects
         .map((sub) => ({ sub, mark: getStudentMarkForSubject(std.id, sub.id) }))
         .filter((item): item is { sub: Subject; mark: MarksEntry } => Boolean(item.mark));

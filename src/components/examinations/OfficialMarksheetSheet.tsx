@@ -4,7 +4,7 @@ import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../../types';
 import { SingleExamMeritResult } from '../../utils/examMeritHelper';
 import { calculateExamResultFromSubjects } from '../../utils/grading';
-import { isStudentOptionalSubject } from '../../utils/academicClasses';
+import { isStudentOptionalSubject, sortSubjectsWithOptionalLast } from '../../utils/academicClasses';
 import { getMarksheetRowBreakdown } from '../../utils/marksheetBreakdown';
 import {
   MarksheetLanguageMode,
@@ -45,7 +45,10 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
   isBulkPage = false,
 }) => {
   const texts = getMarksheetTexts(langMode, exam, school.currentSession || '2026');
-  const studentSubjects = getSubjectsForStudent(student, classSubjects);
+  const studentSubjects = sortSubjectsWithOptionalLast(
+    student,
+    getSubjectsForStudent(student, classSubjects)
+  );
   const enteredSubjectEntries = studentSubjects
     .map((sub) => ({ sub, mark: getStudentMarkForSubject(student.id, sub.id) }))
     .filter((item): item is { sub: Subject; mark: MarksEntry } => Boolean(item.mark));

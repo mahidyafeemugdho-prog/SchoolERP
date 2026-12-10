@@ -774,21 +774,39 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
   // Student's marks in selected published exam only (also excludes unpublished draft/pending/rejected marks)
   const studentMarks: MarksEntry[] = useMemo(() => {
     if (!currentExam || !currentExam.isPublished) return [];
-    return allMarks.filter(
+    const raw = allMarks.filter(
       (m) =>
         (m.studentId === student.id || m.studentId === student.studentId) &&
         (m.examId === currentExam.id || m.examId === currentExam.term) &&
         isPublishedForStudents(m.approvalStatus)
     );
-  }, [allMarks, currentExam, student]);
+    const compulsory: MarksEntry[] = [];
+    const optional: MarksEntry[] = [];
+    for (const m of raw) {
+      const matchedSub = findSubjectForMark(allSubjects, m, student.className);
+      if (isStudentOptionalSubject(student, matchedSub)) {
+        optional.push(m);
+      } else {
+        compulsory.push(m);
+      }
+    }
+    return [...compulsory, ...optional];
+  }, [allMarks, currentExam, student, allSubjects]);
 
   // Published Exam Routines & Strictly Personal Seat Plans for Active Student
   const {
     flatItems: studentPublishedExamRoutines,
     groups: studentPublishedExamRoutineGroups,
   } = useMemo(
-    () => getPublishedExamRoutineGroupsForStudent(allExamRoutines, allExams, student),
-    [allExamRoutines, allExams, student]
+    () =>
+      getPublishedExamRoutineGroupsForStudent(
+        allExamRoutines,
+        allExams,
+        student,
+        allSubjects,
+        StorageService.getClasses()
+      ),
+    [allExamRoutines, allExams, student, allSubjects]
   );
 
   const studentPublishedSeatPlans = useMemo(
@@ -3038,10 +3056,16 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                       studentMarks.map((m) => {
                         const matchedSub = findSubjectForMark(allSubjects, m, student.className);
                         const breakdown = getMarksheetRowBreakdown(m, matchedSub);
+                        const isOpt = isStudentOptionalSubject(student, matchedSub);
                         return (
                           <tr key={m.id} className="hover:bg-slate-50">
                             <td className="py-2.5 px-3 font-bold text-slate-900">
-                              {matchedSub?.nameBn || m.subjectName}
+                              <span>{matchedSub?.nameBn || m.subjectName}</span>
+                              {isOpt && (
+                                <span className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold">
+                                  ৪র্থ বিষয়
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-2.5 text-center text-slate-700">
                               {breakdown.hasWritten ? toBnNumber(breakdown.written) : '—'}
