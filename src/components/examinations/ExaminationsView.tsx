@@ -13,7 +13,11 @@ import {
 import { Exam, MarksEntry, Student, Subject, ExamScheduleItem, ClassLevel, ClassInfo } from '../../types';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
-import { compareStudentsByRoll } from '../../utils/studentSort';
+import {
+  compareStudentsByClassAndRoll,
+  compareStudentsByRoll,
+  normalizeSectionCode,
+} from '../../utils/studentSort';
 import {
   getManagedClassList,
   getManagedClassNames,
@@ -275,6 +279,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
   const [marksheetBulkMode, setMarksheetBulkMode] = useState<boolean>(false);
   const [marksheetLangMode, setMarksheetLangMode] = useState<MarksheetLanguageMode>('bilingual');
   const [reportCardSectionFilter, setReportCardSectionFilter] = useState<string>('all');
+  const [marksSectionFilter, setMarksSectionFilter] = useState<string>('all');
   const [marksheetPrintNotice, setMarksheetPrintNotice] = useState<string | null>(null);
   const [showTranscriptSigEditor, setShowTranscriptSigEditor] = useState<boolean>(false);
   const [transcriptClassTeacherNameDraft, setTranscriptClassTeacherNameDraft] = useState<string>('');
@@ -520,24 +525,26 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     }
     return students
       .filter((s) => s.className === selectedClass && s.status === 'active')
-      .sort(compareStudentsByRoll);
+      .sort(compareStudentsByClassAndRoll);
   }, [students, selectedClass, activeRole, authenticatedStudent]);
 
   const reportCardSectionOptions = React.useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(getSectionsForClass(selectedClass, academicClasses));
     classStudents.forEach((s) => {
-      if (s.section) set.add(s.section);
+      if (s.section) set.add(normalizeSectionCode(s.section));
     });
-    return Array.from(set).sort();
-  }, [classStudents]);
+    return Array.from(set).filter(Boolean).sort();
+  }, [classStudents, selectedClass, academicClasses]);
 
   React.useEffect(() => {
     setReportCardSectionFilter('all');
+    setMarksSectionFilter('all');
   }, [selectedClass]);
 
   const filteredReportCardStudents = React.useMemo(() => {
     if (reportCardSectionFilter === 'all') return classStudents;
-    return classStudents.filter((s) => s.section === reportCardSectionFilter);
+    const targetSec = normalizeSectionCode(reportCardSectionFilter);
+    return classStudents.filter((s) => normalizeSectionCode(s.section) === targetSec);
   }, [classStudents, reportCardSectionFilter]);
 
   // Subjects for selected class
@@ -2481,8 +2488,25 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               </div>
             </div>
 
-            {/* Save & Edit Actions */}
+            {/* Save, Section Filter & Edit Actions */}
             <div className="flex flex-wrap items-center gap-2">
+              {reportCardSectionOptions.length > 0 && (
+                <select
+                  value={marksSectionFilter}
+                  onChange={(e) => setMarksSectionFilter(e.target.value)}
+                  className="px-2.5 py-1.5 border border-slate-200 rounded-xl bg-white text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  aria-label={language === 'bn' ? 'শাখা নির্বাচন করুন' : 'Select Section'}
+                >
+                  <option value="all">
+                    {language === 'bn' ? 'সকল শাখা (All Sections)' : 'All Sections'}
+                  </option>
+                  {reportCardSectionOptions.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {language === 'bn' ? `শাখা ${sec} (Sec ${sec})` : `Section ${sec}`}
+                    </option>
+                  ))}
+                </select>
+              )}
               {marksSaveStatus === 'saved' && (
                 <div className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl font-bold text-xs animate-in fade-in">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -2725,6 +2749,12 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             const isSpecificGroup = Boolean(isNineOrTen && subjectGroup && subjectGroup !== 'General');
 
             const marksStudents = classStudents.filter((std) => {
+              if (
+                marksSectionFilter !== 'all' &&
+                normalizeSectionCode(std.section) !== normalizeSectionCode(marksSectionFilter)
+              ) {
+                return false;
+              }
               if (!isSpecificGroup) return true;
               const sGroup = (std.group || '').toLowerCase();
               const subG = (subjectGroup || '').toLowerCase();
@@ -2788,7 +2818,12 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                           return (
                             <tr key={std.id} className="hover:bg-slate-50/60 transition-colors">
                               <td className="py-3 px-4 font-bold text-slate-700">
-                                {toBnNumber(std.roll)}
+                                <div className="flex items-center space-x-1.5">
+                                  <span>{toBnNumber(std.roll)}</span>
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold">
+                                    {normalizeSectionCode(std.section)}
+                                  </span>
+                                </div>
                               </td>
                               <td className="py-3 px-4">
                                 <div className="font-semibold text-slate-900">{std.nameEn}</div>
@@ -5219,11 +5254,11 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             ? filteredReportCardStudents
             : students
                 .filter((s) => s.className === transcriptStudent.className && s.status === 'active')
-                .sort(compareStudentsByRoll);
+                .sort(compareStudentsByClassAndRoll);
 
         const targetClassStudentsAll = students
           .filter((s) => s.className === transcriptStudent.className && s.status === 'active')
-          .sort(compareStudentsByRoll);
+          .sort(compareStudentsByClassAndRoll);
 
         const targetClassSubjects = subjects.filter((s) => s.className === transcriptStudent.className);
 

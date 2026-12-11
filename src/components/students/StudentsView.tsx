@@ -8,13 +8,19 @@ import {
   formatClassOptionLabel,
   getManagedClassList,
   getManagedClassNames,
+  getSectionsForClass,
   resolveEffectiveStudentGroup,
   sanitizeStudentGroupForClass,
 } from '../../utils/academicClasses';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName, toEnNumber } from '../../utils/i18n';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
-import { compareStudentsByClassAndRoll } from '../../utils/studentSort';
+import {
+  compareStudentsByClassAndRoll,
+  getNextAvailableRollForSection,
+  isDuplicateRollInSection,
+  normalizeSectionCode,
+} from '../../utils/studentSort';
 import { exportStudentsAdmissionExcel } from '../../utils/studentExcelExport';
 import {
   computeStudentDemographics,
@@ -31,6 +37,11 @@ import { buildPrincipalSignatureHtml } from '../../utils/signatureHelper';
 import { escapeHtml, sanitizeSafeMediaUrl } from '../../utils/htmlSanitizer';
 import { printStudentAdmissionForm } from '../../utils/admissionPrintHelper';
 import { isNewAdmissionStudent } from '../../utils/classFeePresets';
+import {
+  normalizeStudentAddressesForSave,
+  resolveStudentPermanentAddress,
+  resolveStudentPresentAddress,
+} from '../../utils/studentAddressHelper';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import {
   Search,
@@ -519,7 +530,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
   const [formError, setFormError] = useState<string>('');
   const [formSuccess, setFormSuccess] = useState<string>('');
+  const [sameAsPresentAddress, setSameAsPresentAddress] = useState<boolean>(true);
   const [showPhotoCamera, setShowPhotoCamera] = useState<boolean>(false);
+  const lastAutoRollRef = useRef<string>('');
   const canEdit = activeRole === 'super_admin' || activeRole === 'admin' || activeRole === 'receptionist' || activeRole === 'master_admin';
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -792,8 +805,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const defaultClass = (managedClassNames.includes('Class 10')
       ? 'Class 10'
       : managedClassNames[0] || 'Class 10') as ClassLevel;
+    const defaultSection = getSectionsForClass(defaultClass, academicClasses)[0] || 'A';
     const autoId = StorageService.generateNextStudentId(curSession, activeSchoolCode);
-    const nextRoll = String(students.filter((s) => s.className === defaultClass).length + 1).padStart(2, '0');
+    const nextRoll = getNextAvailableRollForSection(students, {
+      className: defaultClass,
+      section: defaultSection,
+      session: curSession,
+      status: 'active',
+    });
+    lastAutoRollRef.current = nextRoll;
     setStudentEntryMode('new');
     setFormData({
       studentId: autoId,
@@ -806,7 +826,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       bloodGroup: 'Unknown',
       religion: 'Islam',
       className: defaultClass,
-      section: 'A',
+      section: defaultSection,
       shift: 'Day',
       group: classHasGroups(defaultClass, academicClasses) ? 'Science' : undefined,
       roll: nextRoll,
@@ -820,11 +840,12 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       guardianName: '',
       guardianPhone: '',
       guardianRelation: 'Father',
-      presentAddress: 'Mirpur, Dhaka',
-      permanentAddress: 'Mirpur, Dhaka',
+      presentAddress: '',
+      permanentAddress: '',
       status: 'active',
       admissionType: 'new',
     });
+    setSameAsPresentAddress(true);
     printAdmissionAfterSaveRef.current = false;
     setFormError('');
     setFormSuccess('');
@@ -837,7 +858,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const defaultClass = (managedClassNames.includes('Class 10')
       ? 'Class 10'
       : managedClassNames[0] || 'Class 10') as ClassLevel;
+    const defaultSection = getSectionsForClass(defaultClass, academicClasses)[0] || 'A';
     const autoId = StorageService.generateNextStudentId(prevSession, activeSchoolCode);
+    const nextRoll = getNextAvailableRollForSection(students, {
+      className: defaultClass,
+      section: defaultSection,
+      session: prevSession,
+      status: 'active',
+    });
+    lastAutoRollRef.current = nextRoll;
     setStudentEntryMode('old');
     setFormData({
       studentId: autoId,
@@ -850,10 +879,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       bloodGroup: 'Unknown',
       religion: 'Islam',
       className: defaultClass,
-      section: 'A',
+      section: defaultSection,
       shift: 'Day',
       group: classHasGroups(defaultClass, academicClasses) ? 'Science' : undefined,
-      roll: '',
+      roll: nextRoll,
       session: prevSession,
       admissionDate: `${prevSession}-01-10`,
       fatherNameEn: '',
@@ -864,11 +893,12 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       guardianName: '',
       guardianPhone: '',
       guardianRelation: 'Father',
-      presentAddress: school.addressEn || school.addressBn || 'Mirpur, Dhaka',
-      permanentAddress: school.addressEn || school.addressBn || 'Mirpur, Dhaka',
+      presentAddress: '',
+      permanentAddress: '',
       status: 'active',
       admissionType: 'old',
     });
+    setSameAsPresentAddress(true);
     printAdmissionAfterSaveRef.current = false;
     setFormError('');
     setFormSuccess('');
@@ -883,24 +913,24 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     }
 
     const targetSession = (formData.session || school.currentSession || '2026').trim();
+    const targetSection = normalizeSectionCode(formData.section);
     const targetStatus = formData.status || 'active';
 
     // Duplicate check for Roll within the same class, section, session, and status
-    const isDuplicate = students.some(
-      (s) =>
-        s.id !== formData.id &&
-        s.className === formData.className &&
-        s.section === formData.section &&
-        s.roll === formData.roll &&
-        (s.session || school.currentSession || '2026').trim() === targetSession &&
-        (s.status || 'active') === targetStatus
-    );
+    const isDuplicate = isDuplicateRollInSection(students, {
+      className: formData.className,
+      section: targetSection,
+      roll: formData.roll,
+      session: targetSession,
+      status: targetStatus,
+      excludeStudentId: formData.id,
+    });
 
     if (isDuplicate) {
       setFormError(
         language === 'bn'
-          ? `${targetSession} শিক্ষাবর্ষে এই শ্রেণির শাখা ${formData.section}-এ রোল ${formData.roll} ইতোমধ্যে বিদ্যমান!`
-          : `Roll No ${formData.roll} already exists in ${formData.className} Section ${formData.section} (${targetSession})!`
+          ? `${targetSession} শিক্ষাবর্ষে ${formData.className} শ্রেণির শাখা ${targetSection}-এ রোল ${formData.roll} ইতোমধ্যে বিদ্যমান!`
+          : `Roll No ${formData.roll} already exists in ${formData.className} Section ${targetSection} (${targetSession})!`
       );
       return;
     }
@@ -908,11 +938,20 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const resolvedAdmissionDate =
       (formData.admissionDate || '').trim() || new Date().toISOString().split('T')[0];
 
+    const normalizedAddresses = normalizeStudentAddressesForSave({
+      presentAddress: formData.presentAddress,
+      permanentAddress: formData.permanentAddress,
+      sameAsPresent: sameAsPresentAddress,
+    });
+
     if (formData.id) {
       // Update
       const updated: Student = sanitizeStudentGroupForClass(
         {
           ...(formData as Student),
+          section: targetSection,
+          presentAddress: normalizedAddresses.presentAddress,
+          permanentAddress: normalizedAddresses.permanentAddress,
           session: targetSession,
           status: targetStatus,
           admissionType: studentEntryMode,
@@ -946,6 +985,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
           id: `std_${Date.now()}`,
           studentId: autoId,
           admissionNo: autoId,
+          section: targetSection,
+          presentAddress: normalizedAddresses.presentAddress,
+          permanentAddress: normalizedAddresses.permanentAddress,
           session: curSes,
           status: targetStatus,
           admissionType: studentEntryMode,
@@ -1599,10 +1641,22 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
               onChange={(e) => setSelectedSection(e.target.value)}
               className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
             >
-              <option value="all">{language === 'bn' ? 'সকল শাখা (A, B, C)' : 'All Sections'}</option>
-              <option value="A">Section A</option>
-              <option value="B">Section B</option>
-              <option value="C">Section C</option>
+              <option value="all">{language === 'bn' ? 'সকল শাখা (All Sections)' : 'All Sections'}</option>
+              {Array.from(
+                new Set([
+                  ...(selectedClass !== 'all'
+                    ? getSectionsForClass(selectedClass, academicClasses)
+                    : academicClasses.flatMap((c) => c.sections || [])),
+                  'A',
+                  'B',
+                  'C',
+                  ...students.map((st) => normalizeSectionCode(st.section)),
+                ])
+              ).map((sec) => (
+                <option key={sec} value={sec}>
+                  {language === 'bn' ? `শাখা ${sec} (Section ${sec})` : `Section ${sec}`}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -1888,11 +1942,18 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                               )
                                 ? 'new'
                                 : 'old';
+                              const resolvedPresent = (s.presentAddress || '').trim();
+                              const resolvedPermanent = resolveStudentPermanentAddress(s, school, '');
                               setStudentEntryMode(resolvedMode);
+                              setSameAsPresentAddress(
+                                !resolvedPermanent || resolvedPermanent === resolvedPresent
+                              );
                               setFormData(
                                 sanitizeStudentGroupForClass(
                                   {
                                     ...s,
+                                    presentAddress: resolvedPresent,
+                                    permanentAddress: resolvedPermanent || resolvedPresent,
                                     admissionType: resolvedMode,
                                     admissionDate: s.admissionDate || new Date().toISOString().split('T')[0],
                                   },
@@ -2429,9 +2490,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                         const regeneratedId = !prev.id
                           ? StorageService.generateNextStudentId(nextSession, activeSchoolCode)
                           : prev.studentId;
+                        let nextRollVal = prev.roll;
+                        if (!prev.id && (!prev.roll || prev.roll === lastAutoRollRef.current)) {
+                          const computedRoll = getNextAvailableRollForSection(students, {
+                            className: prev.className || managedClassNames[0] || 'Class 10',
+                            section: prev.section || 'A',
+                            session: nextSession,
+                            status: prev.status || 'active',
+                          });
+                          lastAutoRollRef.current = computedRoll;
+                          nextRollVal = computedRoll;
+                        }
                         return {
                           ...prev,
                           session: nextSession,
+                          roll: nextRollVal,
                           ...(!prev.id
                             ? {
                                 studentId: regeneratedId,
@@ -2470,16 +2543,38 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     onChange={(e) => {
                       const nextClass = e.target.value as ClassLevel;
                       const nextHasGroups = classHasGroups(nextClass, academicClasses);
-                      setFormData((prev) => ({
-                        ...prev,
-                        className: nextClass,
-                        group: nextHasGroups
-                          ? prev.group && prev.group !== 'General'
-                            ? prev.group
-                            : 'Science'
-                          : undefined,
-                        optionalSubjectId: nextHasGroups ? prev.optionalSubjectId : undefined,
-                      }));
+                      const nextClassSections = Array.from(
+                        new Set([...getSectionsForClass(nextClass, academicClasses), 'A', 'B', 'C'])
+                      );
+                      setFormData((prev) => {
+                        const targetSec =
+                          prev.section && nextClassSections.includes(prev.section)
+                            ? prev.section
+                            : nextClassSections[0] || 'A';
+                        let nextRollVal = prev.roll;
+                        if (!prev.id && (!prev.roll || prev.roll === lastAutoRollRef.current)) {
+                          const computedRoll = getNextAvailableRollForSection(students, {
+                            className: nextClass,
+                            section: targetSec,
+                            session: prev.session || school.currentSession || '2026',
+                            status: prev.status || 'active',
+                          });
+                          lastAutoRollRef.current = computedRoll;
+                          nextRollVal = computedRoll;
+                        }
+                        return {
+                          ...prev,
+                          className: nextClass,
+                          section: targetSec,
+                          roll: nextRollVal,
+                          group: nextHasGroups
+                            ? prev.group && prev.group !== 'General'
+                              ? prev.group
+                              : 'Science'
+                            : undefined,
+                          optionalSubjectId: nextHasGroups ? prev.optionalSubjectId : undefined,
+                        };
+                      });
                     }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   >
@@ -2490,15 +2585,48 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Section *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Section (শাখা) *</label>
                   <select
                     value={formData.section || 'A'}
-                    onChange={(e) => setFormData({ ...formData, section: e.target.value })}
+                    onChange={(e) => {
+                      const nextSec = e.target.value;
+                      setFormData((prev) => {
+                        let nextRollVal = prev.roll;
+                        if (!prev.id && (!prev.roll || prev.roll === lastAutoRollRef.current)) {
+                          const computedRoll = getNextAvailableRollForSection(students, {
+                            className: prev.className || managedClassNames[0] || 'Class 10',
+                            section: nextSec,
+                            session: prev.session || school.currentSession || '2026',
+                            status: prev.status || 'active',
+                          });
+                          lastAutoRollRef.current = computedRoll;
+                          nextRollVal = computedRoll;
+                        }
+                        return {
+                          ...prev,
+                          section: nextSec,
+                          roll: nextRollVal,
+                        };
+                      });
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   >
-                    <option value="A">Section A</option>
-                    <option value="B">Section B</option>
-                    <option value="C">Section C</option>
+                    {Array.from(
+                      new Set([
+                        ...getSectionsForClass(
+                          formData.className || managedClassNames[0] || 'Class 10',
+                          academicClasses
+                        ),
+                        'A',
+                        'B',
+                        'C',
+                        ...(formData.section ? [formData.section] : []),
+                      ])
+                    ).map((sec) => (
+                      <option key={sec} value={sec}>
+                        {language === 'bn' ? `শাখা ${sec} (Section ${sec})` : `Section ${sec}`}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -2521,9 +2649,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     required
                     value={formData.roll || ''}
                     onChange={(e) => setFormData({ ...formData, roll: toEnNumber(e.target.value) })}
-                    placeholder="e.g. 05"
+                    placeholder="e.g. 01"
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
+                  {!formData.id && (
+                    <p className="text-[10px] text-blue-700 mt-0.5 font-medium">
+                      {language === 'bn'
+                        ? `শাখা ${formData.section || 'A'}-এর রোল`
+                        : `Roll for Section ${formData.section || 'A'}`}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2644,13 +2779,59 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block font-semibold text-slate-700 mb-1">Present Address (বর্তমান ঠিকানা)</label>
                   <input
                     type="text"
                     value={formData.presentAddress || ''}
-                    onChange={(e) => setFormData({ ...formData, presentAddress: e.target.value })}
-                    placeholder="House, Road, Block, Area, City"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        presentAddress: val,
+                        ...(sameAsPresentAddress ? { permanentAddress: val } : {}),
+                      }));
+                    }}
+                    placeholder="গ্রাম/বাসা, সড়ক, উপজেলা, জেলা"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-semibold text-slate-700">Permanent Address (স্থায়ী ঠিকানা)</label>
+                    <label className="inline-flex items-center gap-1 text-[11px] text-blue-700 font-semibold cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={sameAsPresentAddress}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSameAsPresentAddress(checked);
+                          if (checked) {
+                            setFormData((prev) => ({
+                              ...prev,
+                              permanentAddress: prev.presentAddress || '',
+                            }));
+                          }
+                        }}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>{language === 'bn' ? 'বর্তমান ঠিকানার সাথে একই' : 'Same as Present'}</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    value={
+                      sameAsPresentAddress
+                        ? formData.presentAddress || ''
+                        : formData.permanentAddress || ''
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (sameAsPresentAddress) setSameAsPresentAddress(false);
+                      setFormData((prev) => ({ ...prev, permanentAddress: val }));
+                    }}
+                    placeholder="গ্রাম/বাসা, সড়ক, উপজেলা, জেলা (আইডি কার্ডে প্রদর্শিত হবে)"
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
@@ -2987,9 +3168,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                   <p className="font-semibold text-slate-900">{selectedStudent.guardianName} ({selectedStudent.guardianPhone})</p>
                 </div>
 
-                <div>
-                  <span className="text-slate-400">Address:</span>
-                  <p className="text-slate-700">{selectedStudent.presentAddress || 'Mirpur, Dhaka'}</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-slate-400">Present Address (বর্তমান ঠিকানা):</span>
+                    <p className="text-slate-700 font-medium">
+                      {resolveStudentPresentAddress(selectedStudent, school, '—')}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Permanent Address (স্থায়ী ঠিকানা):</span>
+                    <p className="text-slate-700 font-medium">
+                      {resolveStudentPermanentAddress(selectedStudent, school, '—')}
+                    </p>
+                  </div>
                 </div>
               </div>
             )}

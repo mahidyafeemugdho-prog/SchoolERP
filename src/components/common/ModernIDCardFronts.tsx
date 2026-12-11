@@ -11,6 +11,7 @@ import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { SchoolProfile, Staff, Student } from '../../types';
 import { StorageService } from '../../services/storage';
 import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
+import { resolveStudentPermanentAddress } from '../../utils/studentAddressHelper';
 import { isValidSignatureSrc } from './PrincipalSignatureDisplay';
 
 export type IDCardTheme =
@@ -818,8 +819,7 @@ export const ModernStudentIDCardBack: React.FC<ModernStudentIDCardBackProps> = (
   const expiryDate = resolveExpiryDate(student.session || school.currentSession);
   const emergencyNo =
     student.fatherPhone || student.motherPhone || student.guardianPhone || school.phone || 'N/A';
-  const permanentAddr =
-    student.permanentAddress || student.presentAddress || school.addressEn || 'Bangladesh';
+  const permanentAddr = resolveStudentPermanentAddress(student, school, 'Bangladesh');
   const schoolAddr = school.addressEn || school.addressBn || 'Dhaka, Bangladesh';
 
   return (

@@ -89,6 +89,19 @@ export function compareStudentsByRoll(a: SortableStudentLike, b: SortableStudent
   });
 }
 
+export function normalizeSectionCode(section?: string | null): string {
+  return String(section || 'A').trim().toUpperCase() || 'A';
+}
+
+export function normalizeRollComparisonKey(roll?: string | number | null): string {
+  const normalized = normalizeRollDigits(roll).trim();
+  if (!normalized) return '';
+  if (/^\d+$/.test(normalized)) {
+    return String(parseInt(normalized, 10));
+  }
+  return normalized.toLowerCase();
+}
+
 export function compareStudentsByClassAndRoll(
   a: SortableStudentLike,
   b: SortableStudentLike
@@ -105,13 +118,15 @@ export function compareStudentsByClassAndRoll(
     if (clsNameDiff !== 0) return clsNameDiff;
   }
 
+  const secDiff = normalizeSectionCode(a.section).localeCompare(
+    normalizeSectionCode(b.section),
+    undefined,
+    { numeric: true, sensitivity: 'base' }
+  );
+  if (secDiff !== 0) return secDiff;
+
   const rollDiff = compareRolls(a.roll, b.roll);
   if (rollDiff !== 0) return rollDiff;
-
-  const secDiff = String(a.section || '').localeCompare(String(b.section || ''), undefined, {
-    sensitivity: 'base',
-  });
-  if (secDiff !== 0) return secDiff;
 
   return String(a.nameEn || '').localeCompare(String(b.nameEn || ''), undefined, {
     sensitivity: 'base',
@@ -124,4 +139,81 @@ export function sortStudentsByRoll<T extends SortableStudentLike>(list: T[]): T[
 
 export function sortStudentsByClassAndRoll<T extends SortableStudentLike>(list: T[]): T[] {
   return [...list].sort(compareStudentsByClassAndRoll);
+}
+
+export interface SectionRollScopeParams {
+  className?: string | null;
+  section?: string | null;
+  session?: string | null;
+  status?: Student['status'];
+  padLength?: number;
+}
+
+export function getNextAvailableRollForSection(
+  students: Array<Partial<Pick<Student, 'className' | 'section' | 'session' | 'status' | 'roll'>>>,
+  {
+    className,
+    section = 'A',
+    session,
+    status = 'active',
+    padLength = 2,
+  }: SectionRollScopeParams
+): string {
+  const targetCls = String(className || '').trim().toLowerCase();
+  const targetSec = normalizeSectionCode(section);
+  const targetSession = String(session || '').trim();
+  const targetStatus = status || 'active';
+
+  const matching = (students || []).filter((s) => {
+    if (String(s.className || '').trim().toLowerCase() !== targetCls) return false;
+    if (normalizeSectionCode(s.section) !== targetSec) return false;
+    if ((s.status || 'active') !== targetStatus) return false;
+    if (targetSession && String(s.session || '').trim() !== targetSession) return false;
+    return true;
+  });
+
+  let maxNumericRoll = 0;
+  for (const s of matching) {
+    const parsed = parseRollNumber(s.roll);
+    if (parsed !== Number.MAX_SAFE_INTEGER && parsed > 0 && parsed > maxNumericRoll) {
+      maxNumericRoll = parsed;
+    }
+  }
+
+  const nextNum = Math.max(matching.length, maxNumericRoll) + 1;
+  return String(nextNum).padStart(padLength, '0');
+}
+
+export interface DuplicateRollCheckParams extends SectionRollScopeParams {
+  roll?: string | number | null;
+  excludeStudentId?: string;
+}
+
+export function isDuplicateRollInSection(
+  students: Array<Partial<Pick<Student, 'id' | 'className' | 'section' | 'session' | 'status' | 'roll'>>>,
+  {
+    className,
+    section = 'A',
+    roll,
+    session,
+    status = 'active',
+    excludeStudentId,
+  }: DuplicateRollCheckParams
+): boolean {
+  const targetRollKey = normalizeRollComparisonKey(roll);
+  if (!targetRollKey) return false;
+
+  const targetCls = String(className || '').trim().toLowerCase();
+  const targetSec = normalizeSectionCode(section);
+  const targetSession = String(session || '').trim();
+  const targetStatus = status || 'active';
+
+  return (students || []).some((s) => {
+    if (excludeStudentId && s.id === excludeStudentId) return false;
+    if (String(s.className || '').trim().toLowerCase() !== targetCls) return false;
+    if (normalizeSectionCode(s.section) !== targetSec) return false;
+    if ((s.status || 'active') !== targetStatus) return false;
+    if (targetSession && String(s.session || targetSession).trim() !== targetSession) return false;
+    return normalizeRollComparisonKey(s.roll) === targetRollKey;
+  });
 }

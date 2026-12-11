@@ -5,6 +5,7 @@ import { useSchool } from '../../context/SchoolContext';
 import { StorageService } from '../../services/storage';
 import { ClassInfo, FeeInvoice, FeePayment, Expense, ExpenseLineItem, Student, FeeItem, ClassFeeConfig, OnlinePaymentRequest, MfsPaymentSettings, IncomeVoucher } from '../../types';
 import { formatClassOptionLabel, getManagedClassList, resolveEffectiveStudentGroup } from '../../utils/academicClasses';
+import { normalizeSectionCode } from '../../utils/studentSort';
 import { ClassFeeSetupTab } from './ClassFeeSetupTab';
 import { ScheduledFeesTab } from './ScheduledFeesTab';
 import { TransportStudentsTab } from './TransportStudentsTab';
@@ -460,12 +461,17 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       const nowIso = new Date().toISOString();
       const todayStr = nowIso.split('T')[0];
 
-      const matchedStudent = students.find(
-        (st) =>
-          st.id === req.studentId ||
-          st.studentId === req.studentId ||
-          (st.roll === req.studentRoll && st.className === req.className)
-      );
+      const matchedStudent =
+        students.find((st) => st.id === req.studentId || st.studentId === req.studentId) ||
+        students.find(
+          (st) =>
+            st.roll === req.studentRoll &&
+            st.className === req.className &&
+            (!req.section || normalizeSectionCode(st.section) === normalizeSectionCode(req.section)) &&
+            (!req.studentName ||
+              st.nameEn?.toLowerCase() === req.studentName.toLowerCase() ||
+              st.nameBn === req.studentName)
+        );
 
       const isPayAllReq =
         Boolean(req.isPayAll) ||

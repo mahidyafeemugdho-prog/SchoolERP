@@ -4,6 +4,7 @@ import { compareStudentsByClassAndRoll } from './studentSort';
 import { formatSchoolScopedId } from './schoolIdFormatter';
 import { computeClassWiseDemographics } from './studentDemographics';
 import { resolveEffectiveStudentGroup } from './academicClasses';
+import { resolveStudentPermanentAddress } from './studentAddressHelper';
 
 export interface StudentAdmissionExportRow {
   'SL': number;
@@ -93,7 +94,7 @@ export const buildStudentAdmissionExportRows = (
     'Guardian Relation': s.guardianRelation || '',
     'Guardian Mobile': s.guardianPhone || '',
     'Present Address': s.presentAddress || '',
-    'Permanent Address': s.permanentAddress || '',
+    'Permanent Address': resolveStudentPermanentAddress(s, undefined, '') || s.permanentAddress || '',
     'Previous School': s.previousSchool || '',
     'Birth Certificate No': s.birthCertificateNo || '',
     'Documents Attached': getAttachedDocsSummary(s),

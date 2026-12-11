@@ -3,6 +3,7 @@ import { escapeHtml, sanitizeSafeMediaUrl } from './htmlSanitizer';
 import { formatSchoolScopedId } from './schoolIdFormatter';
 import { buildPrincipalSignatureHtml } from './signatureHelper';
 import { resolveEffectiveStudentGroup } from './academicClasses';
+import { resolveStudentPermanentAddress } from './studentAddressHelper';
 
 const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const BN_MONTHS = ['জানু', 'ফেব্রু', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টে', 'অক্টো', 'নভে', 'ডিসে'];
@@ -79,7 +80,8 @@ export function buildStudentAdmissionPrintHtml({
   const safeGuardianRelation = escapeHtml(student.guardianRelation || 'Guardian');
   const safeGuardianPhone = escapeHtml(student.guardianPhone || '-');
   const safePresentAddr = escapeHtml(student.presentAddress || '-');
-  const safePermanentAddr = escapeHtml(student.permanentAddress || student.presentAddress || '-');
+  const resolvedPermAddr = resolveStudentPermanentAddress(student, undefined, '');
+  const safePermanentAddr = escapeHtml(resolvedPermAddr || student.presentAddress || '-');
   const safeStatus = escapeHtml((student.status || 'active').toUpperCase());
   const safePrintDate = escapeHtml(formatRecordDate(new Date().toISOString().split('T')[0], language));
 

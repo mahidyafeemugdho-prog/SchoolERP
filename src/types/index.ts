@@ -785,6 +785,7 @@ export interface AdmissionEnquiry {
   phone: string;
   email?: string;
   address: string;
+  permanentAddress?: string;
   previousSchool?: string;
   gpa?: string;
   status: 'Pending' | 'Approved' | 'Rejected' | 'Enrolled';

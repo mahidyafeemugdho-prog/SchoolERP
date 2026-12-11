@@ -20,6 +20,7 @@ import {
 } from '../../types';
 import { calculateExamResultFromSubjects } from '../../utils/grading';
 import { isStudentOptionalSubject } from '../../utils/academicClasses';
+import { normalizeSectionCode } from '../../utils/studentSort';
 import {
   CalendarCheck2,
   BookOpen,
@@ -301,7 +302,12 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
       (a) =>
         a &&
         a.targetType === 'student' &&
-        (a.targetId === student.id || a.targetId === student.studentId || (a.rollOrEmpId === student.roll && a.className === student.className))
+        (a.targetId === student.id ||
+          a.targetId === student.studentId ||
+          ((!a.targetId || a.targetId === student.id || a.targetId === student.studentId) &&
+            a.rollOrEmpId === student.roll &&
+            a.className === student.className &&
+            (!a.section || normalizeSectionCode(a.section) === normalizeSectionCode(student.section))))
     ).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   }, [allAttendance, student]);
 
@@ -925,7 +931,10 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
         inv &&
         (inv.studentId === student.id ||
           inv.studentId === student.studentId ||
-          (inv.roll === student.roll && inv.className === student.className))
+          ((!inv.studentId || inv.studentId === student.id || inv.studentId === student.studentId) &&
+            inv.roll === student.roll &&
+            inv.className === student.className &&
+            (!inv.section || normalizeSectionCode(inv.section) === normalizeSectionCode(student.section))))
     ).sort((a, b) => (b.dueDate || '').localeCompare(a.dueDate || ''));
   }, [allInvoices, student]);
 
@@ -2112,9 +2121,13 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                         className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white font-medium"
                       >
                         <option value="all">সব শাখা (All Sections)</option>
-                        <option value="A">Section A</option>
-                        <option value="B">Section B</option>
-                        <option value="C">Section C</option>
+                        {Array.from(
+                          new Set(['A', 'B', 'C', normalizeSectionCode(student.section)].filter(Boolean))
+                        ).map((sec) => (
+                          <option key={sec} value={sec}>
+                            Section {sec}
+                          </option>
+                        ))}
                       </select>
                     </div>
 

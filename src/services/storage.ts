@@ -59,6 +59,7 @@ import {
   sanitizeStudentGroupForClass,
 } from '../utils/academicClasses';
 import { DEFAULT_TRANSACTION_SECURITY_CONFIG } from '../utils/transactionAuth';
+import { normalizeStudentAddressesForSave } from '../utils/studentAddressHelper';
 import { getFreshIdToken } from './firebase';
 import {
   initialSchoolProfile,
@@ -4261,6 +4262,8 @@ export const StorageService = {
       transferCertificateUrl?: string;
       group?: GroupType;
       admissionDate?: string;
+      presentAddress?: string;
+      permanentAddress?: string;
     }
   ): Student | null {
     const enquiries = this.getEnquiries();
@@ -4360,8 +4363,14 @@ export const StorageService = {
       guardianName: enq.guardianName,
       guardianPhone: enq.phone,
       guardianRelation: 'Guardian',
-      presentAddress: enq.address,
-      permanentAddress: enq.address,
+      ...normalizeStudentAddressesForSave({
+        presentAddress: docDetails?.presentAddress ?? enq.address,
+        permanentAddress:
+          docDetails?.permanentAddress ??
+          enq.permanentAddress ??
+          docDetails?.presentAddress ??
+          enq.address,
+      }),
       previousSchool: enq.previousSchool,
       photoUrl: photoUrl || enq.photoUrl || '',
       status: 'active',

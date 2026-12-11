@@ -4,6 +4,8 @@ import {
   compareRolls,
   compareStudentsByClassAndRoll,
   compareStudentsByRoll,
+  getNextAvailableRollForSection,
+  isDuplicateRollInSection,
   parseRollNumber,
   sortStudentsByClassAndRoll,
   sortStudentsByRoll,
@@ -185,5 +187,73 @@ describe('studentSort & StorageService roll ordering', () => {
     ]);
     expect(compareStudentsByClassAndRoll(sorted[0], sorted[1])).toBeLessThan(0);
     expect(compareStudentsByRoll(mixed[2], mixed[0])).toBeLessThan(0);
+  });
+
+  it('supports independent 1-50 roll numbering per section (Play A 1-50 & Play B 1-50) and sorts by Section then Roll', () => {
+    const playSecA = Array.from({ length: 50 }, (_, idx) =>
+      makeStudent({
+        id: `play_a_${idx + 1}`,
+        studentId: `S-2026-A${idx + 1}`,
+        className: 'Play',
+        section: 'A',
+        session: '2026',
+        roll: String(idx + 1).padStart(2, '0'),
+      })
+    );
+    const playSecBFirstTwo = [
+      makeStudent({
+        id: 'play_b_2',
+        studentId: 'S-2026-B2',
+        className: 'Play',
+        section: 'B',
+        session: '2026',
+        roll: '02',
+      }),
+      makeStudent({
+        id: 'play_b_1',
+        studentId: 'S-2026-B1',
+        className: 'Play',
+        section: 'B',
+        session: '2026',
+        roll: '01',
+      }),
+    ];
+
+    const all = [...playSecBFirstTwo, ...playSecA];
+
+    // Section A already has 1..50 -> next roll in Section A is 51
+    expect(
+      getNextAvailableRollForSection(all, { className: 'Play', section: 'A', session: '2026' })
+    ).toBe('51');
+
+    // Section B only has 01..02 -> next roll in Section B is 03 (and 01 if empty)
+    expect(
+      getNextAvailableRollForSection(all, { className: 'Play', section: 'B', session: '2026' })
+    ).toBe('03');
+    expect(
+      getNextAvailableRollForSection(playSecA, { className: 'Play', section: 'B', session: '2026' })
+    ).toBe('01');
+
+    // Roll 01 is duplicate in Section A, allowed in Section C (empty), and duplicate in Section B (normalized '1' === '01' === '০১')
+    expect(
+      isDuplicateRollInSection(all, { className: 'Play', section: 'A', roll: '1', session: '2026' })
+    ).toBe(true);
+    expect(
+      isDuplicateRollInSection(all, { className: 'Play', section: 'B', roll: '০১', session: '2026' })
+    ).toBe(true);
+    expect(
+      isDuplicateRollInSection(all, { className: 'Play', section: 'C', roll: '01', session: '2026' })
+    ).toBe(false);
+
+    // Sorting groups all of Section A (01..50) before Section B (01..02)
+    const sorted = sortStudentsByClassAndRoll(all);
+    expect(sorted[0].section).toBe('A');
+    expect(sorted[0].roll).toBe('01');
+    expect(sorted[49].section).toBe('A');
+    expect(sorted[49].roll).toBe('50');
+    expect(sorted[50].section).toBe('B');
+    expect(sorted[50].roll).toBe('01');
+    expect(sorted[51].section).toBe('B');
+    expect(sorted[51].roll).toBe('02');
   });
 });

@@ -12,7 +12,7 @@ import {
   AIEvaluationResult,
 } from '../../types';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
-import { compareStudentsByRoll } from '../../utils/studentSort';
+import { compareStudentsByRoll, normalizeSectionCode } from '../../utils/studentSort';
 import { getLocalCalendarDateString } from '../../utils/homeworkPortal';
 import { DigitInput } from '../common/DigitInput';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
@@ -887,7 +887,9 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({ initialSubTab, jumpN
         return (
           s.id === authenticatedStudent.id ||
           s.studentId === authenticatedStudent.studentId ||
-          (s.roll === authenticatedStudent.roll && s.className === authenticatedStudent.className)
+          (s.roll === authenticatedStudent.roll &&
+            s.className === authenticatedStudent.className &&
+            normalizeSectionCode(s.section) === normalizeSectionCode(authenticatedStudent.section))
         );
       }
       const matchClass = effectiveClass === 'all' || s.className === effectiveClass;
@@ -2109,7 +2111,10 @@ export const HomeworkView: React.FC<HomeworkViewProps> = ({ initialSubTab, jumpN
                           authenticatedStudent &&
                           (item.student.id === authenticatedStudent.id ||
                             item.student.studentId === authenticatedStudent.studentId ||
-                            item.student.roll === authenticatedStudent.roll);
+                            (item.student.roll === authenticatedStudent.roll &&
+                              item.student.className === authenticatedStudent.className &&
+                              normalizeSectionCode(item.student.section) ===
+                                normalizeSectionCode(authenticatedStudent.section)));
 
                         return (
                           <tr

@@ -9,13 +9,20 @@ import {
   formatClassOptionLabel,
   getManagedClassList,
   getManagedClassNames,
+  getSectionsForClass,
   isEarlyChildhoodClass,
 } from '../../utils/academicClasses';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
 import { resolveSchoolCode, formatSchoolScopedId } from '../../utils/schoolIdFormatter';
 import { toEnNumber } from '../../utils/i18n';
+import {
+  getNextAvailableRollForSection,
+  isDuplicateRollInSection,
+  normalizeSectionCode,
+} from '../../utils/studentSort';
 import { exportStudentsAdmissionExcel } from '../../utils/studentExcelExport';
 import { printStudentAdmissionForm } from '../../utils/admissionPrintHelper';
+import { normalizeStudentAddressesForSave } from '../../utils/studentAddressHelper';
 import {
   ModernStudentIDCardFront,
   ModernStudentIDCardBack,
@@ -105,7 +112,9 @@ export const AdmissionsView: React.FC = () => {
   const [guardianName, setGuardianName] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
   const [email, setEmail] = useState<string>('');
-  const [address, setAddress] = useState<string>('Mirpur, Dhaka');
+  const [address, setAddress] = useState<string>('');
+  const [permanentAddress, setPermanentAddress] = useState<string>('');
+  const [sameAsPresentAddress, setSameAsPresentAddress] = useState<boolean>(true);
   const [previousSchool, setPreviousSchool] = useState<string>('');
   const [gpa, setGpa] = useState<string>('');
   const [remarks, setRemarks] = useState<string>('');
@@ -120,6 +129,9 @@ export const AdmissionsView: React.FC = () => {
   const [enrollGroup, setEnrollGroup] = useState<GroupType>('Science');
   const [enrollBloodGroup, setEnrollBloodGroup] = useState<string>('B+');
   const [enrollPhotoUrl, setEnrollPhotoUrl] = useState<string>('');
+  const [enrollPresentAddress, setEnrollPresentAddress] = useState<string>('');
+  const [enrollPermanentAddress, setEnrollPermanentAddress] = useState<string>('');
+  const [enrollSameAsPresent, setEnrollSameAsPresent] = useState<boolean>(true);
   const [enrollAdmissionDate, setEnrollAdmissionDate] = useState<string>(
     () => new Date().toISOString().split('T')[0]
   );
@@ -133,6 +145,8 @@ export const AdmissionsView: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const enrollFileInputRef = useRef<HTMLInputElement>(null);
+  const lastAutoEnrollRollRef = useRef<string>('');
+  const [enrollError, setEnrollError] = useState<string>('');
   const [cameraTarget, setCameraTarget] = useState<'add' | 'enroll' | null>(null);
 
   const canManage = activeRole === 'super_admin' || activeRole === 'admin' || activeRole === 'receptionist' || activeRole === 'master_admin';
@@ -195,7 +209,9 @@ export const AdmissionsView: React.FC = () => {
     setGuardianName('');
     setPhone('');
     setEmail('');
-    setAddress('Mirpur, Dhaka');
+    setAddress('');
+    setPermanentAddress('');
+    setSameAsPresentAddress(true);
     setPreviousSchool('');
     setGpa('');
     setRemarks('');
@@ -206,6 +222,12 @@ export const AdmissionsView: React.FC = () => {
   const handleCreateEnquiry = (e: React.FormEvent) => {
     e.preventDefault();
     if (!applicantNameEn || !guardianName || !phone) return;
+
+    const normalizedAddrs = normalizeStudentAddressesForSave({
+      presentAddress: address,
+      permanentAddress,
+      sameAsPresent: sameAsPresentAddress,
+    });
 
     const newEnquiry: AdmissionEnquiry = {
       id: `enq_${Date.now()}`,
@@ -220,7 +242,8 @@ export const AdmissionsView: React.FC = () => {
       guardianName,
       phone,
       email,
-      address,
+      address: normalizedAddrs.presentAddress,
+      permanentAddress: normalizedAddrs.permanentAddress,
       previousSchool,
       gpa,
       status: 'Approved',
@@ -242,25 +265,37 @@ export const AdmissionsView: React.FC = () => {
 
   const prepareEnroll = (enq: AdmissionEnquiry) => {
     setTargetEnquiry(enq);
-    const session = '2027';
+    const session = schoolProfile?.currentSession || '2027';
     setEnrollSession(session);
     const autoId = StorageService.generateNextStudentId(session, activeSchoolCode);
     setEnrollStudentId(autoId);
 
-    const existingInClass = StorageService.getStudents().filter((s) => s.className === enq.applyingClass);
-    const nextRoll = String(existingInClass.length + 1).padStart(2, '0');
+    const defaultSection = getSectionsForClass(enq.applyingClass, academicClasses)[0] || 'A';
+    const nextRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
+      className: enq.applyingClass,
+      section: defaultSection,
+      session,
+      status: 'active',
+    });
+    lastAutoEnrollRollRef.current = nextRoll;
     setEnrollRoll(nextRoll);
-    setEnrollSection('A');
+    setEnrollSection(defaultSection);
     setEnrollShift(isEarlyChildhoodClass(enq.applyingClass) ? 'Morning' : 'Day');
     setEnrollGroup(classHasGroups(enq.applyingClass, academicClasses) ? 'Science' : 'General');
     setEnrollBloodGroup(enq.bloodGroup || 'Unknown');
     setEnrollPhotoUrl(enq.photoUrl || '');
+    const initPresent = (enq.address || '').trim();
+    const initPermanent = (enq.permanentAddress || enq.address || '').trim();
+    setEnrollPresentAddress(initPresent);
+    setEnrollPermanentAddress(initPermanent);
+    setEnrollSameAsPresent(!initPermanent || initPermanent === initPresent);
     setEnrollAdmissionDate(new Date().toISOString().split('T')[0]);
     setBirthCertificateNo('');
     setBirthCertificateUrl('');
     setFatherNidUrl('');
     setMotherNidUrl('');
     setTransferCertificateUrl('');
+    setEnrollError('');
     setShowEnrollModal(true);
   };
 
@@ -268,10 +303,34 @@ export const AdmissionsView: React.FC = () => {
     e.preventDefault();
     if (!targetEnquiry) return;
 
+    const targetSec = normalizeSectionCode(enrollSection);
+    if (
+      isDuplicateRollInSection(StorageService.getStudents(), {
+        className: targetEnquiry.applyingClass,
+        section: targetSec,
+        roll: enrollRoll,
+        session: enrollSession,
+        status: 'active',
+      })
+    ) {
+      setEnrollError(
+        language === 'bn'
+          ? `${enrollSession} শিক্ষাবর্ষে ${targetEnquiry.applyingClass} শ্রেণির শাখা ${targetSec}-এ রোল ${enrollRoll} ইতোমধ্যে বিদ্যমান!`
+          : `Roll No ${enrollRoll} already exists in ${targetEnquiry.applyingClass} Section ${targetSec} (${enrollSession})!`
+      );
+      return;
+    }
+
+    const normalizedEnrollAddrs = normalizeStudentAddressesForSave({
+      presentAddress: enrollPresentAddress,
+      permanentAddress: enrollPermanentAddress,
+      sameAsPresent: enrollSameAsPresent,
+    });
+
     const enrolled = StorageService.convertEnquiryToStudent(
       targetEnquiry.id,
       enrollRoll,
-      enrollSection,
+      targetSec,
       enrollShift,
       enrollStudentId,
       enrollPhotoUrl,
@@ -285,6 +344,8 @@ export const AdmissionsView: React.FC = () => {
         transferCertificateUrl,
         group: classHasGroups(targetEnquiry.applyingClass, academicClasses) ? enrollGroup : undefined,
         admissionDate: enrollAdmissionDate,
+        presentAddress: normalizedEnrollAddrs.presentAddress,
+        permanentAddress: normalizedEnrollAddrs.permanentAddress,
       }
     );
 
@@ -807,17 +868,57 @@ export const AdmissionsView: React.FC = () => {
               </div>
 
               {/* Address */}
-              <div>
-                <label className="block font-semibold mb-1 text-slate-700">
-                  {language === 'bn' ? 'বর্তমান ঠিকানা (Address)' : 'Present Address'}
-                </label>
-                <input
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="e.g. Mirpur-10, Dhaka"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1 text-slate-700">
+                    {language === 'bn' ? 'বর্তমান ঠিকানা (Present Address)' : 'Present Address'}
+                  </label>
+                  <input
+                    type="text"
+                    value={address}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAddress(val);
+                      if (sameAsPresentAddress) {
+                        setPermanentAddress(val);
+                      }
+                    }}
+                    placeholder="গ্রাম/বাসা, সড়ক, উপজেলা, জেলা"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-semibold text-slate-700">
+                      {language === 'bn' ? 'স্থায়ী ঠিকানা (Permanent Address)' : 'Permanent Address'}
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[10px] text-blue-700 font-semibold cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={sameAsPresentAddress}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSameAsPresentAddress(checked);
+                          if (checked) {
+                            setPermanentAddress(address);
+                          }
+                        }}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>{language === 'bn' ? 'একই' : 'Same'}</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    value={sameAsPresentAddress ? address : permanentAddress}
+                    onChange={(e) => {
+                      if (sameAsPresentAddress) setSameAsPresentAddress(false);
+                      setPermanentAddress(e.target.value);
+                    }}
+                    placeholder="গ্রাম/বাসা, সড়ক, উপজেলা, জেলা"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                  />
+                </div>
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end space-x-2">
@@ -930,6 +1031,17 @@ export const AdmissionsView: React.FC = () => {
                     const sess = e.target.value;
                     setEnrollSession(sess);
                     setEnrollStudentId(StorageService.generateNextStudentId(sess, activeSchoolCode));
+                    if (!enrollRoll || enrollRoll === lastAutoEnrollRollRef.current) {
+                      const nextRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
+                        className: targetEnquiry.applyingClass,
+                        section: enrollSection,
+                        session: sess,
+                        status: 'active',
+                      });
+                      lastAutoEnrollRollRef.current = nextRoll;
+                      setEnrollRoll(nextRoll);
+                    }
+                    setEnrollError('');
                   }}
                   className="w-full px-3 py-2 border border-blue-300 rounded-lg font-bold text-blue-900 bg-white"
                 >
@@ -976,6 +1088,12 @@ export const AdmissionsView: React.FC = () => {
                 </p>
               </div>
 
+              {enrollError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 font-semibold text-xs">
+                  {enrollError}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold mb-1 text-slate-700">
@@ -985,9 +1103,17 @@ export const AdmissionsView: React.FC = () => {
                     type="text"
                     required
                     value={enrollRoll}
-                    onChange={(e) => setEnrollRoll(e.target.value)}
+                    onChange={(e) => {
+                      setEnrollRoll(toEnNumber(e.target.value));
+                      setEnrollError('');
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg font-bold text-slate-900 bg-white"
                   />
+                  <p className="text-[10px] text-blue-700 mt-0.5 font-medium">
+                    {language === 'bn'
+                      ? `শাখা ${enrollSection}-এর রোল`
+                      : `Roll for Section ${enrollSection}`}
+                  </p>
                 </div>
                 <div>
                   <label className="block font-semibold mb-1 text-slate-700">
@@ -995,12 +1121,35 @@ export const AdmissionsView: React.FC = () => {
                   </label>
                   <select
                     value={enrollSection}
-                    onChange={(e) => setEnrollSection(e.target.value)}
+                    onChange={(e) => {
+                      const nextSec = e.target.value;
+                      setEnrollSection(nextSec);
+                      setEnrollError('');
+                      if (!enrollRoll || enrollRoll === lastAutoEnrollRollRef.current) {
+                        const nextRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
+                          className: targetEnquiry.applyingClass,
+                          section: nextSec,
+                          session: enrollSession,
+                          status: 'active',
+                        });
+                        lastAutoEnrollRollRef.current = nextRoll;
+                        setEnrollRoll(nextRoll);
+                      }
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg font-semibold bg-white"
                   >
-                    <option value="A">Section A (ক শাখা)</option>
-                    <option value="B">Section B (খ শাখা)</option>
-                    <option value="C">Section C (গ শাখা)</option>
+                    {Array.from(
+                      new Set([
+                        ...getSectionsForClass(targetEnquiry.applyingClass, academicClasses),
+                        'A',
+                        'B',
+                        'C',
+                      ])
+                    ).map((sec) => (
+                      <option key={sec} value={sec}>
+                        {language === 'bn' ? `শাখা ${sec} (Section ${sec})` : `Section ${sec}`}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -1048,6 +1197,59 @@ export const AdmissionsView: React.FC = () => {
                   onChange={(e) => setEnrollAdmissionDate(e.target.value)}
                   className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50/40 rounded-lg font-semibold text-slate-900"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1 text-slate-700">
+                    {language === 'bn' ? 'বর্তমান ঠিকানা (Present)' : 'Present Address'}
+                  </label>
+                  <input
+                    type="text"
+                    value={enrollPresentAddress}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEnrollPresentAddress(val);
+                      if (enrollSameAsPresent) {
+                        setEnrollPermanentAddress(val);
+                      }
+                    }}
+                    placeholder="গ্রাম/বাসা, সড়ক, উপজেলা, জেলা"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block font-semibold text-slate-700">
+                      {language === 'bn' ? 'স্থায়ী ঠিকানা (ID কার্ড)' : 'Permanent Address'}
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-[10px] text-blue-700 font-semibold cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={enrollSameAsPresent}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setEnrollSameAsPresent(checked);
+                          if (checked) {
+                            setEnrollPermanentAddress(enrollPresentAddress);
+                          }
+                        }}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>{language === 'bn' ? 'একই' : 'Same'}</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    value={enrollSameAsPresent ? enrollPresentAddress : enrollPermanentAddress}
+                    onChange={(e) => {
+                      if (enrollSameAsPresent) setEnrollSameAsPresent(false);
+                      setEnrollPermanentAddress(e.target.value);
+                    }}
+                    placeholder="স্থায়ী ঠিকানা"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                  />
+                </div>
               </div>
 
               {classHasGroups(targetEnquiry.applyingClass, academicClasses) && (

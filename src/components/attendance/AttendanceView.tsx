@@ -2,7 +2,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
-import { getManagedClassNames } from '../../utils/academicClasses';
+import { getManagedClassNames, getSectionsForClass } from '../../utils/academicClasses';
+import { compareStudentsByClassAndRoll, normalizeSectionCode } from '../../utils/studentSort';
 import { AttendanceRecord, AttendanceStatus, ClassInfo, Student, Staff, ClassAttendanceSchedule, AttendanceRuleConfig } from '../../types';
 import {
   CalendarCheck2,
@@ -184,27 +185,23 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
     Saturday: 'শনিবার',
   };
 
-  const parseRollNumber = (roll?: string): number => {
-    if (!roll) return Number.MAX_SAFE_INTEGER;
-    const bnToEn = String(roll).replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
-    const match = bnToEn.match(/\d+/);
-    return match ? parseInt(match[0], 10) : Number.MAX_SAFE_INTEGER;
-  };
+  const availableSectionsForClass = useMemo(() => {
+    const configured = getSectionsForClass(selectedClass, academicClasses);
+    const fromStudents = students
+      .filter((s) => s.className === selectedClass && s.section)
+      .map((s) => normalizeSectionCode(s.section));
+    return Array.from(new Set([...configured, 'A', 'B', 'C', ...fromStudents].filter(Boolean))).sort();
+  }, [selectedClass, academicClasses, students]);
 
-  // Get current class students sorted numerically ascending by Roll (1, 2, 3...)
+  // Get current class students sorted by Section (A, B, C...) then Roll ascending (1, 2, 3...)
   const classStudents = students
     .filter(
-      (s) => s.className === selectedClass && (selectedSection === 'all' || s.section === selectedSection) && s.status === 'active'
+      (s) =>
+        s.className === selectedClass &&
+        (selectedSection === 'all' || normalizeSectionCode(s.section) === normalizeSectionCode(selectedSection)) &&
+        s.status === 'active'
     )
-    .sort((a, b) => {
-      const ra = parseRollNumber(a.roll);
-      const rb = parseRollNumber(b.roll);
-      if (ra !== rb) return ra - rb;
-      return (
-        String(a.roll || '').localeCompare(String(b.roll || ''), undefined, { numeric: true }) ||
-        String(a.nameEn || '').localeCompare(String(b.nameEn || ''))
-      );
-    });
+    .sort(compareStudentsByClassAndRoll);
 
   // Active staff sorted safely (resigned staff hidden from active daily register)
   const activeStaff = staff.filter((st) => st.status !== 'resigned');
@@ -791,9 +788,9 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                   onChange={(e) => setSelectedSection(e.target.value)}
                   className="px-3 py-1.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-medium"
                 >
-                  <option value="A">Section A</option>
-                  <option value="B">Section B</option>
-                  <option value="C">Section C</option>
+                  {availableSectionsForClass.map((sec) => (
+                    <option key={sec} value={sec}>Section {sec}</option>
+                  ))}
                   <option value="all">All Sections (সকল শাখা)</option>
                 </select>
               </div>
@@ -903,7 +900,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                       return (
                         <tr key={std.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-3 px-4 text-center font-bold text-slate-800">
-                            {language === 'bn' ? toBnNumber(std.roll) : std.roll}
+                            <div>{language === 'bn' ? toBnNumber(std.roll) : std.roll}</div>
+                            {selectedSection === 'all' && std.section && (
+                              <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px]">
+                                Sec {normalizeSectionCode(std.section)}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4">
                             <div className="flex items-center space-x-2.5">
@@ -1101,9 +1103,9 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                   onChange={(e) => setSelectedSection(e.target.value)}
                   className="px-3 py-1.5 border border-slate-200 rounded-xl bg-white font-medium"
                 >
-                  <option value="A">Section A</option>
-                  <option value="B">Section B</option>
-                  <option value="C">Section C</option>
+                  {availableSectionsForClass.map((sec) => (
+                    <option key={sec} value={sec}>Section {sec}</option>
+                  ))}
                   <option value="all">All Sections</option>
                 </select>
               </div>
@@ -1189,6 +1191,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                         <tr key={std.id} className="hover:bg-slate-50/60 transition-colors">
                           <td className="py-1.5 px-2 font-bold text-slate-800 border-r border-slate-200">
                             {std.roll}
+                            {selectedSection === 'all' && std.section ? ` (${normalizeSectionCode(std.section)})` : ''}
                           </td>
                           <td className="py-1.5 px-3 text-left font-semibold text-slate-900 border-r border-slate-200 whitespace-nowrap">
                             <div>{std.nameEn}</div>
@@ -1302,8 +1305,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                     const nextClass = e.target.value;
                     setSelectedClass(nextClass);
                     const matched = students
-                      .filter((s) => s.className === nextClass && (selectedSection === 'all' || s.section === selectedSection) && s.status === 'active')
-                      .sort((a, b) => parseRollNumber(a.roll) - parseRollNumber(b.roll));
+                      .filter(
+                        (s) =>
+                          s.className === nextClass &&
+                          (selectedSection === 'all' || normalizeSectionCode(s.section) === normalizeSectionCode(selectedSection)) &&
+                          s.status === 'active'
+                      )
+                      .sort(compareStudentsByClassAndRoll);
                     if (matched.length > 0) setSelectedStudentId(matched[0].id);
                   }}
                   className="px-3 py-1.5 border border-slate-200 rounded-xl bg-white font-bold text-blue-800"
@@ -1324,7 +1332,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({ initialSubTab, j
                 >
                   {classStudents.map((s) => (
                     <option key={s.id} value={s.id}>
-                      Roll {s.roll} • {s.nameEn} ({s.studentId})
+                      Sec {normalizeSectionCode(s.section)} • Roll {s.roll} • {s.nameEn} ({s.studentId})
                     </option>
                   ))}
                 </select>
