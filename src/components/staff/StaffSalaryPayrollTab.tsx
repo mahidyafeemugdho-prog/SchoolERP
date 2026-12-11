@@ -18,6 +18,9 @@ import {
   formatMonthLabel,
   shiftYearMonth,
   computeStaffMonthSummary,
+  getStaffPendingMonths,
+  getPayrollYearRange,
+  allocateMultiMonthSalaryPayment,
   StaffMonthPayrollSummary,
 } from '../../utils/payrollCalculator';
 import {
@@ -79,6 +82,9 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
 
   // Pay Salary Modal state
   const [payModalSummary, setPayModalSummary] = useState<StaffMonthPayrollSummary | null>(null);
+  const [payMode, setPayMode] = useState<'single' | 'multi'>('single');
+  const [selectedMultiMonths, setSelectedMultiMonths] = useState<string[]>([]);
+  const [multiBrowseYear, setMultiBrowseYear] = useState<string>(currentYm.slice(0, 4));
   const [payBasic, setPayBasic] = useState<number>(0);
   const [payHouseRent, setPayHouseRent] = useState<number>(0);
   const [payMedical, setPayMedical] = useState<number>(0);
@@ -98,6 +104,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
 
   // Bulk Pay Modal state
   const [showBulkModal, setShowBulkModal] = useState<boolean>(false);
+  const [bulkMonth, setBulkMonth] = useState<string>(currentYm);
   const [bulkSelectedStaffIds, setBulkSelectedStaffIds] = useState<Set<string>>(new Set());
   const [bulkPayDate, setBulkPayDate] = useState<string>(getTodayDateStr());
   const [bulkPayMethod, setBulkPayMethod] = useState<SalaryPaymentMethod>('Cash');
@@ -109,6 +116,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
 
   // Staff Yearly Ledger Modal state
   const [ledgerStaff, setLedgerStaff] = useState<Staff | null>(null);
+  const [ledgerYear, setLedgerYear] = useState<string>(currentYm.slice(0, 4));
 
   // Delete payment confirmation modal
   const [paymentToDelete, setPaymentToDelete] = useState<StaffSalaryPayment | null>(null);
@@ -271,7 +279,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
       });
   }, [salaryPayments, searchTerm]);
 
-  const openPayModal = (summary: StaffMonthPayrollSummary) => {
+  const applySummaryToPayModal = (summary: StaffMonthPayrollSummary) => {
     setPayModalSummary(summary);
     setPayBasic(summary.basicSalary);
     setPayHouseRent(summary.houseRentAllowance);
@@ -283,12 +291,147 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
     setPayDeductionNote(summary.deductionNote || '');
     const defaultPay = Math.max(0, summary.netPayable - summary.paidAmount);
     setPayAmountNow(defaultPay);
+    setPayVoucherNo(StorageService.generateNextSalaryVoucherNo(summary.month));
+    setPayError('');
+  };
+
+  const openPayModal = (summary: StaffMonthPayrollSummary) => {
+    setPayMode('single');
+    setSelectedMultiMonths([summary.month]);
+    setMultiBrowseYear(summary.month.slice(0, 4));
+    applySummaryToPayModal(summary);
     setPayDate(getTodayDateStr());
     setPayMethod('Cash');
-    setPayVoucherNo(StorageService.generateNextSalaryVoucherNo(summary.month));
     setPayRefNo('');
     setPayRemarks('');
     setSyncToExpense(true);
+  };
+
+  const handleChangePayModalMonth = (nextYm: string) => {
+    if (!payModalSummary || !/^\d{4}-\d{2}$/.test(nextYm)) return;
+    const nextSummary = computeStaffMonthSummary(
+      payModalSummary.staff,
+      nextYm,
+      salaryPayments,
+      currentYm
+    );
+    setSelectedMultiMonths([nextYm]);
+    setMultiBrowseYear(nextYm.slice(0, 4));
+    applySummaryToPayModal(nextSummary);
+  };
+
+  const multiMonthSummaries = useMemo(() => {
+    if (!payModalSummary) return [];
+    const uniqueSorted = Array.from(new Set(selectedMultiMonths))
+      .filter((ym) => /^\d{4}-\d{2}$/.test(ym))
+      .sort((a, b) => a.localeCompare(b));
+    return uniqueSorted
+      .map((ym) =>
+        computeStaffMonthSummary(payModalSummary.staff, ym, salaryPayments, currentYm)
+      )
+      .filter((s) => Math.max(0, s.netPayable - s.paidAmount) > 0);
+  }, [payModalSummary, selectedMultiMonths, salaryPayments, currentYm]);
+
+  const multiTotalRemaining = useMemo(
+    () =>
+      multiMonthSummaries.reduce(
+        (sum, s) => sum + Math.max(0, s.netPayable - s.paidAmount),
+        0
+      ),
+    [multiMonthSummaries]
+  );
+
+  const computeTotalRemainingForMonths = (staffMember: Staff, months: string[]) => {
+    return Array.from(new Set(months)).reduce((sum, ym) => {
+      const s = computeStaffMonthSummary(staffMember, ym, salaryPayments, currentYm);
+      return sum + Math.max(0, s.netPayable - s.paidAmount);
+    }, 0);
+  };
+
+  const switchPayMode = (nextMode: 'single' | 'multi') => {
+    if (!payModalSummary || nextMode === payMode) return;
+    setPayError('');
+    if (nextMode === 'single') {
+      setPayMode('single');
+      const targetYm = multiMonthSummaries[0]?.month || payModalSummary.month;
+      const singleSum = computeStaffMonthSummary(
+        payModalSummary.staff,
+        targetYm,
+        salaryPayments,
+        currentYm
+      );
+      applySummaryToPayModal(singleSum);
+      return;
+    }
+
+    const browseYr = payModalSummary.month.slice(0, 4);
+    setMultiBrowseYear(browseYr);
+    const pendingInYear = getStaffPendingMonths(
+      payModalSummary.staff,
+      browseYr,
+      salaryPayments,
+      currentYm
+    ).map((p) => p.month);
+
+    const currentRemaining = Math.max(
+      0,
+      payModalSummary.netPayable - payModalSummary.paidAmount
+    );
+    const initialList =
+      pendingInYear.length > 0
+        ? Array.from(
+            new Set(
+              currentRemaining > 0
+                ? [...pendingInYear, payModalSummary.month]
+                : pendingInYear
+            )
+          ).sort((a, b) => a.localeCompare(b))
+        : currentRemaining > 0
+        ? [payModalSummary.month]
+        : [];
+
+    setSelectedMultiMonths(initialList);
+    setPayMode('multi');
+    setPayAmountNow(computeTotalRemainingForMonths(payModalSummary.staff, initialList));
+  };
+
+  const toggleMultiMonthSelection = (ym: string) => {
+    if (!payModalSummary) return;
+    const summaryForYm = computeStaffMonthSummary(
+      payModalSummary.staff,
+      ym,
+      salaryPayments,
+      currentYm
+    );
+    const remainingForYm = Math.max(0, summaryForYm.netPayable - summaryForYm.paidAmount);
+    if (remainingForYm <= 0 && !selectedMultiMonths.includes(ym)) return;
+
+    const exists = selectedMultiMonths.includes(ym);
+    const nextList = exists
+      ? selectedMultiMonths.filter((m) => m !== ym)
+      : [...selectedMultiMonths, ym].sort((a, b) => a.localeCompare(b));
+
+    setSelectedMultiMonths(nextList);
+    setPayAmountNow(computeTotalRemainingForMonths(payModalSummary.staff, nextList));
+    setPayError('');
+  };
+
+  const applyMultiMonthPreset = (candidateMonths: string[]) => {
+    if (!payModalSummary) return;
+    const validUnpaid = Array.from(new Set(candidateMonths))
+      .filter((ym) => {
+        const s = computeStaffMonthSummary(
+          payModalSummary.staff,
+          ym,
+          salaryPayments,
+          currentYm
+        );
+        return Math.max(0, s.netPayable - s.paidAmount) > 0;
+      })
+      .sort((a, b) => a.localeCompare(b));
+
+    setSelectedMultiMonths(validUnpaid);
+    setPayAmountNow(computeTotalRemainingForMonths(payModalSummary.staff, validUnpaid));
     setPayError('');
   };
 
@@ -296,13 +439,131 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
   const modalGross = payBasic + payHouseRent + payMedical + payOtherAllow + payBonus;
   const modalTotalDeductions = payPfDeduction + payOtherDeduction;
   const modalNetPayable = Math.max(0, modalGross - modalTotalDeductions);
-  const modalAlreadyPaid = payModalSummary ? payModalSummary.paidAmount : 0;
-  const modalRemainingBeforeThis = Math.max(0, modalNetPayable - modalAlreadyPaid);
+  const modalAlreadyPaid =
+    payMode === 'multi'
+      ? multiMonthSummaries.reduce((sum, s) => sum + s.paidAmount, 0)
+      : payModalSummary
+      ? payModalSummary.paidAmount
+      : 0;
+  const modalRemainingBeforeThis =
+    payMode === 'multi'
+      ? multiTotalRemaining
+      : Math.max(0, modalNetPayable - modalAlreadyPaid);
   const modalRemainingAfterThis = Math.max(0, modalRemainingBeforeThis - payAmountNow);
 
   const handleSaveSalaryPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!payModalSummary) return;
+
+    if (payMode === 'multi') {
+      if (multiMonthSummaries.length === 0 || multiTotalRemaining <= 0) {
+        setPayError(
+          language === 'bn'
+            ? 'একসাথে পরিশোধ করতে অনুগ্রহ করে অন্তত ১টি বকেয়া মাস নির্বাচন করুন।'
+            : 'Please select at least 1 unpaid month to pay.'
+        );
+        return;
+      }
+
+      if (payAmountNow <= 0) {
+        setPayError(
+          language === 'bn'
+            ? 'পরিশোধের পরিমাণ ০ এর বেশি হতে হবে।'
+            : 'Payment amount must be greater than 0.'
+        );
+        return;
+      }
+
+      if (payAmountNow > multiTotalRemaining) {
+        setPayError(
+          language === 'bn'
+            ? `নির্বাচিত মাসগুলোর মোট বকেয়ার (${formatTaka(multiTotalRemaining)}) চেয়ে বেশি পরিশোধ করা যাবে না।`
+            : `Cannot pay more than combined remaining due (${formatTaka(multiTotalRemaining)}).`
+        );
+        return;
+      }
+
+      const staffSnapshot = payModalSummary.staff;
+      const amtSnap = payAmountNow;
+      const dateSnap = payDate;
+      const methodSnap = payMethod;
+      const refSnap = payRefNo.trim() || undefined;
+      const remarksSnap = payRemarks.trim() || undefined;
+      const syncExpSnap = syncToExpense;
+      const { allocations } = allocateMultiMonthSalaryPayment(multiMonthSummaries, amtSnap);
+      if (allocations.length === 0) return;
+
+      const monthNamesBn = allocations.map((a) => formatMonthLabel(a.summary.month, 'bn')).join(', ');
+      const monthNamesEn = allocations.map((a) => formatMonthLabel(a.summary.month, 'en')).join(', ');
+
+      authorizeTransaction(
+        {
+          titleBn: `একাধিক মাসের বেতন পরিশোধ (${toBnNumber(allocations.length)} মাস)`,
+          titleEn: `Authorize Multi-Month Salary (${allocations.length} Months)`,
+          summaryBn: `${staffSnapshot.nameBn || staffSnapshot.nameEn} • ${monthNamesBn} (${methodSnap})`,
+          summaryEn: `${staffSnapshot.nameEn} • ${monthNamesEn} (${methodSnap})`,
+          amountLabel: formatTaka(amtSnap),
+          tone: 'rose',
+        },
+        (authStamp) => {
+          const baseTs = Date.now();
+          allocations.forEach((alloc, idx) => {
+            const voucherNo = StorageService.generateNextSalaryVoucherNo(alloc.summary.month);
+            const record: StaffSalaryPayment = {
+              id: `sal_${baseTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+              voucherNo,
+              staffId: staffSnapshot.id,
+              employeeId: staffSnapshot.employeeId,
+              staffNameEn: staffSnapshot.nameEn,
+              staffNameBn: staffSnapshot.nameBn || staffSnapshot.nameEn,
+              designation: staffSnapshot.designation,
+              department: staffSnapshot.department,
+              month: alloc.summary.month,
+              basicSalary: alloc.summary.basicSalary,
+              houseRentAllowance: alloc.summary.houseRentAllowance,
+              medicalAllowance: alloc.summary.medicalAllowance,
+              otherAllowance: alloc.summary.otherAllowance,
+              bonus: alloc.summary.bonus,
+              grossSalary: alloc.summary.grossSalary,
+              providentFundDeduction: alloc.summary.providentFundDeduction,
+              otherDeduction: alloc.summary.otherDeduction,
+              deductionNote: alloc.summary.deductionNote,
+              netPayable: alloc.summary.netPayable,
+              paidAmount: alloc.payNow,
+              dueAmount: alloc.dueAfter,
+              status: alloc.nextStatus,
+              paymentDate: dateSnap,
+              paymentMethod: methodSnap,
+              referenceNo: refSnap,
+              paidBy: currentUser?.name || 'Admin',
+              remarks:
+                remarksSnap ||
+                `Multi-month salary payout (${allocations.length} months: ${allocations
+                  .map((x) => x.summary.month)
+                  .join(', ')})`,
+              createdAt: new Date(baseTs + idx).toISOString(),
+              ...authStamp,
+            };
+            StorageService.addStaffSalaryPayment(record, { syncToExpense: syncExpSnap });
+          });
+
+          const lastPaidMonth = allocations[allocations.length - 1].summary.month;
+          reloadData();
+          onExpenseUpdated?.();
+          setSelectedMonth(lastPaidMonth);
+          setSelectedYear(lastPaidMonth.slice(0, 4));
+          setPayModalSummary(null);
+          showNotice(
+            language === 'bn'
+              ? `${staffSnapshot.nameBn || staffSnapshot.nameEn}-এর ${toBnNumber(
+                  allocations.length
+                )} মাসের (${monthNamesBn}) মোট ${formatTaka(amtSnap)} বেতন সফলভাবে পরিশোধ হয়েছে।`
+              : `Paid ${formatTaka(amtSnap)} to ${staffSnapshot.nameEn} across ${allocations.length} months (${monthNamesEn}).`
+          );
+        }
+      );
+      return;
+    }
 
     if (payAmountNow <= 0) {
       setPayError(
@@ -396,6 +657,8 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
         StorageService.addStaffSalaryPayment(record, { syncToExpense: syncExpSnap });
         reloadData();
         onExpenseUpdated?.();
+        setSelectedMonth(summarySnapshot.month);
+        setSelectedYear(summarySnapshot.month.slice(0, 4));
         setPayModalSummary(null);
         showNotice(
           language === 'bn'
@@ -418,13 +681,38 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
     [monthlySummaries]
   );
 
+  const getUnpaidSummariesForMonth = (targetYm: string) => {
+    return staffList
+      .filter((st) => st.status !== 'resigned')
+      .map((member) => computeStaffMonthSummary(member, targetYm, salaryPayments, currentYm))
+      .filter((s) => {
+        if (s.status === 'Resigned') return false;
+        const remaining = Math.max(0, s.netPayable - s.paidAmount);
+        if (s.status === 'BeforeJoining') return false;
+        return remaining > 0 && s.month <= currentYm;
+      });
+  };
+
+  const bulkUnpaidForMonth = useMemo(() => {
+    return getUnpaidSummariesForMonth(bulkMonth);
+  }, [staffList, bulkMonth, salaryPayments, currentYm]);
+
   const handleOpenBulkModal = () => {
-    setBulkSelectedStaffIds(new Set(unpaidForMonth.map((u) => u.staff.id)));
+    const initialUnpaid = getUnpaidSummariesForMonth(selectedMonth);
+    setBulkMonth(selectedMonth);
+    setBulkSelectedStaffIds(new Set(initialUnpaid.map((u) => u.staff.id)));
     setBulkPayDate(getTodayDateStr());
     setBulkPayMethod('Cash');
     setBulkSyncExpense(true);
     setBulkNotes('');
     setShowBulkModal(true);
+  };
+
+  const handleChangeBulkMonth = (nextYm: string) => {
+    if (!/^\d{4}-\d{2}$/.test(nextYm)) return;
+    setBulkMonth(nextYm);
+    const nextUnpaid = getUnpaidSummariesForMonth(nextYm);
+    setBulkSelectedStaffIds(new Set(nextUnpaid.map((u) => u.staff.id)));
   };
 
   const toggleBulkStaff = (staffId: string) => {
@@ -438,8 +726,9 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
 
   const handleConfirmBulkPay = (e: React.FormEvent) => {
     e.preventDefault();
-    const targets = unpaidForMonth.filter((u) => bulkSelectedStaffIds.has(u.staff.id));
+    const targets = bulkUnpaidForMonth.filter((u) => bulkSelectedStaffIds.has(u.staff.id));
     if (targets.length === 0) return;
+    const bulkMonthSnap = bulkMonth;
     const totalDueAmount = targets.reduce((sum, s) => sum + (s.dueAmount || 0), 0);
     const bulkDateSnap = bulkPayDate;
     const bulkMethodSnap = bulkPayMethod;
@@ -451,10 +740,10 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
         titleBn: 'বাল্ক স্টাফ বেতন পরিশোধ অনুমোদন',
         titleEn: 'Authorize Bulk Staff Payroll Disbursement',
         summaryBn: `${toBnNumber(targets.length)} জন শিক্ষক/স্টাফ • ${formatMonthLabel(
-          selectedMonth,
+          bulkMonthSnap,
           'bn'
         )} (${bulkMethodSnap})`,
-        summaryEn: `${targets.length} staff • ${formatMonthLabel(selectedMonth, 'en')} (${bulkMethodSnap})`,
+        summaryEn: `${targets.length} staff • ${formatMonthLabel(bulkMonthSnap, 'en')} (${bulkMethodSnap})`,
         amountLabel: formatTaka(totalDueAmount),
         tone: 'rose',
       },
@@ -500,15 +789,17 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
 
         reloadData();
         onExpenseUpdated?.();
+        setSelectedMonth(bulkMonthSnap);
+        setSelectedYear(bulkMonthSnap.slice(0, 4));
         setShowBulkModal(false);
         showNotice(
           language === 'bn'
             ? `${toBnNumber(targets.length)} জন স্টাফের ${formatMonthLabel(
-                selectedMonth,
+                bulkMonthSnap,
                 'bn'
               )} মাসের মোট ${formatTaka(totalDisbursed)} বেতন পরিশোধ করা হয়েছে।`
             : `Paid ${formatTaka(totalDisbursed)} across ${targets.length} staff for ${formatMonthLabel(
-                selectedMonth,
+                bulkMonthSnap,
                 'en'
               )}.`
         );
@@ -664,15 +955,37 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
     }
   };
 
-  const availableYears = useMemo(() => {
-    const curY = Number(currentYm.slice(0, 4));
-    const set = new Set<number>([curY - 1, curY, curY + 1]);
-    salaryPayments.forEach((p) => {
-      const y = Number((p.month || '').slice(0, 4));
-      if (!isNaN(y) && y > 2000) set.add(y);
-    });
-    return Array.from(set).sort((a, b) => a - b);
-  }, [currentYm, salaryPayments]);
+  const availableYears = useMemo(
+    () =>
+      getPayrollYearRange(currentYm, salaryPayments, [
+        selectedYear,
+        selectedMonth.slice(0, 4),
+        payModalSummary?.month || '',
+        bulkMonth,
+        ledgerYear,
+        payslipSummary?.month || '',
+      ]),
+    [
+      currentYm,
+      salaryPayments,
+      selectedYear,
+      selectedMonth,
+      payModalSummary?.month,
+      bulkMonth,
+      ledgerYear,
+      payslipSummary?.month,
+    ]
+  );
+
+  const payModalPendingMonths = useMemo(() => {
+    if (!payModalSummary) return [];
+    return getStaffPendingMonths(
+      payModalSummary.staff,
+      payModalSummary.month.slice(0, 4),
+      salaryPayments,
+      currentYm
+    );
+  }, [payModalSummary, salaryPayments, currentYm]);
 
   return (
     <div className="space-y-5">
@@ -919,31 +1232,55 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
               {/* Filter & Month Controls */}
               <div className="p-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3 print:hidden">
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* Month Picker with Prev/Next */}
+                  {/* Month & Year Picker with Prev/Next */}
                   <div className="flex items-center border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
                     <button
                       type="button"
-                      onClick={() => setSelectedMonth((m) => shiftYearMonth(m, -1))}
+                      onClick={() => {
+                        const next = shiftYearMonth(selectedMonth, -1);
+                        setSelectedMonth(next);
+                        setSelectedYear(next.slice(0, 4));
+                      }}
                       className="p-2 hover:bg-slate-200/70 text-slate-700 transition-colors"
                       title={language === 'bn' ? 'আগের মাস' : 'Previous Month'}
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <input
-                      type="month"
-                      value={selectedMonth}
+                    <select
+                      aria-label={language === 'bn' ? 'বেতনের মাস' : 'Payroll Month'}
+                      value={selectedMonth.slice(5, 7)}
+                      onChange={(e) => setSelectedMonth(`${selectedMonth.slice(0, 4)}-${e.target.value}`)}
+                      className="px-2 py-1.5 text-xs font-semibold text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+                    >
+                      {PAYROLL_MONTHS.map((m) => (
+                        <option key={m.key} value={m.key}>
+                          {language === 'bn' ? m.nameBn : m.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={language === 'bn' ? 'বেতনের বছর' : 'Payroll Year'}
+                      value={selectedMonth.slice(0, 4)}
                       onChange={(e) => {
-                        if (e.target.value) {
-                          setSelectedMonth(e.target.value);
-                          setSelectedYear(e.target.value.slice(0, 4));
-                        }
+                        setSelectedMonth(`${e.target.value}-${selectedMonth.slice(5, 7)}`);
+                        setSelectedYear(e.target.value);
                       }}
-                      className="px-2 py-1.5 text-xs font-semibold text-slate-900 bg-transparent focus:outline-none"
-                    />
+                      className="pr-2 pl-1 py-1.5 text-xs font-semibold text-slate-900 bg-transparent border-l border-slate-200 focus:outline-none cursor-pointer"
+                    >
+                      {availableYears.map((y) => (
+                        <option key={y} value={String(y)}>
+                          {language === 'bn' ? toBnNumber(y) : y}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="button"
-                      onClick={() => setSelectedMonth((m) => shiftYearMonth(m, 1))}
-                      className="p-2 hover:bg-slate-200/70 text-slate-700 transition-colors"
+                      onClick={() => {
+                        const next = shiftYearMonth(selectedMonth, 1);
+                        setSelectedMonth(next);
+                        setSelectedYear(next.slice(0, 4));
+                      }}
+                      className="p-2 hover:bg-slate-200/70 text-slate-700 transition-colors border-l border-slate-200"
                       title={language === 'bn' ? 'পরের মাস' : 'Next Month'}
                     >
                       <ChevronRight className="w-4 h-4" />
@@ -1049,7 +1386,10 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                             <td className="py-3 px-4">
                               <button
                                 type="button"
-                                onClick={() => setLedgerStaff(row.staff)}
+                                onClick={() => {
+                                  setLedgerYear(selectedYear);
+                                  setLedgerStaff(row.staff);
+                                }}
                                 className="text-left group"
                               >
                                 <div className="font-semibold text-slate-900 group-hover:text-blue-700">
@@ -1106,7 +1446,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                             </td>
                             <td className="py-3 px-4 text-right print:hidden">
                               <div className="inline-flex items-center justify-end gap-1.5">
-                                {row.status !== 'BeforeJoining' && row.status !== 'Resigned' && (
+                                {row.status !== 'Resigned' && (
                                   <button
                                     type="button"
                                     onClick={() => openPayModal(row)}
@@ -1139,7 +1479,10 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setLedgerStaff(row.staff)}
+                                  onClick={() => {
+                                    setLedgerYear(selectedYear);
+                                    setLedgerStaff(row.staff);
+                                  }}
                                   title={language === 'bn' ? 'সারা বছরের হিসাব' : 'Yearly Ledger'}
                                   className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-blue-700 hover:bg-blue-50"
                                 >
@@ -1260,7 +1603,10 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                           <td className="py-2.5 px-3 sticky left-0 bg-white z-10 border-r border-slate-200">
                             <button
                               type="button"
-                              onClick={() => setLedgerStaff(row.staff)}
+                              onClick={() => {
+                                setLedgerYear(selectedYear);
+                                setLedgerStaff(row.staff);
+                              }}
                               className="text-left hover:text-blue-700"
                             >
                               <div className="font-semibold text-slate-900 truncate max-w-[165px]">
@@ -1273,7 +1619,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                             </button>
                           </td>
                           {row.months.map((ms) => {
-                            let cellClass = 'bg-slate-50 text-slate-400 border-slate-200';
+                            let cellClass = 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100';
                             let cellText = '—';
                             if (ms.status === 'Paid') {
                               cellClass =
@@ -1293,8 +1639,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                               cellText = language === 'bn' ? 'আসন্ন' : 'Next';
                             }
 
-                            const isClickable =
-                              ms.status !== 'BeforeJoining' && ms.status !== 'Resigned';
+                            const isClickable = ms.status !== 'Resigned';
 
                             return (
                               <td key={ms.month} className="py-1.5 px-1 text-center">
@@ -1472,7 +1817,11 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                 <p className="text-xs text-slate-500 mt-0.5">
                   {payModalSummary.staff.nameBn || payModalSummary.staff.nameEn} ·{' '}
                   {formatSchoolScopedId(payModalSummary.staff.employeeId, activeSchoolCode)} ·{' '}
-                  {formatMonthLabel(payModalSummary.month, language)}
+                  {payMode === 'multi'
+                    ? language === 'bn'
+                      ? `${toBnNumber(multiMonthSummaries.length)} মাস একসাথে`
+                      : `${multiMonthSummaries.length} Months Selected`
+                    : formatMonthLabel(payModalSummary.month, language)}
                 </p>
               </div>
               <button
@@ -1491,7 +1840,405 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
             )}
 
             <form onSubmit={handleSaveSalaryPayment} className="mt-4 space-y-4 text-xs">
-              {/* Earnings & Deductions Inputs */}
+              {/* Salary Month & Year Selector inside Modal */}
+              <div className="p-3.5 bg-indigo-50/70 rounded-xl border border-indigo-200 space-y-3">
+                {/* Mode Toggle Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-indigo-200/70">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-indigo-700 shrink-0" />
+                    <div>
+                      <div className="font-bold text-slate-900">
+                        {language === 'bn'
+                          ? 'কোন মাসের বেতন পরিশোধ করবেন?'
+                          : 'Salary Month Selection'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {language === 'bn'
+                          ? 'একক মাস অথবা একসাথে ২-৩+ মাস সিলেক্ট করে পরিশোধ করুন'
+                          : 'Pay a single month or select 2–3+ months together'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="inline-flex items-center p-0.5 bg-white border border-indigo-200 rounded-lg self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => switchPayMode('single')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        payMode === 'single'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {language === 'bn' ? 'একক মাস' : 'Single Month'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchPayMode('multi')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        payMode === 'multi'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {language === 'bn' ? 'একসাথে ২-৩+ মাস' : 'Multi-Month (2–3+)'}
+                    </button>
+                  </div>
+                </div>
+
+                {payMode === 'single' ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center border border-indigo-200 rounded-lg bg-white overflow-hidden shadow-2xs">
+                        <button
+                          type="button"
+                          onClick={() => handleChangePayModalMonth(shiftYearMonth(payModalSummary.month, -1))}
+                          className="p-1.5 hover:bg-indigo-50 text-slate-700 transition-colors"
+                          title={language === 'bn' ? 'আগের মাস' : 'Previous Month'}
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <select
+                          aria-label={language === 'bn' ? 'বেতনের মাস' : 'Salary Month'}
+                          value={payModalSummary.month.slice(5, 7)}
+                          onChange={(e) =>
+                            handleChangePayModalMonth(`${payModalSummary.month.slice(0, 4)}-${e.target.value}`)
+                          }
+                          className="px-2 py-1.5 text-xs font-bold text-slate-900 bg-white focus:outline-none cursor-pointer"
+                        >
+                          {PAYROLL_MONTHS.map((m) => (
+                            <option key={m.key} value={m.key}>
+                              {language === 'bn' ? m.nameBn : m.nameEn}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label={language === 'bn' ? 'বেতনের বছর' : 'Salary Year'}
+                          value={payModalSummary.month.slice(0, 4)}
+                          onChange={(e) =>
+                            handleChangePayModalMonth(`${e.target.value}-${payModalSummary.month.slice(5, 7)}`)
+                          }
+                          className="pr-2 pl-1.5 py-1.5 text-xs font-bold text-slate-900 bg-white border-l border-indigo-100 focus:outline-none cursor-pointer"
+                        >
+                          {availableYears.map((y) => (
+                            <option key={y} value={String(y)}>
+                              {language === 'bn' ? toBnNumber(y) : y}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleChangePayModalMonth(shiftYearMonth(payModalSummary.month, 1))}
+                          className="p-1.5 hover:bg-indigo-50 text-slate-700 transition-colors border-l border-indigo-100"
+                          title={language === 'bn' ? 'পরের মাস' : 'Next Month'}
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                      {renderStatusBadge(payModalSummary.status)}
+                    </div>
+
+                    {/* Quick Month Chips (Pending Due Months or Recent Months) */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-indigo-200/70">
+                      <span className="text-[11px] font-semibold text-indigo-900 mr-1">
+                        {payModalPendingMonths.length > 0
+                          ? language === 'bn'
+                            ? 'বকেয়া মাস (ক্লিক করুন):'
+                            : 'Pending Dues:'
+                          : language === 'bn'
+                          ? 'দ্রুত মাস নির্বাচন:'
+                          : 'Quick Select:'}
+                      </span>
+                      {(payModalPendingMonths.length > 0
+                        ? payModalPendingMonths
+                        : [2, 1, 0].map((offset) =>
+                            computeStaffMonthSummary(
+                              payModalSummary.staff,
+                              shiftYearMonth(currentYm, -offset),
+                              salaryPayments,
+                              currentYm
+                            )
+                          )
+                      ).map((ms) => {
+                        const isSelected = ms.month === payModalSummary.month;
+                        return (
+                          <button
+                            key={ms.month}
+                            type="button"
+                            onClick={() => handleChangePayModalMonth(ms.month)}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                              isSelected
+                                ? 'bg-indigo-700 text-white border-indigo-700'
+                                : ms.status === 'Due' || ms.status === 'Partial'
+                                ? 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {formatMonthLabel(ms.month, language)}
+                            {ms.dueAmount > 0 && !isSelected ? ` · ${formatTaka(ms.dueAmount)}` : ''}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => switchPayMode('multi')}
+                        className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300 hover:bg-indigo-200 transition-colors"
+                      >
+                        {language === 'bn' ? '+ একসাথে একাধিক মাস দিন' : '+ Select Multiple Months'}
+                      </button>
+                    </div>
+
+                    {payModalSummary.status === 'BeforeJoining' && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        {language === 'bn'
+                          ? 'তথ্য: এই মাসটি স্টাফের যোগদানের তারিখের আগের, তবে প্রয়োজনে আপনি এখান থেকে সরাসরি বেতন পরিশোধ করতে পারবেন।'
+                          : 'Note: This month is before the recorded joining date, but you can still disburse salary if needed.'}
+                      </div>
+                    )}
+                    {payModalSummary.status === 'Paid' && (
+                      <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                        {language === 'bn'
+                          ? `${formatMonthLabel(payModalSummary.month, 'bn')} মাসের সম্পূর্ণ বেতন ইতোমধ্যে পরিশোধিত হয়েছে। অন্য মাসের বেতন দিতে উপরের মাস পরিবর্তন করুন অথবা বোনাস যোগ করুন।`
+                          : `Salary for ${formatMonthLabel(payModalSummary.month, 'en')} is already fully paid. Pick another month above or add a bonus.`}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  /* MULTI-MONTH CHECKBOX SELECTION UI */
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          {language === 'bn' ? 'বছর দেখুন:' : 'Year:'}
+                        </span>
+                        <select
+                          aria-label={language === 'bn' ? 'একাধিক মাসের বছর' : 'Multi-Month Year'}
+                          value={multiBrowseYear}
+                          onChange={(e) => setMultiBrowseYear(e.target.value)}
+                          className="px-2.5 py-1 text-xs font-bold border border-indigo-200 rounded-lg bg-white text-slate-900 cursor-pointer"
+                        >
+                          {availableYears.map((y) => (
+                            <option key={y} value={String(y)}>
+                              {language === 'bn' ? toBnNumber(y) : y}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pending = getStaffPendingMonths(
+                              payModalSummary.staff,
+                              multiBrowseYear,
+                              salaryPayments,
+                              currentYm
+                            ).map((m) => m.month);
+                            applyMultiMonthPreset(pending);
+                          }}
+                          className="px-2 py-1 text-[11px] font-semibold bg-white border border-rose-200 text-rose-700 rounded-md hover:bg-rose-50"
+                        >
+                          {language === 'bn' ? 'সব বকেয়া মাস' : 'All Pending Dues'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyMultiMonthPreset([
+                              shiftYearMonth(currentYm, -1),
+                              currentYm,
+                            ])
+                          }
+                          className="px-2 py-1 text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 rounded-md hover:bg-indigo-50"
+                        >
+                          {language === 'bn' ? 'শেষ ২ মাস' : 'Last 2 Mo'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyMultiMonthPreset([
+                              shiftYearMonth(currentYm, -2),
+                              shiftYearMonth(currentYm, -1),
+                              currentYm,
+                            ])
+                          }
+                          className="px-2 py-1 text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 rounded-md hover:bg-indigo-50"
+                        >
+                          {language === 'bn' ? 'শেষ ৩ মাস' : 'Last 3 Mo'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyMultiMonthPreset([])}
+                          className="px-2 py-1 text-[11px] font-semibold bg-white border border-slate-200 text-slate-600 rounded-md hover:bg-slate-50"
+                        >
+                          {language === 'bn' ? 'সব বাদ' : 'Clear'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 12-month checkbox grid */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                      {PAYROLL_MONTHS.map((m) => {
+                        const ym = `${multiBrowseYear}-${m.key}`;
+                        const ms = computeStaffMonthSummary(
+                          payModalSummary.staff,
+                          ym,
+                          salaryPayments,
+                          currentYm
+                        );
+                        const remaining = Math.max(0, ms.netPayable - ms.paidAmount);
+                        const isPaid = remaining <= 0;
+                        const isChecked = selectedMultiMonths.includes(ym) && !isPaid;
+                        return (
+                          <button
+                            key={ym}
+                            type="button"
+                            disabled={isPaid}
+                            onClick={() => toggleMultiMonthSelection(ym)}
+                            className={`p-2 rounded-lg border text-left transition-all flex items-start justify-between gap-1.5 ${
+                              isPaid
+                                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 opacity-75 cursor-not-allowed'
+                                : isChecked
+                                ? 'bg-indigo-600 border-indigo-700 text-white shadow-xs'
+                                : 'bg-white border-slate-200 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-[11px] truncate">
+                                {language === 'bn' ? m.nameBn : m.nameEn}
+                              </div>
+                              <div
+                                className={`text-[10px] font-mono mt-0.5 ${
+                                  isPaid
+                                    ? 'text-emerald-700'
+                                    : isChecked
+                                    ? 'text-indigo-100'
+                                    : ms.status === 'Due' || ms.status === 'Partial'
+                                    ? 'text-rose-600 font-semibold'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {isPaid
+                                  ? language === 'bn'
+                                    ? '✓ পরিশোধিত'
+                                    : '✓ Paid'
+                                  : formatTaka(remaining)}
+                              </div>
+                            </div>
+                            <span className="shrink-0 mt-0.5">
+                              {isPaid ? (
+                                <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : isChecked ? (
+                                <CheckSquare className="w-3.5 h-3.5 text-white" />
+                              ) : (
+                                <Square className="w-3.5 h-3.5 text-slate-300" />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Selected Months Strip (including cross-year selections) */}
+                    <div className="p-2.5 bg-white rounded-lg border border-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          {language === 'bn'
+                            ? `নির্বাচিত (${toBnNumber(multiMonthSummaries.length)}টি):`
+                            : `Selected (${multiMonthSummaries.length}):`}
+                        </span>
+                        {multiMonthSummaries.length === 0 ? (
+                          <span className="text-[11px] text-rose-600 font-medium">
+                            {language === 'bn'
+                              ? 'উপরের তালিকা থেকে ২-৩টি বা যেকোনো বকেয়া মাস টিক দিন'
+                              : 'Check 2–3 or more unpaid months above'}
+                          </span>
+                        ) : (
+                          multiMonthSummaries.map((ms) => (
+                            <span
+                              key={ms.month}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-semibold"
+                            >
+                              <span>
+                                {formatMonthLabel(ms.month, language)} ({formatTaka(Math.max(0, ms.netPayable - ms.paidAmount))})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleMultiMonthSelection(ms.month)}
+                                className="text-indigo-500 hover:text-rose-600"
+                                title={language === 'bn' ? 'বাদ দিন' : 'Remove'}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))
+                        )}
+                      </div>
+                      <div className="font-mono font-bold text-rose-600 text-xs whitespace-nowrap">
+                        {language === 'bn' ? 'মোট বকেয়া:' : 'Total Due:'} {formatTaka(multiTotalRemaining)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {payMode === 'multi' ? (
+                /* MULTI-MONTH SUMMARY BREAKDOWN */
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                    <span className="font-bold text-slate-800">
+                      {language === 'bn'
+                        ? 'নির্বাচিত মাসসমূহের বেতন হিসাব (Multi-Month Breakdown)'
+                        : 'Selected Months Salary Breakdown'}
+                    </span>
+                    <span className="font-mono font-bold text-indigo-700">
+                      {language === 'bn'
+                        ? `${toBnNumber(multiMonthSummaries.length)}টি মাস · মোট ${formatTaka(multiTotalRemaining)}`
+                        : `${multiMonthSummaries.length} Months · ${formatTaka(multiTotalRemaining)}`}
+                    </span>
+                  </div>
+                  {multiMonthSummaries.length === 0 ? (
+                    <div className="text-center py-3 text-slate-500 text-[11px]">
+                      {language === 'bn'
+                        ? 'কোনো মাস নির্বাচিত হয়নি। উপরের চেকবক্স থেকে মাস সিলেক্ট করুন।'
+                        : 'No months selected yet. Check months above to calculate combined payout.'}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-200">
+                      {multiMonthSummaries.map((ms) => {
+                        const rem = Math.max(0, ms.netPayable - ms.paidAmount);
+                        return (
+                          <div
+                            key={ms.month}
+                            className="py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-slate-900">
+                                {formatMonthLabel(ms.month, language)}
+                              </span>
+                              {renderStatusBadge(ms.status)}
+                            </div>
+                            <div className="flex items-center gap-3 font-mono tabular-nums">
+                              <span className="text-slate-500">
+                                {language === 'bn' ? 'নিট:' : 'Net:'} {formatTaka(ms.netPayable)}
+                              </span>
+                              {ms.paidAmount > 0 && (
+                                <span className="text-emerald-700">
+                                  {language === 'bn' ? 'জমা:' : 'Paid:'} {formatTaka(ms.paidAmount)}
+                                </span>
+                              )}
+                              <span className="font-bold text-rose-600">
+                                {language === 'bn' ? 'বকেয়া:' : 'Due:'} {formatTaka(rem)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+              /* Earnings & Deductions Inputs (Single Month Mode) */
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
                   <div className="font-bold text-slate-800 border-b border-slate-200 pb-1.5">
@@ -1618,6 +2365,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                   </div>
                 </div>
               </div>
+              )}
 
               {/* Payment Execution Details */}
               <div className="p-3.5 bg-blue-50/50 rounded-xl border border-blue-200/80 space-y-3">
@@ -1701,12 +2449,18 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
                       {language === 'bn' ? 'ভাউচার নং' : 'Voucher No'}
                     </label>
-                    <input
-                      type="text"
-                      value={payVoucherNo}
-                      onChange={(e) => setPayVoucherNo(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white font-mono"
-                    />
+                    {payMode === 'multi' ? (
+                      <div className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium">
+                        {language === 'bn' ? 'স্বয়ংক্রিয় (প্রতি মাসে আলাদা)' : 'Auto-generated per month'}
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        value={payVoucherNo}
+                        onChange={(e) => setPayVoucherNo(e.target.value)}
+                        className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white font-mono"
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -1824,17 +2578,17 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
       {showBulkModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full p-6 my-8 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   {language === 'bn'
-                    ? `${formatMonthLabel(selectedMonth, 'bn')} - একসাথে বেতন পরিশোধ`
-                    : `Bulk Payroll Settlement - ${formatMonthLabel(selectedMonth, 'en')}`}
+                    ? `${formatMonthLabel(bulkMonth, 'bn')} - একসাথে বেতন পরিশোধ`
+                    : `Bulk Payroll Settlement - ${formatMonthLabel(bulkMonth, 'en')}`}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {language === 'bn'
-                    ? 'সিলেক্ট করা সকল স্টাফের অবশিষ্ট বকেয়া এক ক্লিকে পরিশোধ হয়ে যাবে'
-                    : 'Settle remaining salary due for all selected staff in one action'}
+                    ? 'মাস পরিবর্তন করে বা সিলেক্ট করা সকল স্টাফের অবশিষ্ট বকেয়া এক ক্লিকে পরিশোধ করুন'
+                    : 'Choose salary month and settle remaining due for all selected staff'}
                 </p>
               </div>
               <button
@@ -1847,25 +2601,57 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
             </div>
 
             <form onSubmit={handleConfirmBulkPay} className="mt-4 space-y-4 text-xs">
+              <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-slate-800">
+                  {language === 'bn' ? 'কোন মাসের বেতন পরিশোধ করবেন?' : 'Target Salary Month:'}
+                </span>
+                <div className="flex items-center border border-indigo-200 rounded-lg bg-white overflow-hidden">
+                  <select
+                    aria-label={language === 'bn' ? 'বাল্ক বেতনের মাস' : 'Bulk Salary Month'}
+                    value={bulkMonth.slice(5, 7)}
+                    onChange={(e) => handleChangeBulkMonth(`${bulkMonth.slice(0, 4)}-${e.target.value}`)}
+                    className="px-2.5 py-1.5 text-xs font-bold text-slate-900 bg-white focus:outline-none cursor-pointer"
+                  >
+                    {PAYROLL_MONTHS.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {language === 'bn' ? m.nameBn : m.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={language === 'bn' ? 'বাল্ক বেতনের বছর' : 'Bulk Salary Year'}
+                    value={bulkMonth.slice(0, 4)}
+                    onChange={(e) => handleChangeBulkMonth(`${e.target.value}-${bulkMonth.slice(5, 7)}`)}
+                    className="px-2.5 py-1.5 text-xs font-bold text-slate-900 bg-white border-l border-indigo-100 focus:outline-none cursor-pointer"
+                  >
+                    {availableYears.map((y) => (
+                      <option key={y} value={String(y)}>
+                        {language === 'bn' ? toBnNumber(y) : y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between">
                 <button
                   type="button"
                   onClick={() => {
-                    if (bulkSelectedStaffIds.size === unpaidForMonth.length) {
+                    if (bulkSelectedStaffIds.size === bulkUnpaidForMonth.length) {
                       setBulkSelectedStaffIds(new Set());
                     } else {
-                      setBulkSelectedStaffIds(new Set(unpaidForMonth.map((u) => u.staff.id)));
+                      setBulkSelectedStaffIds(new Set(bulkUnpaidForMonth.map((u) => u.staff.id)));
                     }
                   }}
                   className="text-xs font-semibold text-blue-700 hover:underline flex items-center gap-1"
                 >
-                  {bulkSelectedStaffIds.size === unpaidForMonth.length ? (
+                  {bulkUnpaidForMonth.length > 0 && bulkSelectedStaffIds.size === bulkUnpaidForMonth.length ? (
                     <CheckSquare className="w-3.5 h-3.5" />
                   ) : (
                     <Square className="w-3.5 h-3.5" />
                   )}
                   <span>
-                    {bulkSelectedStaffIds.size === unpaidForMonth.length
+                    {bulkUnpaidForMonth.length > 0 && bulkSelectedStaffIds.size === bulkUnpaidForMonth.length
                       ? language === 'bn'
                         ? 'সব আনসিলেক্ট করুন'
                         : 'Deselect All'
@@ -1877,7 +2663,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                 <span className="font-mono font-bold text-slate-900">
                   {language === 'bn' ? 'মোট পরিশোধযোগ্য:' : 'Total Selected:'}{' '}
                   {formatTaka(
-                    unpaidForMonth
+                    bulkUnpaidForMonth
                       .filter((u) => bulkSelectedStaffIds.has(u.staff.id))
                       .reduce((sum, u) => sum + u.dueAmount, 0)
                   )}
@@ -1885,44 +2671,52 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
               </div>
 
               <div className="max-h-60 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
-                {unpaidForMonth.map((u) => {
-                  const checked = bulkSelectedStaffIds.has(u.staff.id);
-                  return (
-                    <label
-                      key={u.staff.id}
-                      className="flex items-center justify-between px-3.5 py-2.5 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleBulkStaff(u.staff.id)}
-                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                        />
-                        <div>
-                          <div className="font-semibold text-slate-900">
-                            {u.staff.nameBn || u.staff.nameEn}
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            {formatSchoolScopedId(u.staff.employeeId, activeSchoolCode)} · {u.staff.designation}
+                {bulkUnpaidForMonth.length === 0 ? (
+                  <div className="p-6 text-center text-slate-500 text-xs">
+                    {language === 'bn'
+                      ? `${formatMonthLabel(bulkMonth, 'bn')} মাসে কোনো বকেয়া বেতন বাকি নেই।`
+                      : `No unpaid salary dues found for ${formatMonthLabel(bulkMonth, 'en')}.`}
+                  </div>
+                ) : (
+                  bulkUnpaidForMonth.map((u) => {
+                    const checked = bulkSelectedStaffIds.has(u.staff.id);
+                    return (
+                      <label
+                        key={u.staff.id}
+                        className="flex items-center justify-between px-3.5 py-2.5 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleBulkStaff(u.staff.id)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              {u.staff.nameBn || u.staff.nameEn}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              {formatSchoolScopedId(u.staff.employeeId, activeSchoolCode)} · {u.staff.designation}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <div className="text-right font-mono tabular-nums">
-                        <div className="font-bold text-rose-600">{formatTaka(u.dueAmount)}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {u.status === 'Partial'
-                            ? language === 'bn'
-                              ? 'বাকি অংশ'
-                              : 'Remaining'
-                            : language === 'bn'
-                            ? 'পূর্ণ বেতন'
-                            : 'Full Due'}
+                        <div className="text-right font-mono tabular-nums">
+                          <div className="font-bold text-rose-600">{formatTaka(u.dueAmount)}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {u.status === 'Partial'
+                              ? language === 'bn'
+                                ? 'বাকি অংশ'
+                                : 'Remaining'
+                              : language === 'bn'
+                              ? 'পূর্ণ বেতন'
+                              : 'Full Due'}
+                          </div>
                         </div>
-                      </div>
-                    </label>
-                  );
-                })}
+                      </label>
+                    );
+                  })
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2010,24 +2804,38 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
       {ledgerStaff && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-3xl w-full p-6 my-8 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between pb-3 border-b border-slate-200">
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   {ledgerStaff.nameBn || ledgerStaff.nameEn} —{' '}
-                  {language === 'bn' ? `${toBnNumber(selectedYear)} সালের বেতন খতিয়ান` : `${selectedYear} Salary Ledger`}
+                  {language === 'bn' ? `${toBnNumber(ledgerYear)} সালের বেতন খতিয়ান` : `${ledgerYear} Salary Ledger`}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {formatSchoolScopedId(ledgerStaff.employeeId, activeSchoolCode)} · {ledgerStaff.designation} ·{' '}
                   {language === 'bn' ? 'যোগদান:' : 'Joined:'} {formatDate(ledgerStaff.joiningDate)}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setLedgerStaff(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label={language === 'bn' ? 'খতিয়ানের বছর' : 'Ledger Year'}
+                  value={ledgerYear}
+                  onChange={(e) => setLedgerYear(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg bg-slate-50 text-slate-900"
+                >
+                  {availableYears.map((y) => (
+                    <option key={y} value={String(y)}>
+                      {language === 'bn' ? toBnNumber(y) : y}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setLedgerStaff(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 overflow-x-auto border border-slate-200 rounded-xl">
@@ -2044,7 +2852,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {PAYROLL_MONTHS.map((m) => {
-                    const ym = `${selectedYear}-${m.key}`;
+                    const ym = `${ledgerYear}-${m.key}`;
                     const ms = computeStaffMonthSummary(ledgerStaff, ym, salaryPayments, currentYm);
                     return (
                       <tr key={ym} className="hover:bg-slate-50/70">
@@ -2052,7 +2860,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                           {formatMonthLabel(ym, language)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {ms.status === 'BeforeJoining' ? '—' : formatTaka(ms.netPayable)}
+                          {formatTaka(ms.netPayable)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700 font-semibold">
                           {formatTaka(ms.paidAmount)}
@@ -2067,7 +2875,7 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                         <td className="py-2.5 px-3 text-center">{renderStatusBadge(ms.status)}</td>
                         <td className="py-2.5 px-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            {ms.status !== 'BeforeJoining' && ms.status !== 'Resigned' && (
+                            {ms.status !== 'Resigned' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2084,9 +2892,13 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
                                   ? language === 'bn'
                                     ? 'পরিশোধ'
                                     : 'Pay'
+                                  : ms.status === 'Paid'
+                                  ? language === 'bn'
+                                    ? 'বিস্তারিত'
+                                    : 'Edit'
                                   : language === 'bn'
-                                  ? 'বিস্তারিত'
-                                  : 'Edit'}
+                                  ? 'বেতন দিন'
+                                  : 'Pay'}
                               </button>
                             )}
                             <button
@@ -2115,13 +2927,57 @@ export const StaffSalaryPayrollTab: React.FC<StaffSalaryPayrollTabProps> = ({
       {payslipSummary && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full p-6 print:p-0 print:border-none print:shadow-none my-8">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 print:hidden">
               <h3 className="font-bold text-slate-900 text-sm">
                 {language === 'bn'
                   ? `বেতন বিবরণী ও রসিদ (${formatMonthLabel(payslipSummary.month, 'bn')})`
                   : `Salary Payslip (${formatMonthLabel(payslipSummary.month, 'en')})`}
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
+                  <select
+                    aria-label={language === 'bn' ? 'স্লিপের মাস' : 'Payslip Month'}
+                    value={payslipSummary.month.slice(5, 7)}
+                    onChange={(e) =>
+                      setPayslipSummary(
+                        computeStaffMonthSummary(
+                          payslipSummary.staff,
+                          `${payslipSummary.month.slice(0, 4)}-${e.target.value}`,
+                          salaryPayments,
+                          currentYm
+                        )
+                      )
+                    }
+                    className="px-2 py-1 text-xs font-semibold text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+                  >
+                    {PAYROLL_MONTHS.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {language === 'bn' ? m.nameBn : m.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={language === 'bn' ? 'স্লিপের বছর' : 'Payslip Year'}
+                    value={payslipSummary.month.slice(0, 4)}
+                    onChange={(e) =>
+                      setPayslipSummary(
+                        computeStaffMonthSummary(
+                          payslipSummary.staff,
+                          `${e.target.value}-${payslipSummary.month.slice(5, 7)}`,
+                          salaryPayments,
+                          currentYm
+                        )
+                      )
+                    }
+                    className="px-2 py-1 text-xs font-semibold text-slate-900 bg-transparent border-l border-slate-200 focus:outline-none cursor-pointer"
+                  >
+                    {availableYears.map((y) => (
+                      <option key={y} value={String(y)}>
+                        {language === 'bn' ? toBnNumber(y) : y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <button
                   type="button"
                   onClick={() => window.print()}

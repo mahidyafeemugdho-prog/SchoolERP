@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { computeStaffMonthSummary, shiftYearMonth, formatMonthLabel } from '../../../src/utils/payrollCalculator';
+import {
+  computeStaffMonthSummary,
+  getStaffPendingMonths,
+  getPayrollYearRange,
+  allocateMultiMonthSalaryPayment,
+  shiftYearMonth,
+  formatMonthLabel,
+} from '../../../src/utils/payrollCalculator';
 import { Staff, StaffSalaryPayment } from '../../../src/types';
 
 const sampleStaff: Staff = {
@@ -98,6 +105,126 @@ describe('payrollCalculator', () => {
     expect(paidSummary.status).toBe('Paid');
   });
 
+  it('lists pending Due and Partial months for a staff member in a year', () => {
+    const decPaid: StaffSalaryPayment = {
+      id: 'sal_dec',
+      voucherNo: 'SAL-202612-001',
+      staffId: sampleStaff.id,
+      employeeId: sampleStaff.employeeId,
+      staffNameEn: sampleStaff.nameEn,
+      staffNameBn: sampleStaff.nameBn,
+      designation: sampleStaff.designation,
+      department: sampleStaff.department,
+      month: '2026-12',
+      basicSalary: 30000,
+      houseRentAllowance: 8000,
+      medicalAllowance: 2000,
+      otherAllowance: 1000,
+      bonus: 0,
+      grossSalary: 41000,
+      providentFundDeduction: 3000,
+      otherDeduction: 0,
+      netPayable: 38000,
+      paidAmount: 38000,
+      dueAmount: 0,
+      status: 'Paid',
+      paymentDate: '2026-12-10',
+      paymentMethod: 'Cash',
+      paidBy: 'Admin',
+      createdAt: '2026-12-10T10:00:00Z',
+    };
+    const pending = getStaffPendingMonths(sampleStaff, '2026', [decPaid], '2026-12');
+    const pendingMonths = pending.map((p) => p.month);
+    expect(pendingMonths).toContain('2026-10');
+    expect(pendingMonths).toContain('2026-11');
+    expect(pendingMonths).not.toContain('2026-12');
+    expect(pendingMonths).not.toContain('2026-02');
+  });
+
+  it('builds sorted payroll year range including historical payment years', () => {
+    const years = getPayrollYearRange('2026-12', [
+      {
+        id: 'sal_old',
+        voucherNo: 'SAL-202310-001',
+        staffId: sampleStaff.id,
+        employeeId: sampleStaff.employeeId,
+        staffNameEn: sampleStaff.nameEn,
+        staffNameBn: sampleStaff.nameBn,
+        designation: sampleStaff.designation,
+        department: sampleStaff.department,
+        month: '2023-10',
+        basicSalary: 30000,
+        houseRentAllowance: 0,
+        medicalAllowance: 0,
+        otherAllowance: 0,
+        bonus: 0,
+        grossSalary: 30000,
+        providentFundDeduction: 0,
+        otherDeduction: 0,
+        netPayable: 30000,
+        paidAmount: 30000,
+        dueAmount: 0,
+        status: 'Paid',
+        paymentDate: '2023-10-30',
+        paymentMethod: 'Cash',
+        paidBy: 'Admin',
+        createdAt: '2023-10-30T10:00:00Z',
+      },
+    ]);
+    expect(years).toEqual([2023, 2024, 2025, 2026, 2027]);
+  });
+
+  it('allocates full and partial multi-month salary payouts in chronological order', () => {
+    const oct = computeStaffMonthSummary(sampleStaff, '2026-10', [], '2026-12'); // 38000 due
+    const novPartialPayment: StaffSalaryPayment = {
+      id: 'sal_nov_1',
+      voucherNo: 'SAL-202611-001',
+      staffId: sampleStaff.id,
+      employeeId: sampleStaff.employeeId,
+      staffNameEn: sampleStaff.nameEn,
+      staffNameBn: sampleStaff.nameBn,
+      designation: sampleStaff.designation,
+      department: sampleStaff.department,
+      month: '2026-11',
+      basicSalary: 30000,
+      houseRentAllowance: 8000,
+      medicalAllowance: 2000,
+      otherAllowance: 1000,
+      bonus: 0,
+      grossSalary: 41000,
+      providentFundDeduction: 3000,
+      otherDeduction: 0,
+      netPayable: 38000,
+      paidAmount: 18000,
+      dueAmount: 20000,
+      status: 'Partial',
+      paymentDate: '2026-11-05',
+      paymentMethod: 'Cash',
+      paidBy: 'Admin',
+      createdAt: '2026-11-05T10:00:00Z',
+    };
+    const nov = computeStaffMonthSummary(sampleStaff, '2026-11', [novPartialPayment], '2026-12'); // 20000 due
+    const dec = computeStaffMonthSummary(sampleStaff, '2026-12', [novPartialPayment], '2026-12'); // 38000 due
+
+    // Full 3-month payment (passed unsorted to ensure chronological sorting)
+    const fullRes = allocateMultiMonthSalaryPayment([dec, oct, nov], 96000);
+    expect(fullRes.totalRemainingBefore).toBe(96000);
+    expect(fullRes.totalAllocated).toBe(96000);
+    expect(fullRes.allocations.map((a) => [a.summary.month, a.payNow, a.nextStatus])).toEqual([
+      ['2026-10', 38000, 'Paid'],
+      ['2026-11', 20000, 'Paid'],
+      ['2026-12', 38000, 'Paid'],
+    ]);
+
+    // Partial lump-sum across 3 months (50,000 pays Oct in full + 12,000 of Nov)
+    const partialRes = allocateMultiMonthSalaryPayment([dec, oct, nov], 50000);
+    expect(partialRes.totalAllocated).toBe(50000);
+    expect(partialRes.allocations.map((a) => [a.summary.month, a.payNow, a.dueAfter, a.nextStatus])).toEqual([
+      ['2026-10', 38000, 0, 'Paid'],
+      ['2026-11', 12000, 8000, 'Partial'],
+    ]);
+  });
+
   it('shifts and formats YYYY-MM cleanly', () => {
     expect(shiftYearMonth('2026-01', -1)).toBe('2025-12');
     expect(shiftYearMonth('2026-12', 1)).toBe('2027-01');
@@ -105,3 +232,5 @@ describe('payrollCalculator', () => {
     expect(formatMonthLabel('2026-11', 'en')).toBe('November 2026');
   });
 });
+
+

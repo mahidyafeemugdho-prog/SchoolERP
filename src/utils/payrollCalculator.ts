@@ -181,3 +181,90 @@ export function computeStaffMonthSummary(
     payments: [],
   };
 }
+
+export function getStaffPendingMonths(
+  member: Staff,
+  year: string,
+  allPayments: StaffSalaryPayment[],
+  currentYm: string = getCurrentYearMonth()
+): StaffMonthPayrollSummary[] {
+  if (!year || !/^\d{4}$/.test(year)) return [];
+  return PAYROLL_MONTHS.map((m) =>
+    computeStaffMonthSummary(member, `${year}-${m.key}`, allPayments, currentYm)
+  ).filter((ms) => ms.status === 'Due' || ms.status === 'Partial');
+}
+
+export function getPayrollYearRange(
+  currentYm: string,
+  allPayments: StaffSalaryPayment[],
+  extraYears: Array<string | number> = []
+): number[] {
+  const curY = Number((currentYm || getCurrentYearMonth()).slice(0, 4)) || new Date().getFullYear();
+  const set = new Set<number>([curY - 2, curY - 1, curY, curY + 1]);
+  allPayments.forEach((p) => {
+    const y = Number((p.month || '').slice(0, 4));
+    if (!isNaN(y) && y > 2000 && y < 2100) set.add(y);
+  });
+  extraYears.forEach((yr) => {
+    const y = Number(String(yr).slice(0, 4));
+    if (!isNaN(y) && y > 2000 && y < 2100) set.add(y);
+  });
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+export interface MultiMonthSalaryAllocation {
+  summary: StaffMonthPayrollSummary;
+  payNow: number;
+  dueAfter: number;
+  nextStatus: StaffSalaryPayment['status'];
+}
+
+export function allocateMultiMonthSalaryPayment(
+  summaries: StaffMonthPayrollSummary[],
+  totalAmountToPay: number
+): {
+  allocations: MultiMonthSalaryAllocation[];
+  totalAllocated: number;
+  totalRemainingBefore: number;
+} {
+  const ordered = [...summaries]
+    .filter((s) => Math.max(0, s.netPayable - s.paidAmount) > 0)
+    .sort((a, b) => a.month.localeCompare(b.month));
+
+  const totalRemainingBefore = ordered.reduce(
+    (sum, s) => sum + Math.max(0, s.netPayable - s.paidAmount),
+    0
+  );
+
+  let budget = Math.max(0, Number(totalAmountToPay) || 0);
+  const allocations: MultiMonthSalaryAllocation[] = [];
+  let totalAllocated = 0;
+
+  for (const summary of ordered) {
+    if (budget <= 0) break;
+    const monthRemaining = Math.max(0, summary.netPayable - summary.paidAmount);
+    if (monthRemaining <= 0) continue;
+    const payNow = Math.min(monthRemaining, budget);
+    const dueAfter = Math.max(0, monthRemaining - payNow);
+    const totalPaidAfter = summary.paidAmount + payNow;
+    const nextStatus: StaffSalaryPayment['status'] =
+      dueAfter === 0 ? 'Paid' : totalPaidAfter > 0 ? 'Partial' : 'Unpaid';
+
+    allocations.push({
+      summary,
+      payNow,
+      dueAfter,
+      nextStatus,
+    });
+    totalAllocated += payNow;
+    budget -= payNow;
+  }
+
+  return {
+    allocations,
+    totalAllocated,
+    totalRemainingBefore,
+  };
+}
+
+

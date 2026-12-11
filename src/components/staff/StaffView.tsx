@@ -4,7 +4,13 @@ import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
 import { Staff, StaffSalaryPayment } from '../../types';
 import { StaffSalaryPayrollTab } from './StaffSalaryPayrollTab';
-import { computeStaffMonthSummary, getCurrentYearMonth, formatMonthLabel } from '../../utils/payrollCalculator';
+import {
+  PAYROLL_MONTHS,
+  computeStaffMonthSummary,
+  getCurrentYearMonth,
+  getPayrollYearRange,
+  formatMonthLabel,
+} from '../../utils/payrollCalculator';
 import { useSchool } from '../../context/SchoolContext';
 import {
   Users,
@@ -89,6 +95,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
   const [selectedDept, setSelectedDept] = useState<string>('all');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [showPayslipModal, setShowPayslipModal] = useState<boolean>(false);
+  const [payslipMonth, setPayslipMonth] = useState<string>(() => getCurrentYearMonth());
   const [showIdCardModal, setShowIdCardModal] = useState<boolean>(false);
   const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null);
   const [selectedStaffForIdCard, setSelectedStaffForIdCard] = useState<Staff | null>(null);
@@ -321,6 +328,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
 
   const handlePrintPayslip = (staffMember: Staff) => {
     setSelectedStaff(staffMember);
+    setPayslipMonth(getCurrentYearMonth());
     setShowPayslipModal(true);
   };
 
@@ -1176,11 +1184,37 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full p-6 print:p-0 print:border-none print:shadow-none">
             {/* Header controls (hidden when printing) */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 print:hidden">
               <h3 className="font-bold text-slate-900 text-sm">
                 {language === 'bn' ? 'বেতন বিবরণী স্লিপ (Payslip)' : 'Official Salary Payslip'}
               </h3>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center border border-slate-200 rounded-lg bg-slate-50 overflow-hidden">
+                  <select
+                    aria-label={language === 'bn' ? 'স্লিপের মাস' : 'Payslip Month'}
+                    value={payslipMonth.slice(5, 7)}
+                    onChange={(e) => setPayslipMonth(`${payslipMonth.slice(0, 4)}-${e.target.value}`)}
+                    className="px-2 py-1 text-xs font-semibold text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+                  >
+                    {PAYROLL_MONTHS.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {language === 'bn' ? m.nameBn : m.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={language === 'bn' ? 'স্লিপের বছর' : 'Payslip Year'}
+                    value={payslipMonth.slice(0, 4)}
+                    onChange={(e) => setPayslipMonth(`${e.target.value}-${payslipMonth.slice(5, 7)}`)}
+                    className="px-2 py-1 text-xs font-semibold text-slate-900 bg-transparent border-l border-slate-200 focus:outline-none cursor-pointer"
+                  >
+                    {getPayrollYearRange(getCurrentYearMonth(), salaryPayments, [payslipMonth.slice(0, 4)]).map((y) => (
+                      <option key={y} value={String(y)}>
+                        {language === 'bn' ? toBnNumber(y) : y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <button
                   onClick={() => window.print()}
                   className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 shadow-sm"
@@ -1201,7 +1235,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ onNavigate }) => {
             {(() => {
               const slipSummary = computeStaffMonthSummary(
                 selectedStaff,
-                getCurrentYearMonth(),
+                payslipMonth,
                 salaryPayments
               );
               return (
