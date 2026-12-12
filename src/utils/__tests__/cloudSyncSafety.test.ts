@@ -78,7 +78,7 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: vi.fn(() => () => {}),
 }));
 
-import { CloudSyncService, getSyncStatus } from '../../services/cloudSync';
+import { CloudSyncService, getSyncStatus, getUtf8ByteLength } from '../../services/cloudSync';
 
 describe('CloudSyncService safety against empty-cache overwrites', () => {
   beforeEach(() => {
@@ -334,5 +334,118 @@ describe('CloudSyncService safety against empty-cache overwrites', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(JSON.parse(mockLocalMap['school_erp_notices'] || '[]')).toEqual(pinnedNotice);
   });
+
+  it('chunks 120 Bengali student records safely under UTF-8 byte limits and restores all 120 intact', async () => {
+    mockState.firestoreDocs.set('schools/SCH010/slices/profile', {
+      school_erp_profile: { id: 'SCH010', nameBn: 'রাজু ক্যাডেট একাডেমি' },
+      updatedAt: '2026-12-12T10:00:00.000Z',
+    });
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    mockState.setDocSpy.mockClear();
+
+    const paddingText = 'বাংলাদেশ শিক্ষা বোর্ড ঠিকানা '.repeat(120); // ~9,700 UTF-8 bytes per student
+    const largeStudents = Array.from({ length: 120 }, (_, i) => ({
+      id: `std_${i + 1}`,
+      studentId: `SCH010-S-2027-${1001 + i}`,
+      roll: String(i + 1).padStart(2, '0'),
+      nameEn: `Student ${i + 1}`,
+      nameBn: `শিক্ষার্থী ${i + 1}`,
+      presentAddress: paddingText,
+      permanentAddress: paddingText,
+      className: i % 2 === 0 ? 'Play' : 'Nursery',
+      section: i % 3 === 0 ? 'A' : 'B',
+      session: '2027',
+    }));
+
+    mockLocalMap['school_erp_students'] = JSON.stringify(largeStudents);
+    const pushed = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(pushed).toBe(true);
+
+    const mainDoc = mockState.firestoreDocs.get('schools/SCH010/slices/students');
+    expect(mainDoc.__chunked).toBe(true);
+    expect(mainDoc.chunkCount).toBeGreaterThan(1);
+
+    // Every individual chunk document payload must stay strictly well under Firestore's 1 MiB UTF-8 limit
+    for (let idx = 0; idx < mainDoc.chunkCount; idx++) {
+      const chunkDoc = mockState.firestoreDocs.get(`schools/SCH010/slices/students__c${idx}`);
+      expect(chunkDoc).toBeDefined();
+      expect(getUtf8ByteLength(chunkDoc.data)).toBeLessThanOrEqual(250_000);
+    }
+
+    // Clear local cache and pull back from Firestore: all 120 students must restore intact
+    CloudSyncService.clearTenantSession();
+    expect(mockLocalMap['school_erp_students']).toBeUndefined();
+
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    const restored = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(restored).toHaveLength(120);
+    expect(restored[0].nameBn).toBe('শিক্ষার্থী 1');
+    expect(restored[119].studentId).toBe('SCH010-S-2027-1120');
+  });
+
+  it('still hydrates healthy students slice when an unrelated slice (finance) fails during pullFromCloud', async () => {
+    mockState.firestoreDocs.set('schools/SCH010/slices/students', {
+      school_erp_students: [
+        { id: 'std_1', studentId: 'SCH010-S-2027-1001', nameEn: 'Srija Das', roll: '01' },
+        { id: 'std_2', studentId: 'SCH010-S-2027-1002', nameEn: 'Arif Khan', roll: '02' },
+      ],
+      updatedAt: '2026-12-12T10:00:00.000Z',
+    });
+    // Corrupt/missing chunk in finance slice
+    mockState.firestoreDocs.set('schools/SCH010/slices/finance', {
+      __chunked: true,
+      chunkCount: 2,
+      updatedAt: '2026-12-12T10:00:00.000Z',
+    });
+    mockState.firestoreDocs.set('schools/SCH010/slices/finance__c0', { data: '{"school_erp_invoices":' });
+
+    const pulledOk = await (async () => {
+      await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+      return getSyncStatus();
+    })();
+
+    // Students MUST be hydrated even though finance failed
+    const localStudents = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(localStudents).toHaveLength(2);
+    expect(pulledOk.error).toContain('finance');
+    expect(mockState.setDocSpy).not.toHaveBeenCalled();
+  });
+
+  it('preserves unsynced local students across suspendTenantSession reloads and merges with cloud on same-school login', async () => {
+    mockState.firestoreDocs.set('schools/SCH010/slices/students', {
+      school_erp_students: [{ id: 'std_cloud_1', studentId: 'SCH010-S-2027-1001', nameEn: 'Cloud Student 1', roll: '01' }],
+      updatedAt: '2026-12-12T10:00:00.000Z',
+    });
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    mockState.setDocSpy.mockClear();
+
+    // Simulate admitting a second student while Firestore hits quota exceeded
+    const quotaErr: any = new Error('Quota limit exceeded.');
+    quotaErr.code = 'resource-exhausted';
+    mockState.setDocSpy.mockRejectedValueOnce(quotaErr);
+
+    mockLocalMap['school_erp_students'] = JSON.stringify([
+      { id: 'std_cloud_1', studentId: 'SCH010-S-2027-1001', nameEn: 'Cloud Student 1', roll: '01' },
+      { id: 'std_local_2', studentId: 'SCH010-S-2027-1002', nameEn: 'Unsynced Local Student', roll: '02' },
+    ]);
+    const pushOk = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(pushOk).toBe(false);
+    expect(CloudSyncService.hasUnsyncedLocalData()).toBe(true);
+
+    // Simulate page refresh (AuthContext calls suspendTenantSession instead of wiping cache)
+    CloudSyncService.suspendTenantSession();
+    expect(JSON.parse(mockLocalMap['school_erp_students'] || '[]')).toHaveLength(2);
+
+    // Same school logs back in: cloud only has 1 student, but unsynced local student #2 must be preserved & merged
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    const afterRelogin = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(afterRelogin).toHaveLength(2);
+    expect(afterRelogin.map((s: any) => s.id)).toEqual(['std_cloud_1', 'std_local_2']);
+
+    // Different school logs in: previous school's unsynced cache MUST be wiped for tenant isolation
+    await CloudSyncService.setActiveSaaSTenant('SCH099', true);
+    expect(mockLocalMap['school_erp_students']).toBeUndefined();
+  });
 });
+
 

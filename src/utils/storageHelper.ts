@@ -1,25 +1,244 @@
 /**
- * Quota-safe storage manager and client-side image compression
- * Prevents QuotaExceededError in localStorage (5MB browser limit).
+ * Quota-safe storage manager, IndexedDB mirror, and client-side image compression.
+ * Prevents QuotaExceededError and silent data loss in localStorage (5MB browser limit).
  */
 
-export function cleanupOversizedLocalStorage(): void {
+const IDB_DB_NAME = 'smartschool_erp_idb_v1';
+const IDB_STORE_NAME = 'kv';
+const IDB_MIRROR_KEYS = new Set<string>([
+  'school_erp_students',
+  'school_erp_enquiries',
+  'school_erp_attendance',
+  'school_erp_marks',
+  'school_erp_invoices',
+  'school_erp_payments',
+  'school_erp_homework_submissions',
+]);
+
+let lastStorageQuotaWarning: { key: string; mode: 'session_fallback' | 'idb_only' | 'failed'; at: number } | null = null;
+
+export function getLastStorageQuotaWarning() {
+  return lastStorageQuotaWarning;
+}
+
+function emitStorageQuotaWarning(key: string, mode: 'session_fallback' | 'idb_only' | 'failed') {
+  lastStorageQuotaWarning = { key, mode, at: Date.now() };
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('local_storage_quota_warning', { detail: lastStorageQuotaWarning }));
+    } catch {}
+  }
+}
+
+function openMirrorDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+            db.createObjectStore(IDB_STORE_NAME);
+          }
+        } catch {}
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function idbSetMirror(key: string, value: string): Promise<boolean> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(false);
+  return openMirrorDb().then(
+    (db) =>
+      new Promise((resolve) => {
+        if (!db) {
+          resolve(false);
+          return;
+        }
+        try {
+          const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+          tx.objectStore(IDB_STORE_NAME).put(value, key);
+          tx.oncomplete = () => {
+            try {
+              db.close();
+            } catch {}
+            resolve(true);
+          };
+          tx.onerror = () => {
+            try {
+              db.close();
+            } catch {}
+            resolve(false);
+          };
+        } catch {
+          try {
+            db.close();
+          } catch {}
+          resolve(false);
+        }
+      })
+  );
+}
+
+function idbGetMirror(key: string): Promise<string | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return openMirrorDb().then(
+    (db) =>
+      new Promise((resolve) => {
+        if (!db) {
+          resolve(null);
+          return;
+        }
+        try {
+          const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+          const req = tx.objectStore(IDB_STORE_NAME).get(key);
+          req.onsuccess = () => {
+            const val = typeof req.result === 'string' ? req.result : null;
+            try {
+              db.close();
+            } catch {}
+            resolve(val);
+          };
+          req.onerror = () => {
+            try {
+              db.close();
+            } catch {}
+            resolve(null);
+          };
+        } catch {
+          try {
+            db.close();
+          } catch {}
+          resolve(null);
+        }
+      })
+  );
+}
+
+function idbRemoveMirror(key: string): void {
+  if (typeof indexedDB === 'undefined') return;
+  void openMirrorDb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      tx.objectStore(IDB_STORE_NAME).delete(key);
+      tx.oncomplete = () => {
+        try {
+          db.close();
+        } catch {}
+      };
+      tx.onerror = () => {
+        try {
+          db.close();
+        } catch {}
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {}
+    }
+  });
+}
+
+/**
+ * Restores large mirrored datasets (such as 100+ students) from IndexedDB
+ * if browser localStorage/sessionStorage overflowed across tab reloads.
+ */
+export async function hydrateLargeStorageKeysFromIndexedDB(): Promise<string[]> {
+  if (typeof indexedDB === 'undefined') return [];
+  const restored: string[] = [];
+  for (const key of IDB_MIRROR_KEYS) {
+    try {
+      const existing = safeGetLocalStorage(key);
+      const existingEmpty =
+        existing === null || existing === '' || existing === '[]' || existing === '{}';
+      if (!existingEmpty) continue;
+      const mirrored = await idbGetMirror(key);
+      if (mirrored && mirrored !== '[]' && mirrored !== '{}') {
+        const wrote = safeSetLocalStorage(key, mirrored);
+        if (wrote) {
+          restored.push(key);
+        }
+      }
+    } catch {}
+  }
+  return restored;
+}
+
+const ADMISSION_DOC_KEYS = [
+  'birthCertificateUrl',
+  'fatherNidUrl',
+  'motherNidUrl',
+  'guardianNidUrl',
+  'transferCertificateUrl',
+] as const;
+
+function stripOversizedStudentMedia(students: any[], thresholdChars: number, includePhotos: boolean): { cleaned: any[]; modified: boolean } {
+  let modified = false;
+  const cleaned = students.map((s: any) => {
+    if (!s || typeof s !== 'object') return s;
+    let copy: any = null;
+    const ensureCopy = () => {
+      if (!copy) copy = { ...s };
+      return copy;
+    };
+
+    if (
+      includePhotos &&
+      typeof s.photoUrl === 'string' &&
+      s.photoUrl.startsWith('data:') &&
+      s.photoUrl.length > thresholdChars
+    ) {
+      modified = true;
+      ensureCopy().photoUrl = '';
+    }
+
+    for (const docField of ADMISSION_DOC_KEYS) {
+      const val = s[docField];
+      if (typeof val === 'string' && val.startsWith('data:') && val.length > thresholdChars) {
+        modified = true;
+        ensureCopy()[docField] = '';
+      }
+    }
+
+    if (Array.isArray(s.documents)) {
+      const nextDocs = s.documents.map((d: any) => {
+        if (d && typeof d.fileUrl === 'string' && d.fileUrl.startsWith('data:') && d.fileUrl.length > thresholdChars) {
+          modified = true;
+          return { ...d, fileUrl: '' };
+        }
+        return d;
+      });
+      if (copy || modified) {
+        ensureCopy().documents = nextDocs;
+      }
+    }
+
+    return copy || s;
+  });
+  return { cleaned, modified };
+}
+
+export function cleanupOversizedLocalStorage(aggressive: boolean = false): void {
   try {
-    // 1. Check and compress students with giant camera base64 photos
+    const threshold = aggressive ? 22000 : 40000;
+
+    // 1. Check students with giant base64 photos or admission documents (never drops student text records)
     const rawStudents = localStorage.getItem('school_erp_students');
-    if (rawStudents && rawStudents.length > 300000) {
+    if (rawStudents && rawStudents.length > (aggressive ? 180000 : 300000)) {
       try {
         const students = JSON.parse(rawStudents);
         if (Array.isArray(students)) {
-          let modified = false;
-          const cleaned = students.map((s: any) => {
-            if (s && s.photoUrl && typeof s.photoUrl === 'string' && s.photoUrl.startsWith('data:') && s.photoUrl.length > 40000) {
-              modified = true;
-              // Remove oversized base64 to free up megabytes of browser storage quota
-              return { ...s, photoUrl: '' };
-            }
-            return s;
-          });
+          // Keep full copy in IndexedDB before stripping heavy localStorage media
+          if (rawStudents.length > 50000) {
+            void idbSetMirror('school_erp_students', rawStudents);
+          }
+          const { cleaned, modified } = stripOversizedStudentMedia(students, threshold, true);
           if (modified) {
             localStorage.setItem('school_erp_students', JSON.stringify(cleaned));
           }
@@ -35,7 +254,7 @@ export function cleanupOversizedLocalStorage(): void {
         if (Array.isArray(enqs)) {
           let mod = false;
           const cleaned = enqs.map((e: any) => {
-            if (e && e.photoUrl && typeof e.photoUrl === 'string' && e.photoUrl.startsWith('data:') && e.photoUrl.length > 40000) {
+            if (e && e.photoUrl && typeof e.photoUrl === 'string' && e.photoUrl.startsWith('data:') && e.photoUrl.length > threshold) {
               mod = true;
               return { ...e, photoUrl: '' };
             }
@@ -50,7 +269,7 @@ export function cleanupOversizedLocalStorage(): void {
 
     // 3. Trim homework submissions with giant images
     const rawSubs = localStorage.getItem('school_erp_homework_submissions');
-    if (rawSubs && rawSubs.length > 400000) {
+    if (rawSubs && rawSubs.length > (aggressive ? 200000 : 400000)) {
       try {
         const subs = JSON.parse(rawSubs);
         if (Array.isArray(subs)) {
@@ -58,7 +277,7 @@ export function cleanupOversizedLocalStorage(): void {
             if (Array.isArray(sub.imageUrls)) {
               return {
                 ...sub,
-                imageUrls: sub.imageUrls.filter((img: string) => typeof img === 'string' && img.length < 50000),
+                imageUrls: sub.imageUrls.filter((img: string) => typeof img === 'string' && img.length < (aggressive ? 25000 : 50000)),
               };
             }
             return sub;
@@ -94,9 +313,16 @@ export function cleanupOversizedLocalStorage(): void {
   }
 }
 
+const memoryFallbackMap = new Map<string, string>();
+
 export function safeSetLocalStorage(key: string, value: string): boolean {
+  if (IDB_MIRROR_KEYS.has(key) || value.length > 50000) {
+    void idbSetMirror(key, value);
+  }
+
   try {
     localStorage.setItem(key, value);
+    memoryFallbackMap.delete(key);
     try {
       sessionStorage.removeItem(key);
     } catch {}
@@ -104,27 +330,50 @@ export function safeSetLocalStorage(key: string, value: string): boolean {
   } catch (e: any) {
     console.warn(`localStorage.setItem failed for key "${key}", running quota cleanup:`, e);
     try {
-      cleanupOversizedLocalStorage();
+      cleanupOversizedLocalStorage(false);
       localStorage.setItem(key, value);
+      memoryFallbackMap.delete(key);
       try {
         sessionStorage.removeItem(key);
       } catch {}
       return true;
-    } catch (e2) {
-      console.warn(`localStorage quota still exceeded for "${key}", storing in sessionStorage:`, e2);
+    } catch {
       try {
-        sessionStorage.setItem(key, value);
+        cleanupOversizedLocalStorage(true);
+        localStorage.setItem(key, value);
+        memoryFallbackMap.delete(key);
         try {
-          localStorage.removeItem(key);
+          sessionStorage.removeItem(key);
         } catch {}
         return true;
-      } catch {}
-      return false;
+      } catch (e2) {
+        console.warn(`localStorage quota still exceeded for "${key}", trying sessionStorage:`, e2);
+        try {
+          sessionStorage.setItem(key, value);
+          memoryFallbackMap.delete(key);
+          try {
+            localStorage.removeItem(key);
+          } catch {}
+          emitStorageQuotaWarning(key, 'session_fallback');
+          return true;
+        } catch {
+          if (typeof indexedDB !== 'undefined' && (IDB_MIRROR_KEYS.has(key) || value.length > 50000)) {
+            memoryFallbackMap.set(key, value);
+            emitStorageQuotaWarning(key, 'idb_only');
+            return true;
+          }
+          emitStorageQuotaWarning(key, 'failed');
+        }
+        return false;
+      }
     }
   }
 }
 
 export function safeGetLocalStorage(key: string): string | null {
+  if (memoryFallbackMap.has(key)) {
+    return memoryFallbackMap.get(key) ?? null;
+  }
   try {
     const val = localStorage.getItem(key);
     if (val !== null) return val;
@@ -139,23 +388,27 @@ export function safeGetLocalStorage(key: string): string | null {
 }
 
 export function safeRemoveLocalStorage(key: string): void {
+  memoryFallbackMap.delete(key);
   try {
     localStorage.removeItem(key);
   } catch {}
   try {
     sessionStorage.removeItem(key);
   } catch {}
+  idbRemoveMirror(key);
 }
 
 /**
- * Compresses an image file or data URL to passport size (< 40KB)
+ * Compresses an image file or data URL to compact JPEG (default <= 24KB for student passport photos)
  */
 export async function compressImageToPassportSize(
   imageSource: string | File,
   maxWidth = 240,
   maxHeight = 300,
-  quality = 0.75
+  quality = 0.72,
+  maxLength?: number
 ): Promise<string> {
+  const targetMaxLength = maxLength ?? (maxWidth > 400 ? 48000 : 24000);
   return new Promise((resolve) => {
     try {
       const img = new Image();
@@ -188,18 +441,18 @@ export async function compressImageToPassportSize(
         ctx.drawImage(img, 0, 0, width, height);
         let q = quality;
         let compressed = canvas.toDataURL('image/jpeg', q);
-        while (compressed.length > 38000 && q > 0.35) {
+        while (compressed.length > targetMaxLength && q > 0.34) {
           q = Math.max(0.32, q - 0.12);
           compressed = canvas.toDataURL('image/jpeg', q);
         }
-        if (compressed.length > 38000) {
+        if (compressed.length > targetMaxLength) {
           const smallCanvas = document.createElement('canvas');
-          smallCanvas.width = Math.max(120, Math.round(width * 0.75));
-          smallCanvas.height = Math.max(150, Math.round(height * 0.75));
+          smallCanvas.width = Math.max(120, Math.round(width * 0.72));
+          smallCanvas.height = Math.max(140, Math.round(height * 0.72));
           const sCtx = smallCanvas.getContext('2d');
           if (sCtx) {
             sCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
-            compressed = smallCanvas.toDataURL('image/jpeg', 0.55);
+            compressed = smallCanvas.toDataURL('image/jpeg', 0.52);
           }
         }
         resolve(compressed);

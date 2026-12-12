@@ -14,7 +14,14 @@ import {
 } from '../../utils/academicClasses';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName, toEnNumber } from '../../utils/i18n';
-import { compressImageToPassportSize } from '../../utils/storageHelper';
+import { compressImageToPassportSize, getLastStorageQuotaWarning } from '../../utils/storageHelper';
+import {
+  CloudSyncService,
+  subscribeToSyncStatus,
+  getSyncStatus,
+  getFirestoreUpgradeUrl,
+  SyncStatus,
+} from '../../services/cloudSync';
 import {
   compareStudentsByClassAndRoll,
   getNextAvailableRollForSection,
@@ -160,8 +167,29 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
   const [studentToDelete, setStudentToDelete] = useState<Student | null>(null);
   const [isDeletingStudent, setIsDeletingStudent] = useState<boolean>(false);
   const [actionToast, setActionToast] = useState<string>('');
+  const [syncInfo, setSyncInfo] = useState<SyncStatus>(() => getSyncStatus());
+  const [storageWarning, setStorageWarning] = useState(() => getLastStorageQuotaWarning());
+  const [isRetryingSync, setIsRetryingSync] = useState<boolean>(false);
 
-  // Keep student list in sync in real-time when another device or tab adds a student
+  const handleRetryCloudSync = async () => {
+    setIsRetryingSync(true);
+    try {
+      const ok = await CloudSyncService.syncBidirectional();
+      setStudents(StorageService.getStudents());
+      if (ok) {
+        setActionToast(
+          language === 'bn'
+            ? 'ক্লাউড ডেটাবেজের সাথে সকল শিক্ষার্থীর তথ্য সফলভাবে সিঙ্ক হয়েছে!'
+            : 'All student records synced with cloud database!'
+        );
+        setTimeout(() => setActionToast(''), 4000);
+      }
+    } finally {
+      setIsRetryingSync(false);
+    }
+  };
+
+  // Keep student list and cloud sync status in sync in real-time
   React.useEffect(() => {
     const handleSync = () => {
       setAcademicClasses(StorageService.getClasses());
@@ -170,13 +198,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const handleClassesUpdated = () => {
       setAcademicClasses(StorageService.getClasses());
     };
+    const handleQuotaWarn = (e: Event) => {
+      const detail = (e as CustomEvent<any>).detail;
+      if (detail) setStorageWarning(detail);
+    };
     handleSync();
+    const unsubSync = subscribeToSyncStatus((st) => setSyncInfo(st));
     window.addEventListener('school_cloud_data_synced', handleSync);
     window.addEventListener('school_classes_updated', handleClassesUpdated);
+    window.addEventListener('local_storage_quota_warning', handleQuotaWarn);
     window.addEventListener('storage', handleSync);
     return () => {
+      unsubSync();
       window.removeEventListener('school_cloud_data_synced', handleSync);
       window.removeEventListener('school_classes_updated', handleClassesUpdated);
+      window.removeEventListener('local_storage_quota_warning', handleQuotaWarn);
       window.removeEventListener('storage', handleSync);
     };
   }, []);
@@ -539,7 +575,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageToPassportSize(file, 240, 300, 0.75);
+      const compressed = await compressImageToPassportSize(file, 220, 270, 0.7, 22000);
       setFormData((prev) => ({ ...prev, photoUrl: compressed }));
     } catch {
       const reader = new FileReader();
@@ -558,12 +594,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     if (!file) return;
     if (file.type.startsWith('image/')) {
       try {
-        const compressed = await compressImageToPassportSize(file, 900, 1200, 0.72);
+        const compressed = await compressImageToPassportSize(file, 900, 1200, 0.68, 55000);
         if (compressed) {
           setFormData((prev) => ({ ...prev, [field]: compressed }));
           return;
         }
       } catch {}
+    } else if (file.size > 200 * 1024) {
+      setFormError(
+        language === 'bn'
+          ? 'PDF বা ডকুমেন্ট ফাইল ২০০ KB-এর বেশি হওয়া যাবে না। অনুগ্রহ করে ছবি (JPG/PNG) আপলোড করুন।'
+          : 'Document PDF exceeds 200 KB limit. Please upload an image (JPG/PNG) instead.'
+      );
+      return;
     }
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -787,12 +830,20 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
     if (file.type.startsWith('image/')) {
       try {
-        const compressed = await compressImageToPassportSize(file, 900, 1200, 0.72);
+        const compressed = await compressImageToPassportSize(file, 900, 1200, 0.68, 55000);
         if (compressed) {
           saveHardCopy(compressed);
           return;
         }
       } catch {}
+    } else if (file.size > 200 * 1024) {
+      setActionToast(
+        language === 'bn'
+          ? 'PDF ফাইল ২০০ KB-এর বেশি হওয়া যাবে না। অনুগ্রহ করে ছবি (JPG/PNG) আপলোড করুন।'
+          : 'Document PDF exceeds 200 KB limit. Please upload an image (JPG/PNG).'
+      );
+      setTimeout(() => setActionToast(''), 4500);
+      return;
     }
 
     const reader = new FileReader();
@@ -998,8 +1049,13 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       StorageService.addStudent(newStudent);
       setStudents(StorageService.getStudents());
       setShowAddModal(false);
+      const latestSync = getSyncStatus();
       setActionToast(
-        studentEntryMode === 'old'
+        latestSync.quotaExceeded || latestSync.error
+          ? language === 'bn'
+            ? `শিক্ষার্থী ${newStudent.nameBn || newStudent.nameEn} লোকাল ডিভাইসে সংরক্ষিত হয়েছে, তবে ক্লাউড সিঙ্কে ত্রুটি রয়েছে (${latestSync.quotaExceeded ? 'দৈনিক কোটা শেষ' : 'অপেক্ষমাণ'})। অনুগ্রহ করে Excel ব্যাকআপ রাখুন।`
+            : `Saved ${newStudent.nameEn} locally, but cloud sync is paused (${latestSync.quotaExceeded ? 'daily quota exceeded' : 'sync pending'}). Please download an Excel backup.`
+          : studentEntryMode === 'old'
           ? language === 'bn'
             ? `পুরাতন শিক্ষার্থী ${newStudent.nameBn || newStudent.nameEn} (সেশন: ${curSes}) তালিকাভুক্ত হয়েছে!`
             : `Old student record added for ${newStudent.nameEn} (Session: ${curSes})!`
@@ -1007,7 +1063,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
           ? `নতুন শিক্ষার্থী ${newStudent.nameBn || newStudent.nameEn} (${formatDate(resolvedAdmissionDate)}) ভর্তি সম্পন্ন হয়েছে!`
           : `New admission saved for ${newStudent.nameEn} (${formatDate(resolvedAdmissionDate)})!`
       );
-      setTimeout(() => setActionToast(''), 4500);
+      setTimeout(() => setActionToast(''), 5000);
       if (printAdmissionAfterSaveRef.current) {
         printAdmissionAfterSaveRef.current = false;
         printStudentAdmissionForm({
@@ -1150,6 +1206,93 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
   return (
     <div className="space-y-5">
+      {/* Cloud Sync / Quota / Local Storage Diagnostic Banner */}
+      {(syncInfo.quotaExceeded ||
+        syncInfo.error ||
+        (syncInfo.unsyncedSlices && syncInfo.unsyncedSlices.includes('students')) ||
+        storageWarning?.mode === 'failed') && (
+        <div
+          className={`rounded-2xl border p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+            syncInfo.quotaExceeded || syncInfo.error || storageWarning?.mode === 'failed'
+              ? 'bg-rose-50 border-rose-300 text-rose-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start space-x-3">
+            <AlertTriangle
+              className={`w-5 h-5 shrink-0 mt-0.5 ${
+                syncInfo.quotaExceeded || syncInfo.error || storageWarning?.mode === 'failed'
+                  ? 'text-rose-600'
+                  : 'text-amber-600'
+              }`}
+            />
+            <div className="space-y-1 text-xs">
+              <div className="font-extrabold text-sm">
+                {syncInfo.quotaExceeded
+                  ? language === 'bn'
+                    ? 'ফায়ারবেস ক্লাউড রাইট কোটা সীমা শেষ (Cloud Sync Paused)'
+                    : 'Firebase Firestore Daily Quota Exceeded'
+                  : syncInfo.error
+                  ? language === 'bn'
+                    ? 'ক্লাউড সিঙ্ক সমস্যা হয়েছে — শিক্ষার্থীর তথ্য লোড বা আপলোড হতে পারেনি'
+                    : 'Cloud Sync Error Detected'
+                  : storageWarning?.mode === 'failed'
+                  ? language === 'bn'
+                    ? 'ব্রাউজার স্টোরেজ পূর্ণ হয়ে গেছে (Storage Full)'
+                    : 'Browser Local Storage Full'
+                  : language === 'bn'
+                  ? 'কিছু শিক্ষার্থীর তথ্য এখনো ক্লাউডে আপলোড বাকি আছে'
+                  : 'Unsynced Student Records Pending Cloud Upload'}
+              </div>
+              <p className="leading-relaxed opacity-90">
+                {syncInfo.quotaExceeded
+                  ? language === 'bn'
+                    ? `দৈনিক ফ্রি কোটা শেষ হওয়ায় নতুন তথ্য ক্লাউডে সেভ বা লোড সাময়িকভাবে বন্ধ আছে (প্রতিদিন প্রশান্ত মহাসাগরীয় সময় মধ্যরাতে / বাংলাদেশের দুপুর ১–২টায় কোটা রিসেট হয়)। বর্তমান ব্রাউজারে ${toBnNumber(students.length)} জন শিক্ষার্থী রয়েছে — নিরাপত্তার জন্য এখনই Excel ব্যাকআপ ডাউনলোড করে রাখুন অথবা Firebase প্ল্যান আপগ্রেড করুন।`
+                    : `Daily free Firestore quota is exhausted (resets daily at midnight Pacific). ${students.length} students are currently visible locally — please download an Excel backup or upgrade your Firebase plan.`
+                  : syncInfo.error
+                  ? `${syncInfo.error}`
+                  : language === 'bn'
+                  ? `লোকালি ${toBnNumber(students.length)} জন শিক্ষার্থী সংরক্ষিত আছে কিন্তু ক্লাউডে সিঙ্ক বাকি। নিচের "পুনরায় সিঙ্ক করুন" বাটনে ক্লিক করুন।`
+                  : `${students.length} students are saved locally and awaiting cloud sync.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleRetryCloudSync}
+              disabled={isRetryingSync || syncInfo.isSyncing}
+              className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-slate-900 hover:bg-slate-800 text-white transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRetryingSync || syncInfo.isSyncing ? 'animate-spin' : ''}`} />
+              <span>{language === 'bn' ? 'পুনরায় সিঙ্ক করুন' : 'Retry Sync'}</span>
+            </button>
+            {students.length > 0 && (
+              <button
+                type="button"
+                onClick={handleDownloadAllStudentsExcel}
+                className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{language === 'bn' ? 'Excel ব্যাকআপ' : 'Backup Excel'}</span>
+              </button>
+            )}
+            {syncInfo.quotaExceeded && (
+              <a
+                href={getFirestoreUpgradeUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center space-x-1 px-3 py-2 text-xs font-bold rounded-xl border border-rose-300 bg-white hover:bg-rose-100 text-rose-800 transition-colors"
+              >
+                <span>{language === 'bn' ? 'Firebase আপগ্রেড' : 'Upgrade Plan'}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* App-Launcher Icon Tile Grid */}
       <LauncherIconGrid items={studentLauncherItems} columns={6} compact />
 
@@ -1744,17 +1887,60 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                 <tr>
                   <td colSpan={7} className="py-12 text-center">
                     <div className="flex flex-col items-center justify-center max-w-md mx-auto text-slate-500">
-                      <GraduationCap className="w-12 h-12 text-blue-200 mb-3" />
-                      <p className="font-bold text-slate-700 text-base">
-                        {students.length === 0
-                          ? (language === 'bn' ? 'বিদ্যালয়ে এখনও কোনো শিক্ষার্থী ভর্তি করা হয়নি' : 'No students enrolled yet')
-                          : (language === 'bn' ? 'ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি' : 'No students found matching filters')}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                        {students.length === 0
-                          ? (language === 'bn' ? 'সিস্টেমে নতুন শিক্ষার্থী যুক্ত করতে ওপরের "+ নতুন শিক্ষার্থী যোগ করুন" বাটনে ক্লিক করুন অথবা এক্সেলে বাল্ক ইমপোর্ট করুন।' : 'Click "+ Add New Student" above to enroll your school students or import via CSV/Excel.')
-                          : (language === 'bn' ? 'অনুগ্রহ করে শ্রেণি, শাখা বা সার্চ কি-ওয়ার্ড পরিবর্তন করে দেখুন।' : 'Try clearing filters or changing search keywords.')}
-                      </p>
+                      {students.length === 0 && syncInfo.isSyncing ? (
+                        <>
+                          <RefreshCw className="w-10 h-10 text-blue-500 animate-spin mb-3" />
+                          <p className="font-bold text-slate-700 text-base">
+                            {language === 'bn'
+                              ? 'ক্লাউড ডেটাবেজ থেকে শিক্ষার্থীদের তালিকা লোড হচ্ছে...'
+                              : 'Loading students from cloud database...'}
+                          </p>
+                          <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                            {language === 'bn'
+                              ? 'অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করুন।'
+                              : 'Please wait a moment while cloud records finish syncing.'}
+                          </p>
+                        </>
+                      ) : students.length === 0 && (syncInfo.quotaExceeded || syncInfo.error) ? (
+                        <>
+                          <AlertTriangle className="w-12 h-12 text-rose-400 mb-3" />
+                          <p className="font-bold text-rose-800 text-base">
+                            {language === 'bn'
+                              ? 'ক্লাউড ডেটাবেজ থেকে শিক্ষার্থীর তথ্য লোড করা যায়নি'
+                              : 'Could not load students from cloud database'}
+                          </p>
+                          <p className="text-xs text-rose-700 mt-1.5 leading-relaxed">
+                            {syncInfo.quotaExceeded
+                              ? language === 'bn'
+                                ? 'ফায়ারবেস ফ্রি-টিয়ার দৈনিক কোটা শেষ হওয়ায় ক্লাউড থেকে তথ্য পড়া বা লেখা সাময়িকভাবে বন্ধ আছে। কোটা রিসেট হলে অথবা প্ল্যান আপগ্রেড করে পুনরায় সিঙ্ক করুন।'
+                                : 'Firestore daily free-tier quota was exceeded. Retry after quota reset or upgrade plan.'
+                              : syncInfo.error}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleRetryCloudSync}
+                            disabled={isRetryingSync}
+                            className="mt-4 inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${isRetryingSync ? 'animate-spin' : ''}`} />
+                            <span>{language === 'bn' ? 'পুনরায় ক্লাউড সিঙ্ক করুন' : 'Retry Cloud Sync'}</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <GraduationCap className="w-12 h-12 text-blue-200 mb-3" />
+                          <p className="font-bold text-slate-700 text-base">
+                            {students.length === 0
+                              ? (language === 'bn' ? 'বিদ্যালয়ে এখনও কোনো শিক্ষার্থী ভর্তি করা হয়নি' : 'No students enrolled yet')
+                              : (language === 'bn' ? 'ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি' : 'No students found matching filters')}
+                          </p>
+                          <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                            {students.length === 0
+                              ? (language === 'bn' ? 'সিস্টেমে নতুন শিক্ষার্থী যুক্ত করতে ওপরের "+ নতুন শিক্ষার্থী যোগ করুন" বাটনে ক্লিক করুন অথবা এক্সেলে বাল্ক ইমপোর্ট করুন।' : 'Click "+ Add New Student" above to enroll your school students or import via CSV/Excel.')
+                              : (language === 'bn' ? 'অনুগ্রহ করে শ্রেণি, শাখা বা সার্চ কি-ওয়ার্ড পরিবর্তন করে দেখুন।' : 'Try clearing filters or changing search keywords.')}
+                          </p>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>

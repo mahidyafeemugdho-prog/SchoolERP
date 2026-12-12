@@ -18,7 +18,11 @@ import {
 import { StorageService } from '../services/storage';
 import { onAuthStateChanged, User, IdTokenResult } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { safeSetLocalStorage, safeRemoveLocalStorage } from '../utils/storageHelper';
+import {
+  safeSetLocalStorage,
+  safeRemoveLocalStorage,
+  hydrateLargeStorageKeysFromIndexedDB,
+} from '../utils/storageHelper';
 import { CloudSyncService, SliceType } from '../services/cloudSync';
 import {
   SaaSApi,
@@ -436,14 +440,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           Boolean(me.principal.isMasterAdmin)
         );
 
-        // Pull only essential bootstrap slices (including notices) before mounting UI; pull remaining heavy slices in background
+        // Pull essential bootstrap slices (including students & notices) before mounting UI; pull remaining slices in background
         if (me.principal.schoolId) {
           const prioritySlices: SliceType[] =
             resolvedRole === 'student' || resolvedRole === 'guardian' || Boolean(me.principal.linkedStudentId)
               ? ['profile', 'notices', 'students']
               : resolvedRole === 'gatekeeper'
               ? ['profile', 'students', 'staff']
-              : ['profile', 'notices', 'staff'];
+              : ['profile', 'notices', 'students', 'staff'];
           await CloudSyncService.setActiveSaaSTenant(me.principal.schoolId, me.accessAllowed, {
             prioritySlices,
             backgroundRemainingPull: true,
@@ -577,11 +581,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let isMounted = true;
-    // Ensure every fresh load starts at Hero Login section unless completing a Google redirect login
+    // Ensure every fresh load starts at Hero Login section without wiping cached/unsynced same-school data
     safeRemoveLocalStorage('school_erp_authenticated');
     safeRemoveLocalStorage('school_erp_role');
     safeRemoveLocalStorage('school_erp_user');
-    CloudSyncService.clearTenantSession();
+    CloudSyncService.suspendTenantSession();
+    void hydrateLargeStorageKeysFromIndexedDB().catch(() => {});
 
     testConnection().then((connected) => {
       if (isMounted) setIsFirebaseConnected(connected);
@@ -654,12 +659,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (user && !hasExplicitLoginThisLoadRef.current) {
-          // Clear any leftover persisted session so Hero Login always comes first on fresh load
+          // Clear any leftover persisted auth session so Hero Login always comes first on fresh load
           setFirebaseUser(null);
           setSaasSession(null);
           setIsAuthenticated(false);
           setLoggedInUser(null);
-          CloudSyncService.clearTenantSession();
+          CloudSyncService.suspendTenantSession();
           await logoutUser().catch(() => {});
           setIsAuthInitializing(false);
           return;
@@ -672,7 +677,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSaasSession(null);
           setIsAuthenticated(false);
           setLoggedInUser(null);
-          CloudSyncService.clearTenantSession();
+          CloudSyncService.suspendTenantSession();
         }
         setIsAuthInitializing(false);
       });
@@ -996,7 +1001,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     safeSetLocalStorage('school_erp_authenticated', 'false');
     safeRemoveLocalStorage('school_erp_role');
     safeRemoveLocalStorage('school_erp_user');
-    CloudSyncService.clearTenantSession();
+    if (CloudSyncService.hasUnsyncedLocalData()) {
+      CloudSyncService.suspendTenantSession();
+    } else {
+      CloudSyncService.clearTenantSession();
+    }
     clearSessionDismissedNotices();
     clearSessionPasswordVerifier();
     lockTransactionSession();

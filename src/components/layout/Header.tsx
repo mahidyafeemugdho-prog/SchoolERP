@@ -16,12 +16,19 @@ import {
   Camera,
   Trash2,
   X,
+  AlertTriangle,
+  ExternalLink,
 } from 'lucide-react';
 import { AccountCredentialsModal } from '../auth/AccountCredentialsModal';
 import { StorageService } from '../../services/storage';
 import { OnlinePaymentRequest } from '../../types';
 import { isTabAuthorized } from '../../utils/permissions';
-import { CloudSyncService, subscribeToSyncStatus, SyncStatus } from '../../services/cloudSync';
+import {
+  CloudSyncService,
+  subscribeToSyncStatus,
+  getFirestoreUpgradeUrl,
+  SyncStatus,
+} from '../../services/cloudSync';
 import { resolveSchoolDisplayName } from '../../utils/schoolNameResolver';
 import { compressImageToPassportSize } from '../../utils/storageHelper';
 
@@ -37,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onNavigate }) =
   const { schoolProfile } = useSchool();
   const [showNoticeMenu, setShowNoticeMenu] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showSyncMenu, setShowSyncMenu] = useState(false);
   const [showCredsModal, setShowCredsModal] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarFeedback, setAvatarFeedback] = useState<string | null>(null);
@@ -45,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onNavigate }) =
   );
   const noticeMenuRef = React.useRef<HTMLDivElement>(null);
   const profileMenuRef = React.useRef<HTMLDivElement>(null);
+  const syncMenuRef = React.useRef<HTMLDivElement>(null);
   const avatarInputId = React.useId();
 
   const [syncInfo, setSyncInfo] = useState<SyncStatus>({
@@ -86,12 +95,15 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onNavigate }) =
       if (profileMenuRef.current && !profileMenuRef.current.contains(target)) {
         setShowProfileMenu(false);
       }
+      if (syncMenuRef.current && !syncMenuRef.current.contains(target)) {
+        setShowSyncMenu(false);
+      }
     };
-    if (showNoticeMenu || showProfileMenu) {
+    if (showNoticeMenu || showProfileMenu || showSyncMenu) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showNoticeMenu, showProfileMenu]);
+  }, [showNoticeMenu, showProfileMenu, showSyncMenu]);
 
   const allRoles: { role: UserRole; labelEn: string; labelBn: string; badgeColor: string }[] = [
     { role: 'super_admin', labelEn: 'Super Admin', labelBn: 'সুপার অ্যাডমিন', badgeColor: 'bg-purple-600 text-white' },
@@ -273,52 +285,147 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, onNavigate }) =
           </>
         ) : (
           <>
-            {/* Real-time Cloud Sync Status & Manual Push/Pull Button */}
-            <button
-              onClick={async () => {
-                await CloudSyncService.syncBidirectional();
-              }}
-              disabled={syncInfo.isSyncing}
-              title={
-                syncInfo.isSyncing
-                  ? (language === 'bn' ? 'ক্লাউড ডেটাবেজের সাথে সিঙ্ক হচ্ছে...' : 'Syncing to cloud...')
-                  : syncInfo.quotaExceeded
-                  ? (language === 'bn'
-                      ? 'ফায়ারবেস ফ্রি-টিয়ার দৈনিক রাইট কোটা শেষ হয়েছে (পুনরায় চেষ্টা করতে ক্লিক করুন)'
-                      : 'Firestore daily write quota exceeded (click to retry sync)')
-                  : syncInfo.error
-                  ? `${syncInfo.error}`
-                  : `${language === 'bn' ? 'ক্লাউড ডেটাবেজ সক্রিয় (Live)' : 'Cloud Database Live'} • ${syncInfo.tenantId || ''} • ${
-                      syncInfo.lastSyncedAt
-                        ? new Date(syncInfo.lastSyncedAt).toLocaleTimeString()
-                        : (language === 'bn' ? 'এইমাত্র' : 'Just now')
-                    }`
-              }
-              className={`flex items-center space-x-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all shrink-0 ${
-                syncInfo.isSyncing
-                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                  : syncInfo.error || syncInfo.quotaExceeded
-                  ? 'bg-rose-50 border-rose-300 text-rose-800'
-                  : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-              }`}
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 shrink-0 ${
+            {/* Real-time Cloud Sync Status & Diagnostic Popover */}
+            <div className="relative shrink-0" ref={syncMenuRef}>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (syncInfo.error || syncInfo.quotaExceeded || (syncInfo.unsyncedSlices && syncInfo.unsyncedSlices.length > 0)) {
+                    setShowNoticeMenu(false);
+                    setShowProfileMenu(false);
+                    setShowSyncMenu((prev) => !prev);
+                  } else {
+                    await CloudSyncService.syncBidirectional();
+                  }
+                }}
+                disabled={syncInfo.isSyncing}
+                title={
                   syncInfo.isSyncing
-                    ? 'animate-spin text-amber-600'
+                    ? (language === 'bn' ? 'ক্লাউড ডেটাবেজের সাথে সিঙ্ক হচ্ছে...' : 'Syncing to cloud...')
+                    : syncInfo.quotaExceeded
+                    ? (language === 'bn'
+                        ? 'ফায়ারবেস ফ্রি-টিয়ার দৈনিক রাইট কোটা শেষ হয়েছে (বিস্তারিত দেখতে ক্লিক করুন)'
+                        : 'Firestore daily write quota exceeded (click for details)')
+                    : syncInfo.error
+                    ? `${syncInfo.error}`
+                    : `${language === 'bn' ? 'ক্লাউড ডেটাবেজ সক্রিয় (Live)' : 'Cloud Database Live'} • ${syncInfo.tenantId || ''} • ${
+                        syncInfo.lastSyncedAt
+                          ? new Date(syncInfo.lastSyncedAt).toLocaleTimeString()
+                          : (language === 'bn' ? 'এইমাত্র' : 'Just now')
+                      }`
+                }
+                className={`flex items-center space-x-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-all shrink-0 ${
+                  syncInfo.isSyncing
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
                     : syncInfo.error || syncInfo.quotaExceeded
-                    ? 'text-rose-600'
-                    : 'text-emerald-600'
+                    ? 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100'
+                    : syncInfo.unsyncedSlices && syncInfo.unsyncedSlices.length > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
                 }`}
-              />
-              <span className="hidden xl:inline whitespace-nowrap">
-                {syncInfo.isSyncing
-                  ? (language === 'bn' ? 'সিঙ্ক হচ্ছে...' : 'Syncing...')
-                  : syncInfo.quotaExceeded
-                  ? (language === 'bn' ? 'কোটা সীমা শেষ' : 'Quota Limit')
-                  : (language === 'bn' ? 'ক্লাউড সিঙ্ক' : 'Cloud Sync')}
-              </span>
-            </button>
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    syncInfo.isSyncing
+                      ? 'animate-spin text-amber-600'
+                      : syncInfo.error || syncInfo.quotaExceeded
+                      ? 'text-rose-600'
+                      : syncInfo.unsyncedSlices && syncInfo.unsyncedSlices.length > 0
+                      ? 'text-amber-600'
+                      : 'text-emerald-600'
+                  }`}
+                />
+                <span className="hidden xl:inline whitespace-nowrap">
+                  {syncInfo.isSyncing
+                    ? (language === 'bn' ? 'সিঙ্ক হচ্ছে...' : 'Syncing...')
+                    : syncInfo.quotaExceeded
+                    ? (language === 'bn' ? 'কোটা সীমা শেষ' : 'Quota Limit')
+                    : syncInfo.error
+                    ? (language === 'bn' ? 'সিঙ্ক ত্রুটি' : 'Sync Error')
+                    : syncInfo.unsyncedSlices && syncInfo.unsyncedSlices.length > 0
+                    ? (language === 'bn' ? 'সিঙ্ক বাকি' : 'Pending Sync')
+                    : (language === 'bn' ? 'ক্লাউড সিঙ্ক' : 'Cloud Sync')}
+                </span>
+              </button>
+
+              {showSyncMenu && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden text-xs">
+                  <div
+                    className={`px-4 py-3 text-white flex items-center justify-between ${
+                      syncInfo.error || syncInfo.quotaExceeded ? 'bg-rose-600' : 'bg-amber-600'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span className="font-bold">
+                        {syncInfo.quotaExceeded
+                          ? language === 'bn'
+                            ? 'ফায়ারবেস দৈনিক কোটা শেষ'
+                            : 'Firestore Quota Exceeded'
+                          : language === 'bn'
+                          ? 'ক্লাউড সিঙ্ক স্ট্যাটাস'
+                          : 'Cloud Sync Diagnostics'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowSyncMenu(false)}
+                      className="p-1 rounded-lg hover:bg-white/20 text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-3 text-slate-700">
+                    {syncInfo.quotaExceeded ? (
+                      <p className="leading-relaxed">
+                        {language === 'bn'
+                          ? 'ফায়ারবেস ফ্রি-টিয়ার দৈনিক রাইট কোটা শেষ হয়ে গেছে। প্রশান্ত মহাসাগরীয় সময় মধ্যরাতে (বাংলাদেশের দুপুর ১–২টা) কোটা পুনরায় রিসেট হবে অথবা Blaze প্ল্যানে আপগ্রেড করলে সাথে সাথেই সিঙ্ক হবে।'
+                          : 'Firestore daily free write quota was exceeded. It resets at midnight Pacific time, or you can upgrade to the Blaze plan.'}
+                      </p>
+                    ) : syncInfo.error ? (
+                      <p className="leading-relaxed break-words text-rose-800 font-medium">
+                        {syncInfo.error}
+                      </p>
+                    ) : null}
+
+                    {syncInfo.unsyncedStudentCount && syncInfo.unsyncedStudentCount > 0 ? (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                        {language === 'bn'
+                          ? `লোকাল ডিভাইসে ${toBnNumber(syncInfo.unsyncedStudentCount)} জন শিক্ষার্থীর তথ্য সংরক্ষিত আছে (ক্লাউড সিঙ্ক বাকি)।`
+                          : `${syncInfo.unsyncedStudentCount} students cached locally awaiting cloud sync.`}
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-col gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={syncInfo.isSyncing}
+                        onClick={async () => {
+                          const ok = await CloudSyncService.syncBidirectional();
+                          if (ok) setShowSyncMenu(false);
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold flex items-center justify-center space-x-1.5 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${syncInfo.isSyncing ? 'animate-spin' : ''}`} />
+                        <span>{language === 'bn' ? 'পুনরায় সিঙ্ক চেষ্টা করুন' : 'Retry Sync Now'}</span>
+                      </button>
+
+                      {syncInfo.quotaExceeded && (
+                        <a
+                          href={getFirestoreUpgradeUrl()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-2 px-3 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold flex items-center justify-center space-x-1.5 transition-colors"
+                        >
+                          <span>{language === 'bn' ? 'Firebase প্ল্যান আপগ্রেড করুন' : 'Upgrade Firebase Plan'}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Bilingual Language Switcher */}
             <button
