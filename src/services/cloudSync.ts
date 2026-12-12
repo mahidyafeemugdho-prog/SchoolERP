@@ -515,6 +515,153 @@ async function writeSliceDocWithChunking(
   }
 }
 
+function skipJsonWhitespace(str: string, idx: number): number {
+  let i = idx;
+  while (i < str.length) {
+    const c = str.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 10 || c === 13) {
+      i++;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function scanJsonValueEnd(str: string, startIdx: number): number | null {
+  if (startIdx >= str.length) return null;
+  const first = str[startIdx];
+
+  if (first === '{' || first === '[') {
+    let depth = 0;
+    let inString = false;
+    let escapeNext = false;
+    for (let i = startIdx; i < str.length; i++) {
+      const ch = str[i];
+      if (inString) {
+        if (escapeNext) {
+          escapeNext = false;
+        } else if (ch === '\\') {
+          escapeNext = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{' || ch === '[') {
+        depth++;
+      } else if (ch === '}' || ch === ']') {
+        depth--;
+        if (depth === 0) return i + 1;
+      }
+    }
+    return null;
+  }
+
+  if (first === '"') {
+    let escapeNext = false;
+    for (let i = startIdx + 1; i < str.length; i++) {
+      const ch = str[i];
+      if (escapeNext) {
+        escapeNext = false;
+      } else if (ch === '\\') {
+        escapeNext = true;
+      } else if (ch === '"') {
+        return i + 1;
+      }
+    }
+    return null;
+  }
+
+  for (let i = startIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === ',' || ch === ']' || ch === '}' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      return i;
+    }
+  }
+  return null;
+}
+
+export function salvageTruncatedJsonObject(raw: string): Record<string, any> | null {
+  if (!raw || typeof raw !== 'string') return null;
+  let i = skipJsonWhitespace(raw, 0);
+  if (raw[i] !== '{') return null;
+  i++;
+
+  const result: Record<string, any> = {};
+  let recoveredCount = 0;
+
+  while (i < raw.length) {
+    i = skipJsonWhitespace(raw, i);
+    if (i >= raw.length || raw[i] === '}') break;
+    if (raw[i] === ',') {
+      i++;
+      continue;
+    }
+    if (raw[i] !== '"') break;
+
+    const keyEnd = scanJsonValueEnd(raw, i);
+    if (keyEnd === null) break;
+    let key: string;
+    try {
+      key = JSON.parse(raw.slice(i, keyEnd));
+    } catch {
+      break;
+    }
+
+    i = skipJsonWhitespace(raw, keyEnd);
+    if (raw[i] !== ':') break;
+    i = skipJsonWhitespace(raw, i + 1);
+    if (i >= raw.length) break;
+
+    if (raw[i] === '[') {
+      i++;
+      const items: any[] = [];
+      let arrayClosed = false;
+      while (i < raw.length) {
+        i = skipJsonWhitespace(raw, i);
+        if (i >= raw.length) break;
+        if (raw[i] === ']') {
+          arrayClosed = true;
+          i++;
+          break;
+        }
+        if (raw[i] === ',') {
+          i++;
+          continue;
+        }
+        const itemEnd = scanJsonValueEnd(raw, i);
+        if (itemEnd === null) break;
+        try {
+          items.push(JSON.parse(raw.slice(i, itemEnd)));
+          i = itemEnd;
+        } catch {
+          break;
+        }
+      }
+      if (arrayClosed || items.length > 0) {
+        result[key] = items;
+        recoveredCount += items.length;
+      }
+      if (!arrayClosed) break;
+    } else {
+      const valEnd = scanJsonValueEnd(raw, i);
+      if (valEnd === null) break;
+      try {
+        result[key] = JSON.parse(raw.slice(i, valEnd));
+        recoveredCount += 1;
+        i = valEnd;
+      } catch {
+        break;
+      }
+    }
+  }
+
+  return recoveredCount > 0 && Object.keys(result).length > 0 ? result : null;
+}
+
 async function resolveSliceDocData(
   schoolId: string,
   sliceName: string,
@@ -529,6 +676,17 @@ async function resolveSliceDocData(
     for (let idx = 0; idx < chunkSnaps.length; idx++) {
       const snap = chunkSnaps[idx];
       if (!snap.exists()) {
+        if (idx > 0 && combined) {
+          const salvagedFromPrefix = salvageTruncatedJsonObject(combined);
+          if (salvagedFromPrefix) {
+            return {
+              ...salvagedFromPrefix,
+              updatedAt: docData.updatedAt,
+              deviceId: docData.deviceId,
+              __salvagedTruncated: true,
+            };
+          }
+        }
         throw new Error(`Missing chunk ${idx + 1}/${count} for slice ${sliceName}`);
       }
       combined += snap.data()?.data || '';
@@ -536,12 +694,95 @@ async function resolveSliceDocData(
     if (!combined) {
       throw new Error(`Empty chunk payload for slice ${sliceName}`);
     }
-    const parsed = JSON.parse(combined);
-    return {
-      ...parsed,
-      updatedAt: docData.updatedAt,
-      deviceId: docData.deviceId,
-    };
+
+    const firstChunkMeta = chunkSnaps[0]?.data();
+    const firstChunkUpdatedAt = firstChunkMeta?.updatedAt;
+    const expectedFromFirstChunk = Number(firstChunkMeta?.chunkCount || 0);
+    let bestCandidate = combined;
+
+    try {
+      // If chunk 0 declares more chunks than mainDoc (e.g. an interrupted write left mainDoc stale),
+      // fetch matching trailing chunks first to reconstruct 100% of the payload.
+      if (expectedFromFirstChunk > count && expectedFromFirstChunk <= count + 25) {
+        const extraSnaps = await Promise.all(
+          Array.from({ length: expectedFromFirstChunk - count }, (_, offset) =>
+            getDoc(getSliceChunkDocRef(schoolId, sliceName, count + offset))
+          )
+        );
+        let extended = combined;
+        let allMatched = true;
+        for (const extraSnap of extraSnaps) {
+          if (!extraSnap.exists()) {
+            allMatched = false;
+            break;
+          }
+          const extraData = extraSnap.data();
+          if (firstChunkUpdatedAt && extraData?.updatedAt && extraData.updatedAt !== firstChunkUpdatedAt) {
+            allMatched = false;
+            break;
+          }
+          extended += extraData?.data || '';
+        }
+        if (allMatched) {
+          bestCandidate = extended;
+          const parsedExtended = JSON.parse(extended);
+          return {
+            ...parsedExtended,
+            updatedAt: docData.updatedAt,
+            deviceId: docData.deviceId,
+          };
+        }
+      }
+
+      const parsed = JSON.parse(combined);
+      return {
+        ...parsed,
+        updatedAt: docData.updatedAt,
+        deviceId: docData.deviceId,
+      };
+    } catch (parseErr) {
+      // Stage 1: Probe sequential trailing chunks in case mainDoc.chunkCount fell behind actual written chunks
+      let probeCombined = combined;
+      for (let extraIdx = count; extraIdx < count + 10; extraIdx++) {
+        try {
+          const extraSnap = await getDoc(getSliceChunkDocRef(schoolId, sliceName, extraIdx));
+          if (!extraSnap.exists()) break;
+          const extraData = extraSnap.data();
+          if (firstChunkUpdatedAt && extraData?.updatedAt && extraData.updatedAt !== firstChunkUpdatedAt) {
+            break;
+          }
+          probeCombined += extraData?.data || '';
+          bestCandidate = probeCombined;
+          try {
+            const parsedFull = JSON.parse(probeCombined);
+            return {
+              ...parsedFull,
+              updatedAt: docData.updatedAt,
+              deviceId: docData.deviceId,
+            };
+          } catch {
+            // Continue probing remaining chunks
+          }
+        } catch {
+          break;
+        }
+      }
+
+      // Stage 2: Salvage all complete student/record objects from the truncated JSON prefix
+      const salvaged = salvageTruncatedJsonObject(bestCandidate);
+      if (salvaged) {
+        console.warn(
+          `[CloudSync] Salvaged truncated slice "${sliceName}" for ${schoolId} (${bestCandidate.length} chars)`
+        );
+        return {
+          ...salvaged,
+          updatedAt: docData.updatedAt,
+          deviceId: docData.deviceId,
+          __salvagedTruncated: true,
+        };
+      }
+      throw parseErr;
+    }
   }
   return docData;
 }
@@ -774,6 +1015,7 @@ export const CloudSyncService = {
           key === 'domain' ||
           key === 'slice' ||
           key === '__chunked' ||
+          key === '__salvagedTruncated' ||
           key === 'chunkCount' ||
           key === 'migratedFrom' ||
           key === 'migratedAt'
@@ -1279,10 +1521,17 @@ export const CloudSyncService = {
           pulledSlices.add(entry.sliceName);
           if (entry.exists && entry.resolvedData) {
             hasAnyCloudData = true;
+            const wasSalvaged = Boolean(entry.resolvedData.__salvagedTruncated);
             this.applySnapshotToLocal(entry.resolvedData, entry.rawCloudData.updatedAt, () => {
               pendingDemoCleanupPush = true;
             });
-            if (!pendingDemoCleanupPush && !isSliceMarkedUnsynced(entry.sliceName, schoolId)) {
+            if (wasSalvaged) {
+              markSliceUnsynced(
+                schoolId,
+                entry.sliceName,
+                'Recovered from incomplete cloud snapshot; click Retry Sync to repair cloud backup'
+              );
+            } else if (!pendingDemoCleanupPush && !isSliceMarkedUnsynced(entry.sliceName, schoolId)) {
               recordPulledSliceSignature(entry.sliceName, entry.resolvedData);
             }
             safeSetLocalStorage(
@@ -1468,8 +1717,17 @@ export const CloudSyncService = {
               if (incomingDeviceId !== myDeviceId && cloudTime && cloudTime !== lastSliceTime) {
                 try {
                   const resolvedData = await resolveSliceDocData(schoolId, sliceName, data);
+                  const wasSalvaged = Boolean(resolvedData.__salvagedTruncated);
                   this.applySnapshotToLocal(resolvedData, cloudTime);
-                  recordPulledSliceSignature(sliceName, resolvedData);
+                  if (wasSalvaged) {
+                    markSliceUnsynced(
+                      schoolId,
+                      sliceName,
+                      'Recovered from incomplete cloud snapshot; click Retry Sync to repair cloud backup'
+                    );
+                  } else {
+                    recordPulledSliceSignature(sliceName, resolvedData);
+                  }
                   safeSetLocalStorage(sliceSyncKey, cloudTime);
                   hasCompletedInitialPull = true;
                   lastPullSucceeded = true;

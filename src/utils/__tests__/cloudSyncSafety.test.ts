@@ -78,7 +78,12 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: vi.fn(() => () => {}),
 }));
 
-import { CloudSyncService, getSyncStatus, getUtf8ByteLength } from '../../services/cloudSync';
+import {
+  CloudSyncService,
+  getSyncStatus,
+  getUtf8ByteLength,
+  salvageTruncatedJsonObject,
+} from '../../services/cloudSync';
 
 describe('CloudSyncService safety against empty-cache overwrites', () => {
   beforeEach(() => {
@@ -446,6 +451,105 @@ describe('CloudSyncService safety against empty-cache overwrites', () => {
     await CloudSyncService.setActiveSaaSTenant('SCH099', true);
     expect(mockLocalMap['school_erp_students']).toBeUndefined();
   });
+
+  it('recovers 100% of students when mainDoc.chunkCount is stale (2) while matching chunk c2 exists in Firestore', async () => {
+    const allStudents = Array.from({ length: 100 }, (_, i) => ({
+      id: `std_${i + 1}`,
+      studentId: `SCH010-S-2027-${1001 + i}`,
+      nameBn: `শিক্ষার্থী ${i + 1}`,
+      address: 'মিরপুর \\ "ঢাকা" ব্লক-এ '.repeat(250),
+    }));
+    const fullPayload = JSON.stringify({ school_erp_students: allStudents, school_erp_enquiries: [] });
+    const c0 = fullPayload.slice(0, 480_000);
+    const c1 = fullPayload.slice(480_000, 960_000);
+    const c2 = fullPayload.slice(960_000);
+
+    const chunkTimestamp = '2026-12-12T11:30:00.000Z';
+    mockState.firestoreDocs.set('schools/SCH010/slices/students', {
+      __chunked: true,
+      chunkCount: 2,
+      updatedAt: '2026-12-12T11:20:00.000Z',
+    });
+    mockState.firestoreDocs.set('schools/SCH010/slices/students__c0', {
+      chunkIndex: 0,
+      chunkCount: 3,
+      updatedAt: chunkTimestamp,
+      data: c0,
+    });
+    mockState.firestoreDocs.set('schools/SCH010/slices/students__c1', {
+      chunkIndex: 1,
+      chunkCount: 3,
+      updatedAt: chunkTimestamp,
+      data: c1,
+    });
+    mockState.firestoreDocs.set('schools/SCH010/slices/students__c2', {
+      chunkIndex: 2,
+      chunkCount: 3,
+      updatedAt: chunkTimestamp,
+      data: c2,
+    });
+
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    const restored = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(restored).toHaveLength(100);
+    expect(restored[99].studentId).toBe('SCH010-S-2027-1100');
+    expect(getSyncStatus().error).toBeNull();
+  });
+
+  it('salvages all intact student records when JSON is truncated at 960000 chars and repairs cloud on syncBidirectional', async () => {
+    const allStudents = Array.from({ length: 100 }, (_, i) => ({
+      id: `std_${i + 1}`,
+      studentId: `SCH010-S-2027-${1001 + i}`,
+      nameBn: `শিক্ষার্থী ${i + 1}`,
+      note: 'ঢাকা বাংলা '.repeat(920),
+    }));
+    const fullPayload = JSON.stringify({ school_erp_students: allStudents });
+    expect(fullPayload.length).toBeGreaterThan(960_000);
+
+    // Cut strictly at 960,000 chars (simulating c0 + c1 written while c2 failed!)
+    const truncated = fullPayload.slice(0, 960_000);
+    expect(() => JSON.parse(truncated)).toThrow();
+    const directSalvage = salvageTruncatedJsonObject(truncated);
+    expect(directSalvage?.school_erp_students?.length).toBeGreaterThanOrEqual(80);
+    expect(directSalvage?.school_erp_students?.length).toBeLessThan(100);
+
+    mockState.firestoreDocs.set('schools/SCH010/slices/students', {
+      __chunked: true,
+      chunkCount: 2,
+      updatedAt: '2026-12-12T11:30:00.000Z',
+    });
+    mockState.firestoreDocs.set('schools/SCH010/slices/students__c0', {
+      chunkIndex: 0,
+      chunkCount: 3,
+      updatedAt: '2026-12-12T11:40:00.000Z',
+      data: truncated.slice(0, 480_000),
+    });
+    mockState.firestoreDocs.set('schools/SCH010/slices/students__c1', {
+      chunkIndex: 1,
+      chunkCount: 3,
+      updatedAt: '2026-12-12T11:40:00.000Z',
+      data: truncated.slice(480_000, 960_000),
+    });
+
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    const salvagedList = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(salvagedList.length).toBe(directSalvage!.school_erp_students.length);
+    expect(salvagedList[0].studentId).toBe('SCH010-S-2027-1001');
+    expect(getSyncStatus().unsyncedSlices).toContain('students');
+    expect(getSyncStatus().error).toBeNull();
+
+    // Clicking "Retry Sync" (syncBidirectional) must cleanly re-chunk and repair Firestore
+    const repaired = await CloudSyncService.syncBidirectional();
+    expect(repaired).toBe(true);
+    expect(getSyncStatus().unsyncedSlices).not.toContain('students');
+
+    // Subsequent fresh login loads all salvaged students with zero salvage needed
+    CloudSyncService.clearTenantSession();
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    const reloaded = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(reloaded).toHaveLength(salvagedList.length);
+  });
 });
+
 
 
