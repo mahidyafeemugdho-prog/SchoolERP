@@ -53,7 +53,11 @@ vi.mock('../../services/firebase', () => ({
 
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db: any, ...segments: string[]) => ({ path: segments.join('/') })),
+  collection: vi.fn((_db: any, ...segments: string[]) => ({ path: segments.join('/') })),
+  query: vi.fn((colRef: any) => colRef),
+  limit: vi.fn(() => ({})),
   getDoc: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
+  getDocs: vi.fn(async () => ({ forEach: () => {} })),
   setDoc: vi.fn(async () => {}),
   deleteDoc: vi.fn(async () => {}),
   onSnapshot: vi.fn(() => () => {}),

@@ -440,6 +440,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           Boolean(me.principal.isMasterAdmin)
         );
 
+        // Ensure IndexedDB mirror (including unsynced students & cached photos) is hydrated before cloud pull
+        await hydrateLargeStorageKeysFromIndexedDB().catch(() => []);
+
         // Pull essential bootstrap slices (including students & notices) before mounting UI; pull remaining slices in background
         if (me.principal.schoolId) {
           const prioritySlices: SliceType[] =

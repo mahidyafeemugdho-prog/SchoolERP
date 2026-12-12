@@ -95,7 +95,16 @@ import {
   initialOnlinePaymentRequests,
 } from '../data/initialData';
 import { DEFAULT_SCHOOL_LOGO } from '../data/schoolLogo';
-import { safeSetLocalStorage, safeGetLocalStorage, cleanupOversizedLocalStorage } from '../utils/storageHelper';
+import {
+  safeSetLocalStorage,
+  safeGetLocalStorage,
+  cleanupOversizedLocalStorage,
+  slimStudentsForLocalStorage,
+  hydrateStudentsWithCachedMedia,
+  extractStudentMediaRecord,
+  setStudentMediaEntry,
+  removeStudentMediaEntry,
+} from '../utils/storageHelper';
 import { CloudSyncService, SAAS_ACTIVE_SCHOOL_KEY } from './cloudSync';
 import JSZip from 'jszip';
 import bakedSchoolData from '../data/bakedSchoolData.json';
@@ -263,7 +272,11 @@ function getStored<T>(key: string, defaultValue: T): T {
 
 function setStored<T>(key: string, value: T, skipGlobalSyncSchedule: boolean = false): void {
   try {
-    safeSetLocalStorage(key, JSON.stringify(value));
+    const serialized =
+      key === STORAGE_KEYS.STUDENTS && Array.isArray(value)
+        ? slimStudentsForLocalStorage(value)
+        : JSON.stringify(value);
+    safeSetLocalStorage(key, serialized);
     if (!skipGlobalSyncSchedule) {
       CloudSyncService.scheduleCloudSync(1500, key);
     }
@@ -702,10 +715,11 @@ export const StorageService = {
 
   // Students
   getStudents(): Student[] {
-    const list = getStored<Student[]>(STORAGE_KEYS.STUDENTS, initialStudents || []);
-    if (!Array.isArray(list) || list.length === 0) {
+    const rawList = getStored<Student[]>(STORAGE_KEYS.STUDENTS, initialStudents || []);
+    if (!Array.isArray(rawList) || rawList.length === 0) {
       return [];
     }
+    const list = hydrateStudentsWithCachedMedia(rawList);
     const classes = readClassesPassive();
     let sanitizedAny = false;
     const normalized = list.map((s) => {
@@ -719,7 +733,7 @@ export const StorageService = {
       };
     });
     if (sanitizedAny && typeof window !== 'undefined') {
-      safeSetLocalStorage(STORAGE_KEYS.STUDENTS, JSON.stringify(normalized));
+      safeSetLocalStorage(STORAGE_KEYS.STUDENTS, slimStudentsForLocalStorage(normalized));
     }
     return normalized.sort(compareStudentsByClassAndRoll);
   },
@@ -731,7 +745,7 @@ export const StorageService = {
       }
       return s;
     });
-    setStored(STORAGE_KEYS.STUDENTS, updated);
+    setStored(STORAGE_KEYS.STUDENTS, updated, true);
     CloudSyncService.pushSliceToCloud('students', true);
     return true;
   },
@@ -834,7 +848,7 @@ export const StorageService = {
       delete studentToSave.password;
     }
     const updated = [...current, studentToSave].sort(compareStudentsByClassAndRoll);
-    setStored(STORAGE_KEYS.STUDENTS, updated);
+    setStored(STORAGE_KEYS.STUDENTS, updated, true);
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
@@ -843,7 +857,7 @@ export const StorageService = {
   updateStudent(student: Student): void {
     const current = this.getStudents();
     const classes = this.getClasses();
-    const studentToSave: Student = sanitizeStudentGroupForClass(
+    const studentToSave: any = sanitizeStudentGroupForClass(
       {
         ...student,
         ...(student.authUid ? {} : { password: student.password || '1234' }),
@@ -853,10 +867,17 @@ export const StorageService = {
     if (studentToSave.authUid) {
       delete studentToSave.password;
     }
+    const mediaRec = extractStudentMediaRecord(studentToSave);
+    setStudentMediaEntry(studentToSave.id, mediaRec);
+    if (!mediaRec) {
+      delete studentToSave.__hasCloudMedia;
+      delete studentToSave.__mediaOffloaded;
+      delete studentToSave.mediaSig;
+    }
     const updated = current
       .map((s) => (s.id === student.id ? studentToSave : s))
       .sort(compareStudentsByClassAndRoll);
-    setStored(STORAGE_KEYS.STUDENTS, updated);
+    setStored(STORAGE_KEYS.STUDENTS, updated, true);
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } }));
@@ -864,9 +885,11 @@ export const StorageService = {
   },
   deleteStudent(id: string): void {
     const current = this.getStudents();
+    removeStudentMediaEntry(id);
     setStored(
       STORAGE_KEYS.STUDENTS,
-      current.filter((s) => s.id !== id)
+      current.filter((s) => s.id !== id),
+      true
     );
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {
@@ -879,7 +902,8 @@ export const StorageService = {
     const sanitizedNew = newStudents.map((s) => sanitizeStudentGroupForClass(s, classes));
     setStored(
       STORAGE_KEYS.STUDENTS,
-      [...current, ...sanitizedNew].sort(compareStudentsByClassAndRoll)
+      [...current, ...sanitizedNew].sort(compareStudentsByClassAndRoll),
+      true
     );
     CloudSyncService.pushSliceToCloud('students', true);
     if (typeof window !== 'undefined') {

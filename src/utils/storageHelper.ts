@@ -5,6 +5,7 @@
 
 const IDB_DB_NAME = 'smartschool_erp_idb_v1';
 const IDB_STORE_NAME = 'kv';
+const IDB_STUDENT_MEDIA_KEY = '__student_media_map__';
 const IDB_MIRROR_KEYS = new Set<string>([
   'school_erp_students',
   'school_erp_enquiries',
@@ -15,6 +16,20 @@ const IDB_MIRROR_KEYS = new Set<string>([
   'school_erp_homework_submissions',
 ]);
 
+export interface StudentMediaRecord {
+  photoUrl?: string;
+  birthCertificateUrl?: string;
+  fatherNidUrl?: string;
+  motherNidUrl?: string;
+  guardianNidUrl?: string;
+  transferCertificateUrl?: string;
+  documents?: any[];
+  mediaSig?: string;
+}
+
+const studentMediaMemoryCache = new Map<string, StudentMediaRecord>();
+let idbWriteChain: Promise<any> = Promise.resolve();
+let activeHydrationPromise: Promise<string[]> | null = null;
 let lastStorageQuotaWarning: { key: string; mode: 'session_fallback' | 'idb_only' | 'failed'; at: number } | null = null;
 
 export function getLastStorageQuotaWarning() {
@@ -53,36 +68,40 @@ function openMirrorDb(): Promise<IDBDatabase | null> {
 
 function idbSetMirror(key: string, value: string): Promise<boolean> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(false);
-  return openMirrorDb().then(
-    (db) =>
-      new Promise((resolve) => {
-        if (!db) {
-          resolve(false);
-          return;
-        }
-        try {
-          const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
-          tx.objectStore(IDB_STORE_NAME).put(value, key);
-          tx.oncomplete = () => {
-            try {
-              db.close();
-            } catch {}
-            resolve(true);
-          };
-          tx.onerror = () => {
+  const task = idbWriteChain.then(() =>
+    openMirrorDb().then(
+      (db) =>
+        new Promise<boolean>((resolve) => {
+          if (!db) {
+            resolve(false);
+            return;
+          }
+          try {
+            const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+            tx.objectStore(IDB_STORE_NAME).put(value, key);
+            tx.oncomplete = () => {
+              try {
+                db.close();
+              } catch {}
+              resolve(true);
+            };
+            tx.onerror = () => {
+              try {
+                db.close();
+              } catch {}
+              resolve(false);
+            };
+          } catch {
             try {
               db.close();
             } catch {}
             resolve(false);
-          };
-        } catch {
-          try {
-            db.close();
-          } catch {}
-          resolve(false);
-        }
-      })
+          }
+        })
+    )
   );
+  idbWriteChain = task.catch(() => false);
+  return task;
 }
 
 function idbGetMirror(key: string): Promise<string | null> {
@@ -122,52 +141,40 @@ function idbGetMirror(key: string): Promise<string | null> {
 
 function idbRemoveMirror(key: string): void {
   if (typeof indexedDB === 'undefined') return;
-  void openMirrorDb().then((db) => {
-    if (!db) return;
-    try {
-      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
-      tx.objectStore(IDB_STORE_NAME).delete(key);
-      tx.oncomplete = () => {
-        try {
-          db.close();
-        } catch {}
-      };
-      tx.onerror = () => {
-        try {
-          db.close();
-        } catch {}
-      };
-    } catch {
-      try {
-        db.close();
-      } catch {}
-    }
-  });
-}
-
-/**
- * Restores large mirrored datasets (such as 100+ students) from IndexedDB
- * if browser localStorage/sessionStorage overflowed across tab reloads.
- */
-export async function hydrateLargeStorageKeysFromIndexedDB(): Promise<string[]> {
-  if (typeof indexedDB === 'undefined') return [];
-  const restored: string[] = [];
-  for (const key of IDB_MIRROR_KEYS) {
-    try {
-      const existing = safeGetLocalStorage(key);
-      const existingEmpty =
-        existing === null || existing === '' || existing === '[]' || existing === '{}';
-      if (!existingEmpty) continue;
-      const mirrored = await idbGetMirror(key);
-      if (mirrored && mirrored !== '[]' && mirrored !== '{}') {
-        const wrote = safeSetLocalStorage(key, mirrored);
-        if (wrote) {
-          restored.push(key);
-        }
-      }
-    } catch {}
-  }
-  return restored;
+  idbWriteChain = idbWriteChain
+    .then(() =>
+      openMirrorDb().then(
+        (db) =>
+          new Promise<void>((resolve) => {
+            if (!db) {
+              resolve();
+              return;
+            }
+            try {
+              const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+              tx.objectStore(IDB_STORE_NAME).delete(key);
+              tx.oncomplete = () => {
+                try {
+                  db.close();
+                } catch {}
+                resolve();
+              };
+              tx.onerror = () => {
+                try {
+                  db.close();
+                } catch {}
+                resolve();
+              };
+            } catch {
+              try {
+                db.close();
+              } catch {}
+              resolve();
+            }
+          })
+      )
+    )
+    .catch(() => {});
 }
 
 const ADMISSION_DOC_KEYS = [
@@ -177,6 +184,339 @@ const ADMISSION_DOC_KEYS = [
   'guardianNidUrl',
   'transferCertificateUrl',
 ] as const;
+
+function fingerprintStr(val: unknown): string {
+  if (typeof val !== 'string' || !val) return '';
+  const len = val.length;
+  if (len <= 32) return `${len}:${val}`;
+  return `${len}:${val.slice(0, 16)}:${val.slice(-16)}`;
+}
+
+export function computeStudentMediaSignature(student: any): string {
+  if (!student || typeof student !== 'object') return '';
+  const parts: string[] = [];
+  if (typeof student.photoUrl === 'string' && student.photoUrl.startsWith('data:')) {
+    parts.push(`p=${fingerprintStr(student.photoUrl)}`);
+  }
+  for (const docField of ADMISSION_DOC_KEYS) {
+    const val = student[docField];
+    if (typeof val === 'string' && val.startsWith('data:')) {
+      parts.push(`${docField}=${fingerprintStr(val)}`);
+    }
+  }
+  if (Array.isArray(student.documents)) {
+    const docSigs = student.documents
+      .map((d: any, idx: number) =>
+        d && typeof d.fileUrl === 'string' && d.fileUrl.startsWith('data:')
+          ? `${idx}:${fingerprintStr(d.fileUrl)}`
+          : ''
+      )
+      .filter(Boolean);
+    if (docSigs.length > 0) {
+      parts.push(`docs=${docSigs.join(',')}`);
+    }
+  }
+  return parts.join('|');
+}
+
+export function extractStudentMediaRecord(student: any): StudentMediaRecord | null {
+  if (!student || typeof student !== 'object') return null;
+  const sig = computeStudentMediaSignature(student);
+  if (!sig) return null;
+
+  const rec: StudentMediaRecord = { mediaSig: sig };
+  if (typeof student.photoUrl === 'string' && student.photoUrl.startsWith('data:')) {
+    rec.photoUrl = student.photoUrl;
+  }
+  for (const docField of ADMISSION_DOC_KEYS) {
+    const val = student[docField];
+    if (typeof val === 'string' && val.startsWith('data:')) {
+      (rec as any)[docField] = val;
+    }
+  }
+  if (Array.isArray(student.documents)) {
+    const mediaDocs = student.documents.map((d: any) =>
+      d && typeof d.fileUrl === 'string' && d.fileUrl.startsWith('data:')
+        ? { id: d.id, name: d.name, type: d.type, fileUrl: d.fileUrl }
+        : d
+    );
+    if (mediaDocs.some((d: any) => d && typeof d.fileUrl === 'string' && d.fileUrl.startsWith('data:'))) {
+      rec.documents = mediaDocs;
+    }
+  }
+  return rec;
+}
+
+function persistStudentMediaCacheToIdb(): void {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    const serializedObj: Record<string, StudentMediaRecord> = {};
+    studentMediaMemoryCache.forEach((val, key) => {
+      serializedObj[key] = val;
+    });
+    void idbSetMirror(IDB_STUDENT_MEDIA_KEY, JSON.stringify(serializedObj));
+  } catch {}
+}
+
+export function getCachedStudentMediaEntry(studentId: string): StudentMediaRecord | undefined {
+  return studentMediaMemoryCache.get(String(studentId || ''));
+}
+
+export function setStudentMediaEntry(studentId: string, record: StudentMediaRecord | null): void {
+  const id = String(studentId || '');
+  if (!id) return;
+  if (!record) {
+    if (studentMediaMemoryCache.delete(id)) {
+      persistStudentMediaCacheToIdb();
+    }
+    return;
+  }
+  const prev = studentMediaMemoryCache.get(id);
+  if (prev?.mediaSig && record.mediaSig && prev.mediaSig === record.mediaSig) {
+    return;
+  }
+  studentMediaMemoryCache.set(id, record);
+  persistStudentMediaCacheToIdb();
+}
+
+export function removeStudentMediaEntry(studentId: string): void {
+  const id = String(studentId || '');
+  if (!id) return;
+  if (studentMediaMemoryCache.delete(id)) {
+    persistStudentMediaCacheToIdb();
+  }
+}
+
+export function clearStudentMediaCache(): void {
+  studentMediaMemoryCache.clear();
+  idbRemoveMirror(IDB_STUDENT_MEDIA_KEY);
+}
+
+export function cacheStudentMediaEntries(students: any[]): void {
+  if (!Array.isArray(students) || students.length === 0) return;
+  let dirty = false;
+  for (const s of students) {
+    if (!s || typeof s !== 'object' || !s.id) continue;
+    const rec = extractStudentMediaRecord(s);
+    if (!rec) continue;
+    const id = String(s.id);
+    const prev = studentMediaMemoryCache.get(id);
+    if (!prev || prev.mediaSig !== rec.mediaSig) {
+      studentMediaMemoryCache.set(id, rec);
+      dirty = true;
+    }
+  }
+  if (dirty) {
+    persistStudentMediaCacheToIdb();
+  }
+}
+
+export function hydrateStudentsWithCachedMedia<T extends Record<string, any>>(students: T[]): T[] {
+  if (!Array.isArray(students) || students.length === 0) return students;
+  let anyChanged = false;
+  const hydrated = students.map((s) => {
+    if (!s || typeof s !== 'object' || !s.id) return s;
+    const cached = studentMediaMemoryCache.get(String(s.id));
+    if (!cached) {
+      if ((s as any).__mediaOffloaded) {
+        anyChanged = true;
+        const copy: any = { ...s };
+        delete copy.__mediaOffloaded;
+        return copy;
+      }
+      return s;
+    }
+
+    const shouldRestore =
+      Boolean((s as any).__mediaOffloaded) ||
+      Boolean((s as any).__hasCloudMedia) ||
+      (!s.photoUrl && Boolean(cached.photoUrl));
+
+    if (!shouldRestore) return s;
+
+    anyChanged = true;
+    const copy: any = { ...s };
+    delete copy.__mediaOffloaded;
+    if (!copy.photoUrl && cached.photoUrl) {
+      copy.photoUrl = cached.photoUrl;
+    }
+    for (const docField of ADMISSION_DOC_KEYS) {
+      if (!copy[docField] && (cached as any)[docField]) {
+        copy[docField] = (cached as any)[docField];
+      }
+    }
+    if (Array.isArray(cached.documents) && cached.documents.length > 0) {
+      if (!Array.isArray(copy.documents) || copy.documents.length === 0) {
+        copy.documents = cached.documents;
+      } else {
+        copy.documents = copy.documents.map((d: any, idx: number) => {
+          const cachedDoc = cached.documents?.[idx];
+          if (d && !d.fileUrl && cachedDoc?.fileUrl) {
+            return { ...d, fileUrl: cachedDoc.fileUrl };
+          }
+          return d;
+        });
+      }
+    }
+    if (!copy.mediaSig && cached.mediaSig) {
+      copy.mediaSig = cached.mediaSig;
+    }
+    return copy as T;
+  });
+
+  return anyChanged ? hydrated : students;
+}
+
+const SLIM_STUDENTS_THRESHOLD_CHARS = 450_000;
+
+export function stripMediaFieldsFromStudentObject(
+  s: any,
+  options?: { markCloudMedia?: boolean; markLocalOffloaded?: boolean; mediaSig?: string }
+): any {
+  if (!s || typeof s !== 'object') return s;
+  const copy: any = { ...s };
+  let strippedAny = false;
+
+  if (typeof copy.photoUrl === 'string' && copy.photoUrl.startsWith('data:')) {
+    copy.photoUrl = '';
+    strippedAny = true;
+  }
+  for (const docField of ADMISSION_DOC_KEYS) {
+    if (typeof copy[docField] === 'string' && copy[docField].startsWith('data:')) {
+      copy[docField] = '';
+      strippedAny = true;
+    }
+  }
+  if (Array.isArray(copy.documents)) {
+    copy.documents = copy.documents.map((d: any) => {
+      if (d && typeof d.fileUrl === 'string' && d.fileUrl.startsWith('data:')) {
+        strippedAny = true;
+        return { ...d, fileUrl: '' };
+      }
+      return d;
+    });
+  }
+
+  if (strippedAny || options?.markCloudMedia || options?.markLocalOffloaded) {
+    if (options?.markLocalOffloaded) {
+      copy.__mediaOffloaded = true;
+    }
+    if (options?.markCloudMedia) {
+      copy.__hasCloudMedia = true;
+      delete copy.__mediaOffloaded;
+    }
+    if (options?.mediaSig) {
+      copy.mediaSig = options.mediaSig;
+    }
+  }
+  return copy;
+}
+
+export function slimStudentsForLocalStorage(students: any[], forceOffload: boolean = false): string {
+  if (!Array.isArray(students)) return JSON.stringify(students);
+  cacheStudentMediaEntries(students);
+  const raw = JSON.stringify(students);
+  if (!forceOffload && raw.length <= SLIM_STUDENTS_THRESHOLD_CHARS) {
+    return raw;
+  }
+  const slimmed = students.map((s) => {
+    const sig = computeStudentMediaSignature(s) || s?.mediaSig || '';
+    const hasMedia = Boolean(sig) || Boolean(s?.__hasCloudMedia) || Boolean(s?.__mediaOffloaded);
+    if (!hasMedia) return s;
+    return stripMediaFieldsFromStudentObject(s, {
+      markLocalOffloaded: true,
+      mediaSig: sig || undefined,
+    });
+  });
+  return JSON.stringify(slimmed);
+}
+
+/**
+ * Restores large mirrored datasets (such as 100+ students) and cached photos from IndexedDB
+ * if browser localStorage/sessionStorage overflowed or lagged across tab reloads.
+ */
+export async function hydrateLargeStorageKeysFromIndexedDB(): Promise<string[]> {
+  if (typeof indexedDB === 'undefined') return [];
+  if (activeHydrationPromise) return activeHydrationPromise;
+
+  activeHydrationPromise = (async () => {
+    const restored: string[] = [];
+
+    // 1. Hydrate student media cache into memory first
+    try {
+      const rawMediaMap = await idbGetMirror(IDB_STUDENT_MEDIA_KEY);
+      if (rawMediaMap) {
+        const parsedMap = JSON.parse(rawMediaMap) as Record<string, StudentMediaRecord>;
+        if (parsedMap && typeof parsedMap === 'object') {
+          Object.entries(parsedMap).forEach(([studentId, rec]) => {
+            if (rec && typeof rec === 'object' && !studentMediaMemoryCache.has(studentId)) {
+              studentMediaMemoryCache.set(studentId, rec);
+            }
+          });
+          restored.push(IDB_STUDENT_MEDIA_KEY);
+        }
+      }
+    } catch {}
+
+    let hasUnsyncedStudents = false;
+    try {
+      const unsyncedRaw = safeGetLocalStorage('school_erp_unsynced_slices');
+      if (unsyncedRaw && unsyncedRaw.includes('"students"')) {
+        hasUnsyncedStudents = true;
+      }
+    } catch {}
+
+    // 2. Hydrate large JSON keys if empty OR if unsynced IndexedDB mirror has more student records
+    for (const key of IDB_MIRROR_KEYS) {
+      try {
+        const existing = safeGetLocalStorage(key);
+        const existingEmpty =
+          existing === null || existing === '' || existing === '[]' || existing === '{}';
+        const mirrored = await idbGetMirror(key);
+        if (!mirrored || mirrored === '[]' || mirrored === '{}') continue;
+
+        let shouldRestore = existingEmpty;
+        if (!shouldRestore && key === 'school_erp_students' && hasUnsyncedStudents && existing) {
+          try {
+            const existingArr = JSON.parse(existing);
+            const mirroredArr = JSON.parse(mirrored);
+            if (
+              Array.isArray(existingArr) &&
+              Array.isArray(mirroredArr) &&
+              mirroredArr.length > existingArr.length
+            ) {
+              shouldRestore = true;
+            }
+          } catch {}
+        }
+
+        if (shouldRestore) {
+          let payloadToWrite = mirrored;
+          if (key === 'school_erp_students') {
+            try {
+              const parsed = JSON.parse(mirrored);
+              if (Array.isArray(parsed)) {
+                payloadToWrite = slimStudentsForLocalStorage(parsed, false);
+              }
+            } catch {}
+          }
+          const wrote = safeSetLocalStorage(key, payloadToWrite);
+          if (wrote) {
+            restored.push(key);
+          }
+        }
+      } catch {}
+    }
+
+    return restored;
+  })();
+
+  try {
+    return await activeHydrationPromise;
+  } finally {
+    activeHydrationPromise = null;
+  }
+}
 
 function stripOversizedStudentMedia(students: any[], thresholdChars: number, includePhotos: boolean): { cleaned: any[]; modified: boolean } {
   let modified = false;
@@ -226,21 +566,26 @@ function stripOversizedStudentMedia(students: any[], thresholdChars: number, inc
 
 export function cleanupOversizedLocalStorage(aggressive: boolean = false): void {
   try {
-    const threshold = aggressive ? 22000 : 40000;
+    const threshold = aggressive ? 10000 : 30000;
 
-    // 1. Check students with giant base64 photos or admission documents (never drops student text records)
+    // 1. Offload student base64 photos/documents into IndexedDB media cache (never drops student text records!)
     const rawStudents = localStorage.getItem('school_erp_students');
-    if (rawStudents && rawStudents.length > (aggressive ? 180000 : 300000)) {
+    if (rawStudents && rawStudents.length > (aggressive ? 120000 : 250000)) {
       try {
         const students = JSON.parse(rawStudents);
         if (Array.isArray(students)) {
-          // Keep full copy in IndexedDB before stripping heavy localStorage media
+          cacheStudentMediaEntries(students);
           if (rawStudents.length > 50000) {
             void idbSetMirror('school_erp_students', rawStudents);
           }
-          const { cleaned, modified } = stripOversizedStudentMedia(students, threshold, true);
-          if (modified) {
-            localStorage.setItem('school_erp_students', JSON.stringify(cleaned));
+          const slimmedJson = slimStudentsForLocalStorage(students, true);
+          if (slimmedJson.length < rawStudents.length) {
+            localStorage.setItem('school_erp_students', slimmedJson);
+          } else {
+            const { cleaned, modified } = stripOversizedStudentMedia(students, threshold, true);
+            if (modified) {
+              localStorage.setItem('school_erp_students', JSON.stringify(cleaned));
+            }
           }
         }
       } catch {}

@@ -64,6 +64,9 @@ vi.mock('../../services/firebase', () => ({
 
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db: any, ...segments: string[]) => ({ path: segments.join('/') })),
+  collection: vi.fn((_db: any, ...segments: string[]) => ({ path: segments.join('/') })),
+  query: vi.fn((colRef: any) => colRef),
+  limit: vi.fn(() => ({})),
   getDoc: vi.fn(async (ref: { path: string }) => {
     if (mockState.simulatedGetDocError) {
       throw mockState.simulatedGetDocError;
@@ -72,6 +75,21 @@ vi.mock('firebase/firestore', () => ({
     return {
       exists: () => data !== undefined,
       data: () => data,
+    };
+  }),
+  getDocs: vi.fn(async (colRef: { path: string }) => {
+    if (mockState.simulatedGetDocError) {
+      throw mockState.simulatedGetDocError;
+    }
+    const prefix = `${colRef.path}/`;
+    const matched: any[] = [];
+    mockState.firestoreDocs.forEach((val, key) => {
+      if (key.startsWith(prefix)) {
+        matched.push({ id: key.slice(prefix.length), data: () => val });
+      }
+    });
+    return {
+      forEach: (cb: (d: any) => void) => matched.forEach(cb),
     };
   }),
   setDoc: mockState.setDocSpy,
@@ -548,6 +566,131 @@ describe('CloudSyncService safety against empty-cache overwrites', () => {
     await CloudSyncService.setActiveSaaSTenant('SCH010', true);
     const reloaded = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
     expect(reloaded).toHaveLength(salvagedList.length);
+  });
+
+  it('offloads 135 student photos to student_media docs, writes only 1 new photo doc on #136, and hydrates on fresh login', async () => {
+    mockState.firestoreDocs.set('schools/SCH010/slices/profile', {
+      school_erp_profile: { id: 'SCH010', nameBn: 'রাজু ক্যাডেট একাডেমি' },
+      updatedAt: '2026-12-12T12:00:00.000Z',
+    });
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    mockState.setDocSpy.mockClear();
+
+    const photoData = `data:image/jpeg;base64,${'A'.repeat(20_000)}`;
+    const students135 = Array.from({ length: 135 }, (_, i) => ({
+      id: `std_${i + 1}`,
+      studentId: `SCH010-S-2027-${1001 + i}`,
+      roll: String((i % 40) + 1).padStart(2, '0'),
+      nameBn: `শিক্ষার্থী ${i + 1}`,
+      className: i < 28 ? 'Nursery' : i < 68 ? 'Class 1' : i < 94 ? 'Class 2' : i < 123 ? 'Class 3' : 'Class 5',
+      photoUrl: photoData,
+    }));
+
+    mockLocalMap['school_erp_students'] = JSON.stringify(students135);
+    const ok1 = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(ok1).toBe(true);
+
+    // slices/students must be a single compact non-chunked doc (< 280KB) without inline base64 blobs
+    const mainStudentsDoc = mockState.firestoreDocs.get('schools/SCH010/slices/students');
+    expect(mainStudentsDoc.__chunked).toBe(false);
+    expect(mainStudentsDoc.school_erp_students).toHaveLength(135);
+    expect(mainStudentsDoc.school_erp_students[0].photoUrl).toBe('');
+    expect(mainStudentsDoc.school_erp_students[0].__hasCloudMedia).toBe(true);
+
+    // Individual media docs exist in student_media
+    expect(mockState.firestoreDocs.get('schools/SCH010/student_media/std_1')?.photoUrl).toBe(photoData);
+    expect(mockState.firestoreDocs.get('schools/SCH010/student_media/std_135')?.photoUrl).toBe(photoData);
+
+    // Now add student #136: ONLY 1 student_media write (std_136) + 1 slices/students write (NOT 136 photo re-uploads!)
+    mockState.setDocSpy.mockClear();
+    const students136 = [
+      ...students135,
+      {
+        id: 'std_136',
+        studentId: 'SCH010-S-2027-1136',
+        roll: '08',
+        nameBn: 'নতুন শিক্ষার্থী ১৩৬',
+        className: 'Class 5',
+        photoUrl: photoData,
+      },
+    ];
+    mockLocalMap['school_erp_students'] = JSON.stringify(students136);
+    const ok2 = await CloudSyncService.pushSliceToCloud('students', true);
+    expect(ok2).toBe(true);
+    expect(mockState.setDocSpy).toHaveBeenCalledTimes(2);
+    const writtenPaths = mockState.setDocSpy.mock.calls.map((c: any) => c[0].path).sort();
+    expect(writtenPaths).toEqual([
+      'schools/SCH010/slices/students',
+      'schools/SCH010/student_media/std_136',
+    ]);
+
+    // Fresh device login restores all 136 students and hydrates their photos from student_media
+    CloudSyncService.clearTenantSession();
+    expect(mockLocalMap['school_erp_students']).toBeUndefined();
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const restoredRaw = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(restoredRaw).toHaveLength(136);
+    const { hydrateStudentsWithCachedMedia } = await import('../../utils/storageHelper');
+    const restoredHydrated = hydrateStudentsWithCachedMedia(restoredRaw);
+    expect(restoredHydrated[0].photoUrl).toBe(photoData);
+    expect(restoredHydrated[135].photoUrl).toBe(photoData);
+  });
+
+  it('never clobbers rapid consecutive student admissions during queued pushSliceToCloud calls', async () => {
+    mockState.firestoreDocs.set('schools/SCH010/slices/students', {
+      school_erp_students: [{ id: 'std_1', studentId: '20270001', nameBn: '১' }],
+      updatedAt: '2026-12-12T12:00:00.000Z',
+    });
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true);
+    mockState.setDocSpy.mockClear();
+
+    // Make the first setDoc slow so #2 and #3 queue behind it
+    let releaseFirst!: () => void;
+    mockState.setDocSpy.mockImplementationOnce(
+      (ref: { path: string }, data: any) =>
+        new Promise<void>((resolve) => {
+          releaseFirst = () => {
+            mockState.firestoreDocs.set(ref.path, data);
+            resolve();
+          };
+        })
+    );
+
+    // Admission #2 starts slow upload
+    mockLocalMap['school_erp_students'] = JSON.stringify([
+      { id: 'std_1', studentId: '20270001', nameBn: '১' },
+      { id: 'std_2', studentId: '20270002', nameBn: '২' },
+    ]);
+    const p2 = CloudSyncService.pushSliceToCloud('students', true);
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Admission #3 and #4 saved rapidly while #2 is still uploading
+    mockLocalMap['school_erp_students'] = JSON.stringify([
+      { id: 'std_1', studentId: '20270001', nameBn: '১' },
+      { id: 'std_2', studentId: '20270002', nameBn: '২' },
+      { id: 'std_3', studentId: '20270003', nameBn: '৩' },
+    ]);
+    const p3 = CloudSyncService.pushSliceToCloud('students', true);
+
+    mockLocalMap['school_erp_students'] = JSON.stringify([
+      { id: 'std_1', studentId: '20270001', nameBn: '১' },
+      { id: 'std_2', studentId: '20270002', nameBn: '২' },
+      { id: 'std_3', studentId: '20270003', nameBn: '৩' },
+      { id: 'std_4', studentId: '20270004', nameBn: '৪' },
+    ]);
+    const p4 = CloudSyncService.pushSliceToCloud('students', true);
+
+    // Release slow first push
+    releaseFirst();
+    await Promise.all([p2, p3, p4]);
+
+    // Both localStorage and Firestore MUST have all 4 students intact!
+    const localAfter = JSON.parse(mockLocalMap['school_erp_students'] || '[]');
+    expect(localAfter).toHaveLength(4);
+    const cloudAfter = mockState.firestoreDocs.get('schools/SCH010/slices/students').school_erp_students;
+    expect(cloudAfter).toHaveLength(4);
   });
 });
 

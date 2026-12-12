@@ -1,7 +1,20 @@
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, setDoc, onSnapshot, collection, getDocs, query, limit } from 'firebase/firestore';
 import { db, auth } from './firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { safeGetLocalStorage, safeSetLocalStorage, safeRemoveLocalStorage } from '../utils/storageHelper';
+import {
+  safeGetLocalStorage,
+  safeSetLocalStorage,
+  safeRemoveLocalStorage,
+  cacheStudentMediaEntries,
+  hydrateStudentsWithCachedMedia,
+  computeStudentMediaSignature,
+  extractStudentMediaRecord,
+  stripMediaFieldsFromStudentObject,
+  slimStudentsForLocalStorage,
+  getCachedStudentMediaEntry,
+  setStudentMediaEntry,
+  clearStudentMediaCache,
+} from '../utils/storageHelper';
 import {
   PURGEABLE_DATA_KEYS,
   sanitizeDemoArray,
@@ -424,13 +437,206 @@ function getSliceChunkDocRef(schoolId: string, sliceName: string, chunkIdx: numb
   return doc(db, 'schools', schoolId, 'slices', `${sliceName}__c${chunkIdx}`);
 }
 
+function toSafeMediaDocId(studentId: string): string {
+  const clean = String(studentId || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+  return clean || 'unknown';
+}
+
+function getSyncedMediaSigsKey(schoolId: string): string {
+  return `school_erp_synced_media_sigs_${schoolId}`;
+}
+
+function readSyncedMediaSigs(schoolId: string): Record<string, string> {
+  if (typeof localStorage === 'undefined' || !schoolId) return {};
+  try {
+    const raw = safeGetLocalStorage(getSyncedMediaSigsKey(schoolId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSyncedMediaSigs(schoolId: string, map: Record<string, string>): void {
+  if (typeof localStorage === 'undefined' || !schoolId) return;
+  try {
+    safeSetLocalStorage(getSyncedMediaSigsKey(schoolId), JSON.stringify(map));
+  } catch {}
+}
+
+async function syncAndStripStudentMediaForCloud(
+  schoolId: string,
+  rawSliceData: Record<string, any>,
+  meta: { updatedAt: string }
+): Promise<Record<string, any>> {
+  const rawStudents = rawSliceData?.school_erp_students;
+  if (!Array.isArray(rawStudents) || rawStudents.length === 0) {
+    return rawSliceData;
+  }
+
+  const hydratedStudents = hydrateStudentsWithCachedMedia(rawStudents);
+  cacheStudentMediaEntries(hydratedStudents);
+
+  const syncedMap = readSyncedMediaSigs(schoolId);
+  const toUpload: Array<{ id: string; docId: string; sig: string; payload: Record<string, any> }> = [];
+
+  for (const s of hydratedStudents) {
+    if (!s || typeof s !== 'object' || !s.id) continue;
+    const id = String(s.id);
+    const sig = computeStudentMediaSignature(s);
+    if (!sig) continue;
+    if (syncedMap[id] === sig) continue;
+    const mediaRec = extractStudentMediaRecord(s);
+    if (!mediaRec) continue;
+
+    const payload: Record<string, any> = {
+      schoolId,
+      tenantId: schoolId,
+      studentId: id,
+      mediaSig: sig,
+      updatedAt: meta.updatedAt,
+      ...mediaRec,
+    };
+    if (getUtf8ByteLength(JSON.stringify(payload)) > 880_000) {
+      continue;
+    }
+    toUpload.push({ id, docId: toSafeMediaDocId(id), sig, payload });
+  }
+
+  if (toUpload.length > 0) {
+    const BATCH_SIZE = 5;
+    for (let i = 0; i < toUpload.length; i += BATCH_SIZE) {
+      const batch = toUpload.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (item) => {
+          try {
+            await setDoc(doc(db, 'schools', schoolId, 'student_media', item.docId), item.payload);
+            syncedMap[item.id] = item.sig;
+          } catch (err: any) {
+            if (isFirestoreQuotaError(err)) {
+              throw err;
+            }
+            console.warn(`[CloudSync] Could not offload media for student ${item.id}:`, err);
+          }
+        })
+      );
+      writeSyncedMediaSigs(schoolId, syncedMap);
+    }
+  }
+
+  const compactStudents = hydratedStudents.map((s) => {
+    if (!s || typeof s !== 'object' || !s.id) return s;
+    const id = String(s.id);
+    const sig = computeStudentMediaSignature(s);
+    if (sig && syncedMap[id] === sig) {
+      return stripMediaFieldsFromStudentObject(s, {
+        markCloudMedia: true,
+        mediaSig: sig,
+      });
+    }
+    if (!sig && s.__hasCloudMedia && s.mediaSig) {
+      return stripMediaFieldsFromStudentObject(s, {
+        markCloudMedia: true,
+        mediaSig: String(s.mediaSig),
+      });
+    }
+    if (s.__mediaOffloaded) {
+      const copy = { ...s };
+      delete copy.__mediaOffloaded;
+      return copy;
+    }
+    return s;
+  });
+
+  return {
+    ...rawSliceData,
+    school_erp_students: compactStudents,
+  };
+}
+
+async function hydrateMissingStudentMediaFromCloud(
+  schoolId: string,
+  students: any[]
+): Promise<void> {
+  if (!schoolId || !Array.isArray(students) || students.length === 0) return;
+  if (!auth.currentUser || activeSaaSSchoolId !== schoolId || !saasAccessAllowed) return;
+  if (Date.now() < quotaCooldownUntil) return;
+
+  const missing = students.filter((s) => {
+    if (!s || typeof s !== 'object' || !s.id || !s.__hasCloudMedia) return false;
+    if (typeof s.photoUrl === 'string' && s.photoUrl.startsWith('data:')) return false;
+    const cached = getCachedStudentMediaEntry(String(s.id));
+    if (!cached) return true;
+    if (s.mediaSig && cached.mediaSig && cached.mediaSig !== s.mediaSig) return true;
+    return false;
+  });
+
+  if (missing.length === 0) return;
+
+  const syncedMap = readSyncedMediaSigs(schoolId);
+  let hydratedAny = false;
+
+  const applyMediaDoc = (docData: any) => {
+    if (!docData || !docData.studentId) return;
+    const sid = String(docData.studentId);
+    const rec = extractStudentMediaRecord(docData);
+    if (rec) {
+      if (docData.mediaSig) rec.mediaSig = String(docData.mediaSig);
+      setStudentMediaEntry(sid, rec);
+      if (rec.mediaSig) syncedMap[sid] = rec.mediaSig;
+      hydratedAny = true;
+    }
+  };
+
+  try {
+    if (missing.length <= 10) {
+      const snaps = await Promise.all(
+        missing.map((s) => getDoc(doc(db, 'schools', schoolId, 'student_media', toSafeMediaDocId(String(s.id)))))
+      );
+      snaps.forEach((snap) => {
+        if (snap.exists()) applyMediaDoc(snap.data());
+      });
+    } else if (typeof collection === 'function' && typeof getDocs === 'function') {
+      const mediaQuery =
+        typeof query === 'function' && typeof limit === 'function'
+          ? query(collection(db, 'schools', schoolId, 'student_media'), limit(1000))
+          : collection(db, 'schools', schoolId, 'student_media');
+      const snap = await getDocs(mediaQuery as any);
+      snap.forEach((d: any) => applyMediaDoc(d.data()));
+    }
+  } catch (err: any) {
+    if (isFirestoreQuotaError(err)) {
+      quotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+    } else {
+      console.warn(`[CloudSync] Failed hydrating student_media for ${schoolId}:`, err);
+    }
+  }
+
+  if (hydratedAny) {
+    writeSyncedMediaSigs(schoolId, syncedMap);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('school_cloud_data_synced', { detail: { syncTime: new Date().toISOString() } })
+      );
+    }
+  }
+}
+
 function clearLocalTenantCache() {
+  const prevSchoolId = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
+  if (prevSchoolId) {
+    safeRemoveLocalStorage(getSyncedMediaSigsKey(prevSchoolId));
+  }
   SYNCED_STORAGE_KEYS.forEach((k) => safeRemoveLocalStorage(k));
   (Object.keys(DATA_SLICES) as SliceType[]).forEach((s) => {
     safeRemoveLocalStorage(`school_erp_sync_${s}`);
   });
   safeRemoveLocalStorage(LAST_SYNC_KEY);
   safeRemoveLocalStorage(UNSYNCED_SLICES_KEY);
+  clearStudentMediaCache();
 }
 
 async function writeSliceDocWithChunking(
@@ -1071,38 +1277,37 @@ export const CloudSyncService = {
           // for the SAME school, merge cloud + local students instead of clobbering local admissions!
           let effectiveFinalValue = finalValue;
           let effectiveStringified = stringified;
-          if (
-            key === 'school_erp_students' &&
-            Array.isArray(finalValue) &&
-            current &&
-            isSliceMarkedUnsynced('students')
-          ) {
-            try {
-              const localParsed = JSON.parse(current);
-              if (Array.isArray(localParsed) && localParsed.length > 0) {
-                const merged: any[] = [...localParsed];
-                const seenIds = new Set(
-                  localParsed.map((st: any) => String(st?.id || '')).filter(Boolean)
-                );
-                const seenStudentIds = new Set(
-                  localParsed.map((st: any) => String(st?.studentId || '')).filter(Boolean)
-                );
-                for (const cloudSt of finalValue) {
-                  if (!cloudSt || typeof cloudSt !== 'object') continue;
-                  const cId = String(cloudSt.id || '');
-                  const cSid = String(cloudSt.studentId || '');
-                  if ((cId && seenIds.has(cId)) || (cSid && seenStudentIds.has(cSid))) {
-                    continue;
+          if (key === 'school_erp_students' && Array.isArray(finalValue)) {
+            cacheStudentMediaEntries(finalValue);
+            if (current && isSliceMarkedUnsynced('students')) {
+              try {
+                const rawLocalParsed = JSON.parse(current);
+                if (Array.isArray(rawLocalParsed) && rawLocalParsed.length > 0) {
+                  const localParsed = hydrateStudentsWithCachedMedia(rawLocalParsed);
+                  const merged: any[] = [...localParsed];
+                  const seenIds = new Set(
+                    localParsed.map((st: any) => String(st?.id || '')).filter(Boolean)
+                  );
+                  const seenStudentIds = new Set(
+                    localParsed.map((st: any) => String(st?.studentId || '')).filter(Boolean)
+                  );
+                  for (const cloudSt of finalValue) {
+                    if (!cloudSt || typeof cloudSt !== 'object') continue;
+                    const cId = String(cloudSt.id || '');
+                    const cSid = String(cloudSt.studentId || '');
+                    if ((cId && seenIds.has(cId)) || (cSid && seenStudentIds.has(cSid))) {
+                      continue;
+                    }
+                    merged.push(cloudSt);
+                    if (cId) seenIds.add(cId);
+                    if (cSid) seenStudentIds.add(cSid);
                   }
-                  merged.push(cloudSt);
-                  if (cId) seenIds.add(cId);
-                  if (cSid) seenStudentIds.add(cSid);
+                  effectiveFinalValue = merged;
+                  dirtySlices.add('students');
                 }
-                effectiveFinalValue = merged;
-                effectiveStringified = JSON.stringify(merged);
-                dirtySlices.add('students');
-              }
-            } catch {}
+              } catch {}
+            }
+            effectiveStringified = slimStudentsForLocalStorage(effectiveFinalValue);
           }
 
           if (current !== effectiveStringified) {
@@ -1230,8 +1435,8 @@ export const CloudSyncService = {
     }
 
     const keys = DATA_SLICES[sliceName];
-    const localSnapshotBeforePull = this.getSlicePayload(keys);
-    if (Object.keys(localSnapshotBeforePull).length === 0) {
+    const initialCheckPayload = this.getSlicePayload(keys);
+    if (Object.keys(initialCheckPayload).length === 0) {
       return false;
     }
 
@@ -1265,11 +1470,24 @@ export const CloudSyncService = {
         if (!force) {
           return false;
         }
+        // Capture latest local payload right before pre-push pull (never before previousQueued!)
+        const localSnapshotBeforePrePushPull = this.getSlicePayload(keys);
         const pulled = await this.pullFromCloud([sliceName]);
         if (!pulled) {
           markSliceUnsynced(activeSaaSSchoolId, sliceName, currentStatus.error || 'Pre-push pull failed');
           notifyStatus({});
           return false;
+        }
+        for (const [k, v] of Object.entries(localSnapshotBeforePrePushPull)) {
+          const serialized =
+            k === 'school_erp_students' && Array.isArray(v)
+              ? slimStudentsForLocalStorage(v)
+              : typeof v === 'string'
+              ? v
+              : JSON.stringify(v);
+          if (safeGetLocalStorage(k) !== serialized) {
+            safeSetLocalStorage(k, serialized);
+          }
         }
       }
 
@@ -1277,22 +1495,14 @@ export const CloudSyncService = {
         return false;
       }
 
-      // Restore the dirty local payload captured prior to awaiting any pull so local edits are never clobbered
-      for (const [k, v] of Object.entries(localSnapshotBeforePull)) {
-        const serialized = typeof v === 'string' ? v : JSON.stringify(v);
-        if (safeGetLocalStorage(k) !== serialized) {
-          safeSetLocalStorage(k, serialized);
-        }
-      }
-
       const schoolId = activeSaaSSchoolId;
-      const sliceData = this.getSlicePayload(keys);
+      let sliceData = this.getSlicePayload(keys);
       if (Object.keys(sliceData).length === 0) {
         return false;
       }
 
-      const signature = computeSliceSignature(sliceData);
-      if (syncedSliceSignatures.get(sliceName) === signature) {
+      const rawSig = computeSliceSignature(sliceData);
+      if (syncedSliceSignatures.get(sliceName) === rawSig) {
         clearSliceUnsynced(schoolId, sliceName);
         notifyStatus({});
         resolveTracked(true);
@@ -1303,6 +1513,18 @@ export const CloudSyncService = {
       const myDeviceId = getDeviceId();
       const domain = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
 
+      if (sliceName === 'students') {
+        sliceData = await syncAndStripStudentMediaForCloud(schoolId, sliceData, { updatedAt: timestamp });
+        const compactSig = computeSliceSignature(sliceData);
+        if (syncedSliceSignatures.get(sliceName) === compactSig) {
+          clearSliceUnsynced(schoolId, sliceName);
+          notifyStatus({});
+          resolveTracked(true);
+          return true;
+        }
+      }
+
+      const finalSignature = computeSliceSignature(sliceData);
       await writeSliceDocWithChunking(schoolId, sliceName, sliceData, {
         domain,
         deviceId: myDeviceId,
@@ -1310,7 +1532,7 @@ export const CloudSyncService = {
         clientTimestamp: Date.now(),
       });
 
-      syncedSliceSignatures.set(sliceName, signature);
+      syncedSliceSignatures.set(sliceName, finalSignature);
       clearSliceUnsynced(schoolId, sliceName);
       quotaCooldownUntil = 0;
       safeSetLocalStorage(`school_erp_sync_${sliceName}`, timestamp);
@@ -1414,9 +1636,19 @@ export const CloudSyncService = {
       const sliceEntries = Object.entries(DATA_SLICES) as [SliceType, string[]][];
       await Promise.all(
         sliceEntries.map(async ([sliceName, keys]) => {
-          const sliceData = this.getSlicePayload(keys);
+          let sliceData = this.getSlicePayload(keys);
           if (Object.keys(sliceData).length === 0) {
             return;
+          }
+          const rawSignature = computeSliceSignature(sliceData);
+          if (syncedSliceSignatures.get(sliceName) === rawSignature) {
+            clearSliceUnsynced(schoolId, sliceName);
+            return;
+          }
+          if (sliceName === 'students') {
+            sliceData = await syncAndStripStudentMediaForCloud(schoolId, sliceData, {
+              updatedAt: timestamp,
+            });
           }
           const signature = computeSliceSignature(sliceData);
           if (syncedSliceSignatures.get(sliceName) === signature) {
@@ -1533,6 +1765,12 @@ export const CloudSyncService = {
               );
             } else if (!pendingDemoCleanupPush && !isSliceMarkedUnsynced(entry.sliceName, schoolId)) {
               recordPulledSliceSignature(entry.sliceName, entry.resolvedData);
+            }
+            if (entry.sliceName === 'students' && Array.isArray(entry.resolvedData.school_erp_students)) {
+              void hydrateMissingStudentMediaFromCloud(
+                schoolId,
+                entry.resolvedData.school_erp_students
+              ).catch(() => {});
             }
             safeSetLocalStorage(
               `school_erp_sync_${entry.sliceName}`,
@@ -1727,6 +1965,12 @@ export const CloudSyncService = {
                     );
                   } else {
                     recordPulledSliceSignature(sliceName, resolvedData);
+                  }
+                  if (sliceName === 'students' && Array.isArray(resolvedData.school_erp_students)) {
+                    void hydrateMissingStudentMediaFromCloud(
+                      schoolId,
+                      resolvedData.school_erp_students
+                    ).catch(() => {});
                   }
                   safeSetLocalStorage(sliceSyncKey, cloudTime);
                   hasCompletedInitialPull = true;
