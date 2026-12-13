@@ -1209,7 +1209,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       {/* Cloud Sync / Quota / Local Storage Diagnostic Banner */}
       {(syncInfo.quotaExceeded ||
         syncInfo.error ||
-        (syncInfo.unsyncedSlices && syncInfo.unsyncedSlices.includes('students')) ||
+        (!syncInfo.isSyncing &&
+          syncInfo.unsyncedSlices &&
+          syncInfo.unsyncedSlices.includes('students')) ||
         storageWarning?.mode === 'failed') && (
         <div
           className={`rounded-2xl border p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${

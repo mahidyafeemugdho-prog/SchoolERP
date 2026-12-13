@@ -692,6 +692,54 @@ describe('CloudSyncService safety against empty-cache overwrites', () => {
     const cloudAfter = mockState.firestoreDocs.get('schools/SCH010/slices/students').school_erp_students;
     expect(cloudAfter).toHaveLength(4);
   });
+
+  it('never drops 124 local students back to 103 across interrupted push, logout, syncBidirectional, or same-school re-login', async () => {
+    const cloud103 = Array.from({ length: 103 }, (_, i) => ({
+      id: `std_${i + 1}`,
+      studentId: `2027${String(i + 1).padStart(4, '0')}`,
+      nameBn: `শিক্ষার্থী ${i + 1}`,
+      className: i < 28 ? 'Nursery' : i < 68 ? 'Class 1' : i < 94 ? 'Class 2' : 'Class 3',
+    }));
+    mockState.firestoreDocs.set('schools/SCH010/slices/students', {
+      school_erp_students: cloud103,
+      updatedAt: '2026-12-12T17:52:00.000Z',
+    });
+
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true, {
+      prioritySlices: ['profile', 'notices', 'students', 'staff'],
+      backgroundRemainingPull: true,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(JSON.parse(mockLocalMap['school_erp_students'] || '[]')).toHaveLength(103);
+
+    // Admit 21 more students locally (103 -> 124) while push is blocked/interrupted
+    const local124 = [
+      ...cloud103,
+      ...Array.from({ length: 21 }, (_, j) => ({
+        id: `std_${104 + j}`,
+        studentId: `2027${String(104 + j).padStart(4, '0')}`,
+        nameBn: `নতুন শিক্ষার্থী ${104 + j}`,
+        className: 'Class 3',
+      })),
+    ];
+    mockLocalMap['school_erp_students'] = JSON.stringify(local124);
+    CloudSyncService.markKeyModifiedLocally('school_erp_students');
+
+    // Simulate logout before push finished: must preserve local cache instead of wiping
+    expect(CloudSyncService.shouldPreserveLocalCacheOnLogout()).toBe(true);
+    CloudSyncService.suspendTenantSession();
+    expect(JSON.parse(mockLocalMap['school_erp_students'] || '[]')).toHaveLength(124);
+
+    // Re-login to same school: cloud still has 103, but must merge -> keep 124 -> push 124 to Firestore
+    await CloudSyncService.setActiveSaaSTenant('SCH010', true, {
+      prioritySlices: ['profile', 'notices', 'students', 'staff'],
+      backgroundRemainingPull: true,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(JSON.parse(mockLocalMap['school_erp_students'] || '[]')).toHaveLength(124);
+    expect(mockState.firestoreDocs.get('schools/SCH010/slices/students').school_erp_students).toHaveLength(124);
+  });
 });
 
 

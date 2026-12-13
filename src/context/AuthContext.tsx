@@ -996,7 +996,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const handleLogout = async () => {
     hasExplicitLoginThisLoadRef.current = false;
-    await CloudSyncService.flushPendingPushes(3500).catch(() => {});
+    await CloudSyncService.flushPendingPushes(10000).catch(() => {});
     setIsAuthenticated(false);
     setActiveRole('super_admin');
     setLoggedInUser(null);
@@ -1004,7 +1004,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     safeSetLocalStorage('school_erp_authenticated', 'false');
     safeRemoveLocalStorage('school_erp_role');
     safeRemoveLocalStorage('school_erp_user');
-    if (CloudSyncService.hasUnsyncedLocalData()) {
+    if (CloudSyncService.shouldPreserveLocalCacheOnLogout()) {
       CloudSyncService.suspendTenantSession();
     } else {
       CloudSyncService.clearTenantSession();

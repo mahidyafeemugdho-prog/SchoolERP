@@ -277,6 +277,7 @@ function setStored<T>(key: string, value: T, skipGlobalSyncSchedule: boolean = f
         ? slimStudentsForLocalStorage(value)
         : JSON.stringify(value);
     safeSetLocalStorage(key, serialized);
+    CloudSyncService.markKeyModifiedLocally?.(key);
     if (!skipGlobalSyncSchedule) {
       CloudSyncService.scheduleCloudSync(1500, key);
     }

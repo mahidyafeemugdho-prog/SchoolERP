@@ -43,6 +43,7 @@ export const LAST_SYNC_KEY = 'school_erp_last_cloud_sync_time';
 export const WORKSPACE_ID_KEY = 'school_erp_workspace_id';
 export const SAAS_ACTIVE_SCHOOL_KEY = 'school_erp_active_saas_school_id';
 export const UNSYNCED_SLICES_KEY = 'school_erp_unsynced_slices';
+export const LOCAL_STUDENTS_META_KEY = 'school_erp_students_local_meta';
 
 // Firestore enforces a 1 MiB (1,048,576 byte) UTF-8 limit per document.
 // Bengali text uses 3 UTF-8 bytes per char, so chunk strictly by UTF-8 bytes rather than JS .length.
@@ -286,6 +287,67 @@ function getLocalStudentsCount(): number {
   } catch {
     return 0;
   }
+}
+
+interface LocalStudentsMeta {
+  schoolId: string;
+  modifiedAt?: string;
+  syncedAt?: string;
+  count?: number;
+}
+
+function readLocalStudentsMeta(targetSchoolId?: string | null): LocalStudentsMeta | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = safeGetLocalStorage(LOCAL_STUDENTS_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalStudentsMeta;
+    if (!parsed || typeof parsed !== 'object' || !parsed.schoolId) return null;
+    if (targetSchoolId && parsed.schoolId !== targetSchoolId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalStudentsMeta(meta: LocalStudentsMeta | null): void {
+  if (typeof localStorage === 'undefined') return;
+  if (!meta) {
+    safeRemoveLocalStorage(LOCAL_STUDENTS_META_KEY);
+    return;
+  }
+  safeSetLocalStorage(LOCAL_STUDENTS_META_KEY, JSON.stringify(meta));
+}
+
+function recordLocalStudentsMutation(count: number, schoolId?: string | null): void {
+  const effectiveId = schoolId ?? activeSaaSSchoolId ?? safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
+  if (!effectiveId) return;
+  const existing = readLocalStudentsMeta(effectiveId);
+  writeLocalStudentsMeta({
+    schoolId: effectiveId,
+    modifiedAt: new Date().toISOString(),
+    syncedAt: existing?.syncedAt,
+    count,
+  });
+}
+
+function recordLocalStudentsSynced(schoolId: string | null | undefined, syncedAt: string, count: number): void {
+  if (!schoolId) return;
+  writeLocalStudentsMeta({
+    schoolId,
+    modifiedAt: syncedAt,
+    syncedAt,
+    count,
+  });
+}
+
+function hasUnpushedStudentMeta(schoolId?: string | null): boolean {
+  const effectiveId = schoolId ?? activeSaaSSchoolId ?? safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
+  if (!effectiveId) return false;
+  const meta = readLocalStudentsMeta(effectiveId);
+  if (!meta?.modifiedAt) return false;
+  if (!meta.syncedAt) return true;
+  return meta.modifiedAt > meta.syncedAt;
 }
 
 function getUnsyncedStatusFields(schoolId?: string | null): { unsyncedSlices: SliceType[]; unsyncedStudentCount: number } {
@@ -636,6 +698,7 @@ function clearLocalTenantCache() {
   });
   safeRemoveLocalStorage(LAST_SYNC_KEY);
   safeRemoveLocalStorage(UNSYNCED_SLICES_KEY);
+  safeRemoveLocalStorage(LOCAL_STUDENTS_META_KEY);
   clearStudentMediaCache();
 }
 
@@ -1125,7 +1188,30 @@ export const CloudSyncService = {
 
   hasUnsyncedLocalData(): boolean {
     const { unsyncedSlices } = getUnsyncedStatusFields();
-    return unsyncedSlices.length > 0;
+    return unsyncedSlices.length > 0 || hasUnpushedStudentMeta();
+  },
+
+  shouldPreserveLocalCacheOnLogout(): boolean {
+    if (this.hasUnsyncedLocalData()) return true;
+    if (inFlightPushSlices.size > 0 || dirtySlices.size > 0) return true;
+    if (activeSaaSSchoolId && getLocalStudentsCount() > 0 && !syncedSliceSignatures.has('students')) {
+      return true;
+    }
+    return false;
+  },
+
+  markKeyModifiedLocally(key: string): void {
+    if (applyingDepth > 0) return;
+    const effectiveId = activeSaaSSchoolId ?? safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
+    if (!effectiveId) return;
+    const sliceName = KEY_TO_SLICE[key];
+    if (key === 'school_erp_students') {
+      recordLocalStudentsMutation(getLocalStudentsCount(), effectiveId);
+      markSliceUnsynced(effectiveId, 'students', 'Pending cloud sync');
+      notifyStatus({});
+    } else if (sliceName) {
+      dirtySlices.add(sliceName);
+    }
   },
 
   clearTenantSession(): void {
@@ -1279,33 +1365,56 @@ export const CloudSyncService = {
           let effectiveStringified = stringified;
           if (key === 'school_erp_students' && Array.isArray(finalValue)) {
             cacheStudentMediaEntries(finalValue);
-            if (current && isSliceMarkedUnsynced('students')) {
+            const activeMeta = readLocalStudentsMeta(activeSaaSSchoolId);
+            const cloudTimeStr = serverTimestamp || (typeof data.updatedAt === 'string' ? data.updatedAt : '');
+            if (current) {
               try {
                 const rawLocalParsed = JSON.parse(current);
                 if (Array.isArray(rawLocalParsed) && rawLocalParsed.length > 0) {
-                  const localParsed = hydrateStudentsWithCachedMedia(rawLocalParsed);
-                  const merged: any[] = [...localParsed];
-                  const seenIds = new Set(
-                    localParsed.map((st: any) => String(st?.id || '')).filter(Boolean)
-                  );
-                  const seenStudentIds = new Set(
-                    localParsed.map((st: any) => String(st?.studentId || '')).filter(Boolean)
-                  );
-                  for (const cloudSt of finalValue) {
-                    if (!cloudSt || typeof cloudSt !== 'object') continue;
-                    const cId = String(cloudSt.id || '');
-                    const cSid = String(cloudSt.studentId || '');
-                    if ((cId && seenIds.has(cId)) || (cSid && seenStudentIds.has(cSid))) {
-                      continue;
+                  const hasExplicitUnsynced =
+                    isSliceMarkedUnsynced('students') || hasUnpushedStudentMeta(activeSaaSSchoolId);
+                  const localHasMoreThanStaleCloud =
+                    rawLocalParsed.length > finalValue.length &&
+                    (!activeMeta?.syncedAt || !cloudTimeStr || cloudTimeStr <= activeMeta.syncedAt);
+
+                  if (hasExplicitUnsynced || localHasMoreThanStaleCloud) {
+                    const localParsed = hydrateStudentsWithCachedMedia(rawLocalParsed);
+                    const merged: any[] = [...localParsed];
+                    const seenIds = new Set(
+                      localParsed.map((st: any) => String(st?.id || '')).filter(Boolean)
+                    );
+                    const seenStudentIds = new Set(
+                      localParsed.map((st: any) => String(st?.studentId || '')).filter(Boolean)
+                    );
+                    for (const cloudSt of finalValue) {
+                      if (!cloudSt || typeof cloudSt !== 'object') continue;
+                      const cId = String(cloudSt.id || '');
+                      const cSid = String(cloudSt.studentId || '');
+                      if ((cId && seenIds.has(cId)) || (cSid && seenStudentIds.has(cSid))) {
+                        continue;
+                      }
+                      merged.push(cloudSt);
+                      if (cId) seenIds.add(cId);
+                      if (cSid) seenStudentIds.add(cSid);
                     }
-                    merged.push(cloudSt);
-                    if (cId) seenIds.add(cId);
-                    if (cSid) seenStudentIds.add(cSid);
+                    effectiveFinalValue = merged;
+                    dirtySlices.add('students');
+                    markSliceUnsynced(activeSaaSSchoolId, 'students', 'Pending cloud sync');
+                  } else if (activeSaaSSchoolId) {
+                    recordLocalStudentsSynced(
+                      activeSaaSSchoolId,
+                      cloudTimeStr || new Date().toISOString(),
+                      finalValue.length
+                    );
                   }
-                  effectiveFinalValue = merged;
-                  dirtySlices.add('students');
                 }
               } catch {}
+            } else if (activeSaaSSchoolId) {
+              recordLocalStudentsSynced(
+                activeSaaSSchoolId,
+                cloudTimeStr || new Date().toISOString(),
+                finalValue.length
+              );
             }
             effectiveStringified = slimStudentsForLocalStorage(effectiveFinalValue);
           }
@@ -1422,21 +1531,25 @@ export const CloudSyncService = {
       syncTimeout = null;
     }
     if (applyingDepth > 0) return false;
+
+    const keys = DATA_SLICES[sliceName];
+    const initialCheckPayload = this.getSlicePayload(keys);
+    if (Object.keys(initialCheckPayload).length === 0) {
+      return false;
+    }
+
+    const fallbackSchoolId = activeSaaSSchoolId ?? safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
+
     if (!auth.currentUser || !activeSaaSSchoolId || !saasAccessAllowed) {
-      if (activeSaaSSchoolId) {
-        markSliceUnsynced(activeSaaSSchoolId, sliceName, 'Cloud session inactive');
+      if (fallbackSchoolId) {
+        markSliceUnsynced(fallbackSchoolId, sliceName, 'Cloud session inactive');
+        notifyStatus({});
       }
       return false;
     }
     if (Date.now() < quotaCooldownUntil) {
       markSliceUnsynced(activeSaaSSchoolId, sliceName, 'Firestore daily write quota exceeded');
       notifyStatus({});
-      return false;
-    }
-
-    const keys = DATA_SLICES[sliceName];
-    const initialCheckPayload = this.getSlicePayload(keys);
-    if (Object.keys(initialCheckPayload).length === 0) {
       return false;
     }
 
@@ -1448,6 +1561,7 @@ export const CloudSyncService = {
     slicePushQueues.set(sliceName, trackedPromise);
     inFlightPushSlices.add(sliceName);
     inFlightPushPromises.add(trackedPromise);
+    notifyStatus({ isSyncing: true });
 
     try {
       // Wait for any in-flight push of the SAME slice so chunk writes never interleave/corrupt
@@ -1455,11 +1569,13 @@ export const CloudSyncService = {
         await previousQueued.catch(() => false);
       }
       if (!auth.currentUser || !activeSaaSSchoolId || !saasAccessAllowed) {
+        markSliceUnsynced(fallbackSchoolId, sliceName, 'Cloud session interrupted before upload finished');
+        notifyStatus({ isSyncing: false });
         return false;
       }
       if (Date.now() < quotaCooldownUntil) {
         markSliceUnsynced(activeSaaSSchoolId, sliceName, 'Firestore daily write quota exceeded');
-        notifyStatus({});
+        notifyStatus({ isSyncing: false });
         return false;
       }
 
@@ -1468,6 +1584,8 @@ export const CloudSyncService = {
       }
       if ((!hasCompletedInitialPull || !lastPullSucceeded) && !pulledSlices.has(sliceName)) {
         if (!force) {
+          markSliceUnsynced(activeSaaSSchoolId, sliceName, 'Awaiting initial cloud sync');
+          notifyStatus({ isSyncing: false });
           return false;
         }
         // Capture latest local payload right before pre-push pull (never before previousQueued!)
@@ -1475,7 +1593,7 @@ export const CloudSyncService = {
         const pulled = await this.pullFromCloud([sliceName]);
         if (!pulled) {
           markSliceUnsynced(activeSaaSSchoolId, sliceName, currentStatus.error || 'Pre-push pull failed');
-          notifyStatus({});
+          notifyStatus({ isSyncing: false });
           return false;
         }
         for (const [k, v] of Object.entries(localSnapshotBeforePrePushPull)) {
@@ -1492,6 +1610,8 @@ export const CloudSyncService = {
       }
 
       if (!activeSaaSSchoolId || !saasAccessAllowed) {
+        markSliceUnsynced(fallbackSchoolId, sliceName, 'Cloud session interrupted before upload finished');
+        notifyStatus({ isSyncing: false });
         return false;
       }
 
@@ -1504,7 +1624,14 @@ export const CloudSyncService = {
       const rawSig = computeSliceSignature(sliceData);
       if (syncedSliceSignatures.get(sliceName) === rawSig) {
         clearSliceUnsynced(schoolId, sliceName);
-        notifyStatus({});
+        if (sliceName === 'students') {
+          recordLocalStudentsSynced(
+            schoolId,
+            currentStatus.lastSyncedAt || new Date().toISOString(),
+            Array.isArray(sliceData.school_erp_students) ? sliceData.school_erp_students.length : 0
+          );
+        }
+        notifyStatus({ isSyncing: false });
         resolveTracked(true);
         return true;
       }
@@ -1518,7 +1645,12 @@ export const CloudSyncService = {
         const compactSig = computeSliceSignature(sliceData);
         if (syncedSliceSignatures.get(sliceName) === compactSig) {
           clearSliceUnsynced(schoolId, sliceName);
-          notifyStatus({});
+          recordLocalStudentsSynced(
+            schoolId,
+            timestamp,
+            Array.isArray(sliceData.school_erp_students) ? sliceData.school_erp_students.length : 0
+          );
+          notifyStatus({ isSyncing: false });
           resolveTracked(true);
           return true;
         }
@@ -1534,6 +1666,13 @@ export const CloudSyncService = {
 
       syncedSliceSignatures.set(sliceName, finalSignature);
       clearSliceUnsynced(schoolId, sliceName);
+      if (sliceName === 'students') {
+        recordLocalStudentsSynced(
+          schoolId,
+          timestamp,
+          Array.isArray(sliceData.school_erp_students) ? sliceData.school_erp_students.length : 0
+        );
+      }
       quotaCooldownUntil = 0;
       safeSetLocalStorage(`school_erp_sync_${sliceName}`, timestamp);
       safeSetLocalStorage(LAST_SYNC_KEY, timestamp);
@@ -1557,7 +1696,7 @@ export const CloudSyncService = {
         dirtySlices.clear();
         const quotaMsg =
           'Firestore daily write quota exceeded. Sync paused until midnight Pacific or plan upgrade.';
-        markSliceUnsynced(activeSaaSSchoolId, sliceName, quotaMsg);
+        markSliceUnsynced(activeSaaSSchoolId ?? fallbackSchoolId, sliceName, quotaMsg);
         console.warn(`[CloudSync] ${quotaMsg} Upgrade URL: ${getFirestoreUpgradeUrl()}`);
         notifyStatus({
           isSyncing: false,
@@ -1568,7 +1707,7 @@ export const CloudSyncService = {
         return false;
       }
       const errMsg = err?.message || `Cloud sync failed for ${sliceName}`;
-      markSliceUnsynced(activeSaaSSchoolId, sliceName, errMsg);
+      markSliceUnsynced(activeSaaSSchoolId ?? fallbackSchoolId, sliceName, errMsg);
       console.warn(`[CloudSync] pushSliceToCloud failed for ${activeSaaSSchoolId}/${sliceName}:`, err);
       notifyStatus({
         isSyncing: false,
@@ -1583,17 +1722,31 @@ export const CloudSyncService = {
       inFlightPushSlices.delete(sliceName);
       inFlightPushPromises.delete(trackedPromise);
       resolveTracked(false);
+      notifyStatus({ isSyncing: inFlightPushSlices.size > 0 || Boolean(activePullPromise) });
     }
   },
 
-  async flushPendingPushes(timeoutMs: number = 3500): Promise<void> {
+  async flushPendingPushes(timeoutMs: number = 10000): Promise<void> {
     if (syncTimeout) {
       clearTimeout(syncTimeout);
       syncTimeout = null;
     }
-    const pendingDirty = Array.from(dirtySlices);
+    const pendingDirty = new Set<SliceType>(dirtySlices);
     dirtySlices.clear();
-    const newlyTriggered = pendingDirty.map((sliceName) =>
+
+    // Ensure unsynced/unpushed student edits are also flushed before logout
+    if (
+      auth.currentUser &&
+      activeSaaSSchoolId &&
+      saasAccessAllowed &&
+      Date.now() >= quotaCooldownUntil &&
+      (isSliceMarkedUnsynced('students', activeSaaSSchoolId) || hasUnpushedStudentMeta(activeSaaSSchoolId)) &&
+      !inFlightPushSlices.has('students')
+    ) {
+      pendingDirty.add('students');
+    }
+
+    const newlyTriggered = Array.from(pendingDirty).map((sliceName) =>
       this.pushSliceToCloud(sliceName, true).catch(() => false)
     );
     const allPending = [...Array.from(inFlightPushPromises), ...newlyTriggered];
@@ -1663,6 +1816,13 @@ export const CloudSyncService = {
           });
           syncedSliceSignatures.set(sliceName, signature);
           clearSliceUnsynced(schoolId, sliceName);
+          if (sliceName === 'students') {
+            recordLocalStudentsSynced(
+              schoolId,
+              timestamp,
+              Array.isArray(sliceData.school_erp_students) ? sliceData.school_erp_students.length : 0
+            );
+          }
           dirtySlices.delete(sliceName);
           safeSetLocalStorage(`school_erp_sync_${sliceName}`, timestamp);
         })
@@ -1829,6 +1989,13 @@ export const CloudSyncService = {
             void this.pushSliceToCloud('students', false).catch(() => {});
           }
         } else {
+          if (
+            (dirtySlices.has('students') || isSliceMarkedUnsynced('students', schoolId)) &&
+            pulledSlices.has('students')
+          ) {
+            dirtySlices.delete('students');
+            void this.pushSliceToCloud('students', false).catch(() => {});
+          }
           notifyStatus({
             isSyncing: false,
             hasCloudData: hasAnyCloudData || currentStatus.hasCloudData,
@@ -1890,12 +2057,17 @@ export const CloudSyncService = {
 
   scheduleCloudSync(delayMs: number = 1500, changedKey?: string): void {
     if (applyingDepth > 0) return;
-    if (!hasCompletedInitialPull || !lastPullSucceeded) return;
     if (!auth.currentUser || !activeSaaSSchoolId || !saasAccessAllowed) return;
     if (Date.now() < quotaCooldownUntil) return;
 
-    if (changedKey && KEY_TO_SLICE[changedKey]) {
-      dirtySlices.add(KEY_TO_SLICE[changedKey]);
+    const targetSlice = changedKey ? KEY_TO_SLICE[changedKey] : undefined;
+    const isReadyForSync =
+      (hasCompletedInitialPull && lastPullSucceeded) ||
+      (targetSlice !== undefined && pulledSlices.has(targetSlice));
+    if (!isReadyForSync) return;
+
+    if (targetSlice) {
+      dirtySlices.add(targetSlice);
     }
     if (dirtySlices.size === 0) {
       return;
