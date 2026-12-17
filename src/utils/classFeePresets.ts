@@ -262,18 +262,28 @@ export function isNewAdmissionStudent(
     if (Number.isFinite(studentSessionYear) && studentSessionYear < targetYear) {
       return false;
     }
-    if (Number.isFinite(admissionYear) && admissionYear < targetYear) {
-      return false;
-    }
     if (idYear !== null && idYear < targetYear) {
       return false;
     }
-  } else if (Number.isFinite(studentSessionYear)) {
-    if (Number.isFinite(admissionYear) && admissionYear < studentSessionYear) {
-      return false;
+    if (Number.isFinite(admissionYear)) {
+      const isPreSessionNewAdmission =
+        student.admissionType === 'new' &&
+        admissionYear === targetYear - 1 &&
+        (studentSessionYear === targetYear || idYear === targetYear);
+      if (!isPreSessionNewAdmission && admissionYear < targetYear) {
+        return false;
+      }
     }
+  } else if (Number.isFinite(studentSessionYear)) {
     if (idYear !== null && idYear < studentSessionYear) {
       return false;
+    }
+    if (Number.isFinite(admissionYear)) {
+      const isPreSessionNewAdmission =
+        student.admissionType === 'new' && admissionYear === studentSessionYear - 1;
+      if (!isPreSessionNewAdmission && admissionYear < studentSessionYear) {
+        return false;
+      }
     }
   }
 

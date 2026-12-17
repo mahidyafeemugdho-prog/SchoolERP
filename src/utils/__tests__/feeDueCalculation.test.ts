@@ -682,6 +682,44 @@ describe('Class-wise Fee Presets & Last Date Due List Integration', () => {
     expect(oldPresets.map((p) => p.id)).not.toContain('admission');
     expect(oldPresets.map((p) => p.id)).toContain('tuition');
     expect(oldPresets.map((p) => p.id)).toContain('session');
+
+    // Pre-session intake (e.g. Dec 2026 admission for 2027 Session) stays New Admission
+    const preSessionNewStudent: Student = {
+      ...createTestStudent(),
+      id: 'stu_new_2027_dec',
+      studentId: '20270275',
+      session: '2027',
+      admissionDate: '2026-12-17',
+      admissionType: 'new',
+      status: 'active',
+    };
+    expect(isNewAdmissionStudent(preSessionNewStudent, '2027')).toBe(true);
+    const preSessionPresets = buildClassFeePresetItems({
+      classFee: class10Fee,
+      isNewAdmission: isNewAdmissionStudent(preSessionNewStudent, '2027'),
+    });
+    expect(preSessionPresets.map((p) => p.id)).toContain('admission');
+  });
+
+  it('does not generate new monthly or scheduled dues for inactive, transferred, or graduated students', () => {
+    const class10Fee: ClassFeeConfig = {
+      className: 'Class 10',
+      classNameBn: 'দশম শ্রেণি',
+      admissionFee: 2500,
+      tuitionFee: 1200,
+      sessionFee: 5000,
+    };
+    globalThis.localStorage.setItem('school_erp_class_fees', JSON.stringify([class10Fee]));
+
+    for (const status of ['inactive', 'transferred', 'graduated'] as const) {
+      const nonActiveStudent: Student = {
+        ...createTestStudent(),
+        id: `stu_${status}`,
+        status,
+      };
+      expect(StorageService.getStudentDueFees(nonActiveStudent, '2026-04-20')).toEqual([]);
+      expect(isNewAdmissionStudent(nonActiveStudent, '2026')).toBe(false);
+    }
   });
 
   it('adds unpaid custom and standard class fees to Due List on/after their Last Date (with late fine when overdue) and clears when paid', () => {

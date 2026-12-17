@@ -337,7 +337,10 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   // COUNTER STATE
   const [studentSearchQuery, setStudentSearchQuery] = useState<string>('');
   const [deskSelectedClass, setDeskSelectedClass] = useState<string>('all');
-  const [selectedStudent, setSelectedStudent] = useState<Student | null>(() => students[0] || null);
+  const [showInactiveInDesk, setShowInactiveInDesk] = useState<boolean>(false);
+  const [selectedStudent, setSelectedStudent] = useState<Student | null>(
+    () => students.find((s) => (s.status || 'active') === 'active') || students[0] || null
+  );
 
   // Line items for the new invoice (starts empty until cashier explicitly selects fee items)
   const [invoiceItems, setInvoiceItems] = useState<FeeItem[]>([]);
@@ -1150,6 +1153,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   // Search filtered students for Counter selection
   const searchedStudents = useMemo(() => {
     return students.filter((s) => {
+      if (!showInactiveInDesk && (s.status || 'active') !== 'active') return false;
       if (deskSelectedClass !== 'all' && s.className !== deskSelectedClass) return false;
       if (!studentSearchQuery.trim()) return true;
       const q = studentSearchQuery.toLowerCase().trim();
@@ -1163,7 +1167,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
         s.className.toLowerCase().includes(q)
       );
     });
-  }, [students, studentSearchQuery, deskSelectedClass]);
+  }, [students, studentSearchQuery, deskSelectedClass, showInactiveInDesk]);
 
   // Itemized calculations for new invoice
   const subTotal = invoiceItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
@@ -2717,13 +2721,22 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                     <select
                       value={deskSelectedClass}
                       onChange={(e) => setDeskSelectedClass(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-[11px] border border-slate-200 rounded-lg bg-white font-medium"
+                      className="flex-1 px-2.5 py-1.5 text-[11px] border border-slate-200 rounded-lg bg-white font-medium"
                     >
                       <option value="all">{language === 'bn' ? 'সকল শ্রেণি (All Classes)' : 'All Classes'}</option>
                       {[...managedClassList].reverse().map((cls) => (
                         <option key={cls.id} value={cls.name}>{formatClassOptionLabel(cls, language)}</option>
                       ))}
                     </select>
+                    <label className="inline-flex items-center space-x-1 text-[10px] font-semibold text-slate-600 cursor-pointer shrink-0 select-none">
+                      <input
+                        type="checkbox"
+                        checked={showInactiveInDesk}
+                        onChange={(e) => setShowInactiveInDesk(e.target.checked)}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>{language === 'bn' ? 'নিষ্ক্রিয়/সাবেক' : 'Inactive/TC'}</span>
+                    </label>
                   </div>
                 </div>
 

@@ -135,7 +135,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
   const [selectedShift, setSelectedShift] = useState<string>('all');
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [selectedSessionFilter, setSelectedSessionFilter] = useState<string>('all');
-  const [selectedStatusFilter, setSelectedStatusFilter] = useState<'all' | 'active' | 'graduated' | 'transferred' | 'inactive'>('all');
+  const [selectedStatusFilter, setSelectedStatusFilter] = useState<'all' | 'active' | 'graduated' | 'transferred' | 'inactive'>('active');
   const [selectedGender, setSelectedGender] = useState<'all' | NormalizedGender>('all');
   const [selectedReligion, setSelectedReligion] = useState<'all' | NormalizedReligion>('all');
   const [showClassBreakdown, setShowClassBreakdown] = useState<boolean>(true);
@@ -656,13 +656,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
   const hasOtherDemographics =
     classBreakdown.totals.otherGender > 0 || classBreakdown.totals.otherReligion > 0;
 
+  const activeStudentsList = students.filter((s) => (s.status || 'active') === 'active');
+  const archivedStudentsCount = students.length - activeStudentsList.length;
+
   const hasActiveFilters =
     selectedClass !== 'all' ||
     selectedSection !== 'all' ||
     selectedShift !== 'all' ||
     selectedGroup !== 'all' ||
     selectedSessionFilter !== 'all' ||
-    selectedStatusFilter !== 'all' ||
+    selectedStatusFilter !== 'active' ||
     selectedGender !== 'all' ||
     selectedReligion !== 'all' ||
     searchTerm.trim() !== '';
@@ -673,7 +676,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     setSelectedShift('all');
     setSelectedGroup('all');
     setSelectedSessionFilter('all');
-    setSelectedStatusFilter('all');
+    setSelectedStatusFilter('active');
     setSelectedGender('all');
     setSelectedReligion('all');
     setSearchTerm('');
@@ -1080,6 +1083,36 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     }
   };
 
+  const handleQuickStatusChange = (student: Student, nextStatus: Student['status']) => {
+    if ((student.status || 'active') === nextStatus) return;
+    const updated: Student = { ...student, status: nextStatus };
+    StorageService.updateStudent(updated);
+    setStudents(StorageService.getStudents());
+    const name = student.nameBn || student.nameEn;
+    const statusLabelBn =
+      nextStatus === 'active'
+        ? 'অধ্যয়নরত (Active)'
+        : nextStatus === 'inactive'
+        ? 'নিষ্ক্রিয় (Inactive)'
+        : nextStatus === 'transferred'
+        ? 'টিসি / ছাড়পত্র (TC)'
+        : 'প্রাক্তন / পাশ (Alumni)';
+    const statusLabelEn =
+      nextStatus === 'active'
+        ? 'Active'
+        : nextStatus === 'inactive'
+        ? 'Inactive'
+        : nextStatus === 'transferred'
+        ? 'Transferred (TC)'
+        : 'Graduated (Alumni)';
+    setActionToast(
+      language === 'bn'
+        ? `${name} কে "${statusLabelBn}" করা হয়েছে।${nextStatus === 'active' ? ' শিক্ষার্থী এখন রানিং তালিকায় থাকবেন।' : ' রানিং তালিকা থেকে সরানো হয়েছে (ফিল্টার থেকে দেখা যাবে)।'}`
+        : `${student.nameEn} marked as ${statusLabelEn}.${nextStatus === 'active' ? ' Now shown in active roster.' : ' Removed from active list (accessible via Status filter).'}`
+    );
+    setTimeout(() => setActionToast(''), 4500);
+  };
+
   const handleConfirmDeleteStudent = async () => {
     if (!studentToDelete) return;
     setIsDeletingStudent(true);
@@ -1148,7 +1181,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       icon: Users,
       color: 'blue',
       active: selectedShift === 'all',
-      badge: students.length,
+      badge: activeStudentsList.length,
       onClick: () => setSelectedShift('all'),
     },
     {
@@ -1157,7 +1190,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       icon: Sun,
       color: 'amber',
       active: selectedShift === 'Morning',
-      badge: students.filter((s) => s.shift === 'Morning').length || undefined,
+      badge: activeStudentsList.filter((s) => s.shift === 'Morning').length || undefined,
       onClick: () => setSelectedShift('Morning'),
     },
     {
@@ -1166,7 +1199,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       icon: Moon,
       color: 'indigo',
       active: selectedShift === 'Day',
-      badge: students.filter((s) => s.shift === 'Day').length || undefined,
+      badge: activeStudentsList.filter((s) => s.shift === 'Day').length || undefined,
       onClick: () => setSelectedShift('Day'),
     },
     {
@@ -1304,10 +1337,23 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
           <h2 className="text-lg font-extrabold text-slate-900">
             {language === 'bn' ? 'শিক্ষার্থী তালিকা ও ভর্তি রেজিস্টার' : 'Student Directory & Admissions'}
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {language === 'bn'
-              ? `মোট ${toBnNumber(students.length)} জন শিক্ষার্থী ${managedClassList[0]?.nameBn || managedClassNames[0] || 'প্লে'} থেকে ${managedClassList[managedClassList.length - 1]?.nameBn || managedClassNames[managedClassNames.length - 1] || 'দশম'} শ্রেণিতে তালিকাভুক্ত রয়েছে`
-              : `Total ${students.length} students enrolled from ${managedClassNames[0] || 'Play'} to ${managedClassNames[managedClassNames.length - 1] || 'Class 10'}`}
+          <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>
+              {language === 'bn'
+                ? `বর্তমানে অধ্যয়নরত ${toBnNumber(activeStudentsList.length)} জন শিক্ষার্থী (${managedClassList[0]?.nameBn || managedClassNames[0] || 'প্লে'}–${managedClassList[managedClassList.length - 1]?.nameBn || managedClassNames[managedClassNames.length - 1] || 'দশম'})`
+                : `${activeStudentsList.length} active students enrolled (${managedClassNames[0] || 'Play'}–${managedClassNames[managedClassNames.length - 1] || 'Class 10'})`}
+            </span>
+            {archivedStudentsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedStatusFilter(selectedStatusFilter === 'active' ? 'all' : 'active')}
+                className="text-[11px] font-semibold text-amber-700 hover:text-amber-900 underline decoration-dotted cursor-pointer"
+              >
+                {language === 'bn'
+                  ? `• ${toBnNumber(archivedStudentsCount)} জন নিষ্ক্রিয়/টিসি/প্রাক্তন (${selectedStatusFilter === 'active' ? 'দেখুন' : 'শুধু সক্রিয় দেখান'})`
+                  : `• ${archivedStudentsCount} inactive/TC/alumni (${selectedStatusFilter === 'active' ? 'View' : 'Active only'})`}
+              </button>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -2022,7 +2068,27 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                       </div>
                     </td>
                     <td className="py-3 px-4">
-                      {s.status === 'graduated' ? (
+                      {canEdit ? (
+                        <select
+                          aria-label={language === 'bn' ? 'শিক্ষার্থীর অবস্থা পরিবর্তন' : 'Change student status'}
+                          value={s.status || 'active'}
+                          onChange={(e) => handleQuickStatusChange(s, e.target.value as Student['status'])}
+                          className={`px-2 py-1 rounded-full text-[10px] font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                            s.status === 'graduated'
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : s.status === 'transferred'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : s.status === 'inactive'
+                              ? 'bg-slate-100 text-slate-600 border-slate-300'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          <option value="active">{language === 'bn' ? 'অধ্যয়নরত (Active)' : 'Active'}</option>
+                          <option value="inactive">{language === 'bn' ? 'নিষ্ক্রিয় (Inactive)' : 'Inactive'}</option>
+                          <option value="transferred">{language === 'bn' ? 'টিসিপ্রাপ্ত (TC)' : 'Transferred (TC)'}</option>
+                          <option value="graduated">{language === 'bn' ? 'প্রাক্তন (Alumni)' : 'Graduated'}</option>
+                        </select>
+                      ) : s.status === 'graduated' ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
                           {language === 'bn' ? 'প্রাক্তন (Alumni)' : 'Graduated'}
                         </span>
@@ -2294,7 +2360,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                       {language === 'bn' ? 'পুরাতন ও প্রাক্তন উভয়ই যোগ করা যাবে' : 'Supports active & alumni records'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <button
                       type="button"
                       onClick={() => setFormData({ ...formData, status: 'active' })}
@@ -2308,7 +2374,39 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                         {language === 'bn' ? 'অধ্যয়নরত (Active)' : 'Active (Current)'}
                       </div>
                       <div className={`text-[9px] ${(formData.status || 'active') === 'active' ? 'text-emerald-100' : 'text-slate-500'}`}>
-                        {language === 'bn' ? 'আগে ভর্তি, এখনও পড়ছে' : 'Existing current student'}
+                        {language === 'bn' ? 'রানিং শিক্ষার্থী' : 'Studying in school'}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, status: 'inactive' })}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                        formData.status === 'inactive'
+                          ? 'bg-slate-700 text-white border-slate-800 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-bold text-[11px]">
+                        {language === 'bn' ? 'নিষ্ক্রিয় (Inactive)' : 'Inactive'}
+                      </div>
+                      <div className={`text-[9px] ${formData.status === 'inactive' ? 'text-slate-200' : 'text-slate-500'}`}>
+                        {language === 'bn' ? 'পড়াশোনা করে না / বন্ধ' : 'Not studying / Left'}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, status: 'transferred' })}
+                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                        formData.status === 'transferred'
+                          ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-bold text-[11px]">
+                        {language === 'bn' ? 'টিসি / ছাড়পত্র (TC)' : 'Transferred (TC)'}
+                      </div>
+                      <div className={`text-[9px] ${formData.status === 'transferred' ? 'text-amber-100' : 'text-slate-500'}`}>
+                        {language === 'bn' ? 'অন্য স্কুলে চলে গেছে' : 'Left with Transfer Cert'}
                       </div>
                     </button>
                     <button
@@ -2325,22 +2423,6 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                       </div>
                       <div className={`text-[9px] ${formData.status === 'graduated' ? 'text-purple-100' : 'text-slate-500'}`}>
                         {language === 'bn' ? 'পাশ করে চলে গেছে' : 'Former passed-out student'}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, status: 'transferred' })}
-                      className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
-                        formData.status === 'transferred'
-                          ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="font-bold text-[11px]">
-                        {language === 'bn' ? 'টিসি / ছাড়পত্র (TC)' : 'Transferred (TC)'}
-                      </div>
-                      <div className={`text-[9px] ${formData.status === 'transferred' ? 'text-amber-100' : 'text-slate-500'}`}>
-                        {language === 'bn' ? 'ছাড়পত্র নিয়েছে' : 'Left with Transfer Cert'}
                       </div>
                     </button>
                   </div>

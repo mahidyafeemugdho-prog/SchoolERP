@@ -1890,6 +1890,11 @@ export const StorageService = {
       }
     });
 
+    // Inactive / Transferred (TC) / Graduated (Alumni) students do not accrue new recurring/scheduled dues
+    if (student.status && student.status !== 'active') {
+      return dues;
+    }
+
     // 2. Scheduled Fees (e.g. 1st Model Test Exam Fee: March 25, Sports Fee, Study Tour, Session Charge)
     const scheduledFees = isBeforeSessionBillingStart
       ? []
