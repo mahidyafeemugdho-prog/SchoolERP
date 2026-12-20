@@ -21,7 +21,14 @@ import {
   Smartphone,
   Info,
   X,
+  AlertCircle,
+  Mic,
 } from 'lucide-react';
+import {
+  InlineVoiceBroadcastPlayer,
+  RecordedVoicePayload,
+  VoiceBroadcastRecorder,
+} from './VoiceBroadcastRecorder';
 import { useAuth } from '../../context/AuthContext';
 import { useSchool } from '../../context/SchoolContext';
 import { useCall } from '../../context/CallContext';
@@ -29,6 +36,7 @@ import { StorageService } from '../../services/storage';
 import { SaaSApi, SaaSSchoolRecord } from '../../services/saasApi';
 import {
   createCommBroadcast,
+  createCommVoiceBroadcast,
   deleteCommBroadcast,
   ensureAndSendCommMessage,
   markCommThreadRead,
@@ -55,6 +63,7 @@ import {
   buildCommThreadId,
   chunkArray,
   estimateSmsSegments,
+  extractVoiceIdFromBroadcastId,
   formatCallDuration,
   isSchoolAdminRole,
   isStaffRole,
@@ -168,6 +177,7 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
   const [draftText, setDraftText] = useState('');
   const [isSendingMsg, setIsSendingMsg] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastVariant, setToastVariant] = useState<'success' | 'error'>('success');
   const [showGuide, setShowGuide] = useState(false);
 
   // Broadcast composer state
@@ -179,6 +189,8 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
   const [bRecipientSearch, setBRecipientSearch] = useState('');
   const [bTitle, setBTitle] = useState('');
   const [bMessage, setBMessage] = useState('');
+  const [broadcastMode, setBroadcastMode] = useState<'text' | 'voice'>('text');
+  const [recordedVoice, setRecordedVoice] = useState<RecordedVoicePayload | null>(null);
   const [isSendingBroadcast, setIsSendingBroadcast] = useState(false);
   const [copiedNumbers, setCopiedNumbers] = useState(false);
 
@@ -192,9 +204,10 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
     ? selectedContact?.schoolName || 'Smart School BD Platform'
     : resolveSchoolDisplayName(schoolProfile, saasSession?.school, 'bn') || 'Smart School BD ERP';
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, variant: 'success' | 'error' = 'success') => {
+    setToastVariant(variant);
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 4000);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 4500);
   };
 
   useEffect(() => {
@@ -411,8 +424,10 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
     return threads.find((t) => t.id === activeThreadId) || null;
   }, [threads, activeThreadId]);
 
+  const hasActiveThread = Boolean(activeThread);
+
   useEffect(() => {
-    if (!activeThreadId || !selectedContact) {
+    if (!activeThreadId || !selectedContact || !hasActiveThread) {
       setMessages([]);
       return;
     }
@@ -421,7 +436,7 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
       onUpdate: setMessages,
     });
     return () => unsub();
-  }, [activeThreadId, selectedContact]);
+  }, [activeThreadId, selectedContact, hasActiveThread]);
 
   useEffect(() => {
     if (activeThread) {
@@ -491,10 +506,11 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
         studentId: selectedContact.studentId,
         staffId: selectedContact.staffId,
         text,
+        existingThread: activeThread,
       });
       setDraftText('');
     } catch (err: any) {
-      showToast(err?.message || 'মেসেজ পাঠানো যায়নি।');
+      showToast(err?.message || 'মেসেজ পাঠানো যায়নি।', 'error');
     } finally {
       setIsSendingMsg(false);
     }
@@ -567,15 +583,15 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
     if (!firebaseUser?.uid) return;
     const cleanMsg = bMessage.trim();
     if (!cleanMsg) {
-      showToast('অনুগ্রহ করে মেসেজ লিখুন।');
+      showToast('অনুগ্রহ করে মেসেজ লিখুন।', 'error');
       return;
     }
     if (bAudience === 'class' && bSelectedClasses.length === 0) {
-      showToast('অন্তত একটি শ্রেণি নির্বাচন করুন।');
+      showToast('অন্তত একটি শ্রেণি নির্বাচন করুন।', 'error');
       return;
     }
     if (bAudience === 'selected' && bSelectedKeys.length === 0) {
-      showToast('অন্তত একজন প্রাপক নির্বাচন করুন।');
+      showToast('অন্তত একজন প্রাপক নির্বাচন করুন।', 'error');
       return;
     }
 
@@ -605,7 +621,63 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
         `${broadcastTargets.length} জনের কাছে অ্যাপ নোটিফিকেশন ও মেসেজ সফলভাবে পাঠানো হয়েছে!`
       );
     } catch (err: any) {
-      showToast(err?.message || 'মেসেজ পাঠানো যায়নি।');
+      showToast(err?.message || 'মেসেজ পাঠানো যায়নি।', 'error');
+    } finally {
+      setIsSendingBroadcast(false);
+    }
+  };
+
+  const handleSendVoiceBroadcast = async () => {
+    if (!firebaseUser?.uid) return;
+    if (!recordedVoice) {
+      showToast('প্রথমে একটি ভয়েস মেসেজ রেকর্ড করুন অথবা অডিও ফাইল দিন।', 'error');
+      return;
+    }
+    if (bAudience === 'class' && bSelectedClasses.length === 0) {
+      showToast('অন্তত একটি শ্রেণি নির্বাচন করুন।', 'error');
+      return;
+    }
+    if (bAudience === 'selected' && bSelectedKeys.length === 0) {
+      showToast('অন্তত একজন প্রাপক নির্বাচন করুন।', 'error');
+      return;
+    }
+    const targetSchoolId = isMasterAdmin
+      ? contacts.find((c) => bSelectedKeys.includes(c.key))?.schoolId || ''
+      : saasSession?.school?.schoolId || currentUser?.schoolId || '';
+
+    if (!targetSchoolId || targetSchoolId === PLATFORM_SCHOOL_ID || bAudience === 'all_schools') {
+      showToast('ভয়েস কল পাঠানোর জন্য একটি নির্দিষ্ট স্কুল নির্বাচন করুন।', 'error');
+      return;
+    }
+
+    setIsSendingBroadcast(true);
+    try {
+      await createCommVoiceBroadcast({
+        schoolId: targetSchoolId,
+        schoolName: activeSchoolName,
+        senderUid: firebaseUser.uid,
+        senderName: currentUser?.nameBn || currentUser?.name || firebaseUser.displayName || 'School',
+        senderRole: viewer.role,
+        audience: bAudience,
+        targetClasses: bAudience === 'class' ? bSelectedClasses : [],
+        targetRecipientKeys: bAudience === 'selected' ? bSelectedKeys : [],
+        title: bTitle.trim(),
+        caption: bMessage.trim(),
+        audioDataUrl: recordedVoice.audioDataUrl,
+        mimeType: recordedVoice.mimeType,
+        durationSeconds: recordedVoice.durationSeconds,
+        sizeBytes: recordedVoice.sizeBytes,
+        recipientCount: broadcastTargets.length,
+      });
+      setBTitle('');
+      setBMessage('');
+      setBSelectedKeys([]);
+      setRecordedVoice(null);
+      showToast(
+        `${broadcastTargets.length} জনের কাছে "স্কুল থেকে আপনাকে কল করা হয়েছে" ভয়েস কল পাঠানো হয়েছে!`
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'ভয়েস কল পাঠানো যায়নি।', 'error');
     } finally {
       setIsSendingBroadcast(false);
     }
@@ -619,7 +691,7 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
       setTimeout(() => setCopiedNumbers(false), 2500);
       showToast(`${uniqueBroadcastPhones.length}টি মোবাইল নম্বর কপি করা হয়েছে।`);
     } catch {
-      showToast('কপি করা যায়নি।');
+      showToast('কপি করা যায়নি।', 'error');
     }
   };
 
@@ -656,10 +728,18 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
 
   return (
     <div className="space-y-4">
-      {/* Toast */}
+      {/* Toast — positioned above hosting badges on mobile & color-coded for errors */}
       {toastMsg && (
-        <div className="fixed bottom-5 right-5 z-[200] max-w-sm bg-emerald-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2">
-          <Check className="w-4 h-4 shrink-0" />
+        <div
+          className={`fixed bottom-20 right-4 z-[200] max-w-sm text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2 ${
+            toastVariant === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+          }`}
+        >
+          {toastVariant === 'error' ? (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          ) : (
+            <Check className="w-4 h-4 shrink-0" />
+          )}
           <span className="flex-1">{toastMsg}</span>
           <button type="button" onClick={() => setToastMsg(null)}>
             <X className="w-4 h-4" />
@@ -1183,97 +1263,166 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
                 </div>
               )}
 
-              {/* Quick Templates */}
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.label}
-                    type="button"
-                    onClick={() => {
-                      setBTitle(tpl.title);
-                      setBMessage(tpl.body);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer"
-                  >
-                    + {tpl.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="space-y-2.5">
-                <input
-                  type="text"
-                  value={bTitle}
-                  onChange={(e) => setBTitle(e.target.value)}
-                  maxLength={200}
-                  placeholder="শিরোনাম / বিষয় (ঐচ্ছিক)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold focus:outline-none focus:border-indigo-500"
-                />
-                <textarea
-                  rows={4}
-                  value={bMessage}
-                  onChange={(e) => setBMessage(e.target.value)}
-                  maxLength={2000}
-                  placeholder="আপনার এসএমএস বা নোটিফিকেশন লিখুন..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed focus:outline-none focus:border-indigo-500"
-                />
-                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span>
-                    অক্ষর: <strong>{smsEstimate.charCount}</strong> ({smsEstimate.isUnicode ? 'বাংলা/Unicode' : 'English/GSM'})
-                  </span>
-                  <span>
-                    আনুমানিক SMS অংশ: <strong>{smsEstimate.segments}</strong> টি
-                  </span>
-                </div>
-              </div>
-
-              {/* Send Buttons */}
-              <div className="flex flex-wrap gap-2 pt-1">
+              {/* Mode Switch: Written SMS vs Voice Broadcast Call */}
+              <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
                 <button
                   type="button"
-                  disabled={isSendingBroadcast || !bMessage.trim()}
-                  onClick={() => void handleSendInAppBroadcast()}
-                  className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                  onClick={() => setBroadcastMode('text')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    broadcastMode === 'text'
+                      ? 'bg-white text-indigo-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-800'
+                  }`}
                 >
-                  <Megaphone className="w-4 h-4" />
-                  <span>
-                    {isSendingBroadcast
-                      ? 'পাঠানো হচ্ছে...'
-                      : `অ্যাপে সবার কাছে পাঠান (${broadcastTargets.length})`}
-                  </span>
+                  <Megaphone className="w-3.5 h-3.5" />
+                  <span>লিখিত এসএমএস / মেসেজ</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setBroadcastMode('voice')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    broadcastMode === 'voice'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-800'
+                  }`}
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>ভয়েস কল ব্রডকাস্ট</span>
+                </button>
+              </div>
 
-                {uniqueBroadcastPhones.length > 0 && (
-                  <>
+              {broadcastMode === 'voice' ? (
+                <div className="space-y-3">
+                  <VoiceBroadcastRecorder
+                    value={recordedVoice}
+                    onChange={setRecordedVoice}
+                    disabled={isSendingBroadcast}
+                  />
+                  <input
+                    type="text"
+                    value={bTitle}
+                    onChange={(e) => setBTitle(e.target.value)}
+                    maxLength={200}
+                    placeholder="কলের বিষয় / শিরোনাম (ঐচ্ছিক, যেমন: জরুরি ছুটি ঘোষণা)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold focus:outline-none focus:border-emerald-500"
+                  />
+                  <input
+                    type="text"
+                    value={bMessage}
+                    onChange={(e) => setBMessage(e.target.value)}
+                    maxLength={500}
+                    placeholder="সংক্ষিপ্ত লিখিত নোট (ঐচ্ছিক)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSendingBroadcast || !recordedVoice}
+                    onClick={() => void handleSendVoiceBroadcast()}
+                    className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    <PhoneCall className="w-4 h-4" />
+                    <span>
+                      {isSendingBroadcast
+                        ? 'ভয়েস কল পাঠানো হচ্ছে...'
+                        : `সবার কাছে স্কুলের ভয়েস কল পাঠান (${broadcastTargets.length})`}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Quick Templates */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.label}
+                        type="button"
+                        onClick={() => {
+                          setBTitle(tpl.title);
+                          setBMessage(tpl.body);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        + {tpl.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <input
+                      type="text"
+                      value={bTitle}
+                      onChange={(e) => setBTitle(e.target.value)}
+                      maxLength={200}
+                      placeholder="শিরোনাম / বিষয় (ঐচ্ছিক)"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold focus:outline-none focus:border-indigo-500"
+                    />
+                    <textarea
+                      rows={4}
+                      value={bMessage}
+                      onChange={(e) => setBMessage(e.target.value)}
+                      maxLength={2000}
+                      placeholder="আপনার এসএমএস বা নোটিফিকেশন লিখুন..."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed focus:outline-none focus:border-indigo-500"
+                    />
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>
+                        অক্ষর: <strong>{smsEstimate.charCount}</strong> ({smsEstimate.isUnicode ? 'বাংলা/Unicode' : 'English/GSM'})
+                      </span>
+                      <span>
+                        আনুমানিক SMS অংশ: <strong>{smsEstimate.segments}</strong> টি
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Send Buttons */}
+                  <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => void handleCopyNumbers()}
-                      className="py-2.5 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      disabled={isSendingBroadcast || !bMessage.trim()}
+                      onClick={() => void handleSendInAppBroadcast()}
+                      className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                     >
-                      {copiedNumbers ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                      <span>{copiedNumbers ? 'কপি হয়েছে' : 'নম্বর কপি'}</span>
+                      <Megaphone className="w-4 h-4" />
+                      <span>
+                        {isSendingBroadcast
+                          ? 'পাঠানো হচ্ছে...'
+                          : `অ্যাপে সবার কাছে পাঠান (${broadcastTargets.length})`}
+                      </span>
                     </button>
 
-                    {smsBatches.map((batch, idx) => (
-                      <a
-                        key={idx}
-                        href={toBulkSmsHref(
-                          batch,
-                          `${bTitle.trim() ? `${bTitle.trim()}\n` : ''}${bMessage.trim()}`
-                        )}
-                        className="py-2.5 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5"
-                      >
-                        <Smartphone className="w-4 h-4" />
-                        <span>
-                          {smsBatches.length > 1
-                            ? `সিম SMS (ব্যাচ ${idx + 1}: ${batch.length})`
-                            : `মোবাইল SMS অ্যাপে পাঠান (${batch.length})`}
-                        </span>
-                      </a>
-                    ))}
-                  </>
-                )}
-              </div>
+                    {uniqueBroadcastPhones.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyNumbers()}
+                          className="py-2.5 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {copiedNumbers ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                          <span>{copiedNumbers ? 'কপি হয়েছে' : 'নম্বর কপি'}</span>
+                        </button>
+
+                        {smsBatches.map((batch, idx) => (
+                          <a
+                            key={idx}
+                            href={toBulkSmsHref(
+                              batch,
+                              `${bTitle.trim() ? `${bTitle.trim()}\n` : ''}${bMessage.trim()}`
+                            )}
+                            className="py-2.5 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5"
+                          >
+                            <Smartphone className="w-4 h-4" />
+                            <span>
+                              {smsBatches.length > 1
+                                ? `সিম SMS (ব্যাচ ${idx + 1}: ${batch.length})`
+                                : `মোবাইল SMS অ্যাপে পাঠান (${batch.length})`}
+                            </span>
+                          </a>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1290,40 +1439,53 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
               </p>
             ) : (
               <div className="space-y-2.5">
-                {broadcasts.map((b) => (
-                  <div
-                    key={b.id}
-                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        {b.title && (
-                          <div className="text-xs font-black text-slate-900">{b.title}</div>
-                        )}
-                        <div className="text-[11px] text-indigo-700 font-semibold">
-                          {getAudienceLabelBn(b.audience, b.targetClasses)} • প্রেরক: {b.senderName} •{' '}
-                          {formatShortTime(b.createdAt)}
+                {broadcasts.map((b) => {
+                  const voiceId = extractVoiceIdFromBroadcastId(b.id);
+                  return (
+                    <div
+                      key={b.id}
+                      className={`p-3.5 rounded-xl border space-y-1.5 ${
+                        voiceId
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          {b.title && (
+                            <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                              {voiceId && <Mic className="w-3.5 h-3.5 text-emerald-600" />}
+                              <span>{b.title}</span>
+                            </div>
+                          )}
+                          <div className="text-[11px] text-indigo-700 font-semibold">
+                            {getAudienceLabelBn(b.audience, b.targetClasses)} • প্রেরক:{' '}
+                            {voiceId ? b.schoolName : b.senderName} • {formatShortTime(b.createdAt)}
+                          </div>
                         </div>
+                        {(isMasterAdmin || isAdmin || b.senderUid === firebaseUser?.uid) && (
+                          <button
+                            type="button"
+                            onClick={() => void deleteCommBroadcast(b.id, b.schoolId)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
-                      {(isMasterAdmin || isAdmin || b.senderUid === firebaseUser?.uid) && (
-                        <button
-                          type="button"
-                          onClick={() => void deleteCommBroadcast(b.id)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                        {b.message}
+                      </p>
+                      {voiceId && (
+                        <InlineVoiceBroadcastPlayer schoolId={b.schoolId} voiceId={voiceId} />
                       )}
+                      <div className="text-[10px] text-slate-400">
+                        মোট প্রাপক: {b.recipientCount} জন
+                      </div>
                     </div>
-                    <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-                      {b.message}
-                    </p>
-                    <div className="text-[10px] text-slate-400">
-                      মোট প্রাপক: {b.recipientCount} জন
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

@@ -81,6 +81,7 @@ export function isStaffRole(role?: string | null): boolean {
     role === 'accountant' ||
     role === 'librarian' ||
     role === 'receptionist' ||
+    role === 'gatekeeper' ||
     role === 'staff'
   );
 }
@@ -365,4 +366,60 @@ export function buildAttendanceAlertKind(
   if (title.includes('অনুমোদিত ছুটি')) return 'excused';
   return 'present';
 }
+
+// ---------------------------------------------------------------------------
+// Voice Broadcast Call Helpers (Record Once -> School Call to All Recipients)
+// ---------------------------------------------------------------------------
+
+export const VOICE_BROADCAST_PREFIX = 'bcast_voice_';
+export const VOICE_BROADCAST_MAX_AGE_MS = 10 * 60 * 1000;
+export const MAX_VOICE_AUDIO_BYTES = 450 * 1024; // 450 KB raw (~600 KB base64, safely under Firestore 1MB limit)
+export const MAX_VOICE_RECORD_SECONDS = 60;
+
+export const SCHOOL_INCOMING_CALL_TITLE_BN = 'স্কুল থেকে আপনাকে কল করা হয়েছে';
+export const SCHOOL_INCOMING_CALL_PROMPT_BN =
+  'স্কুল থেকে আপনাকে কল করা হয়েছে। অনুগ্রহ করে রিসিভ করুন।';
+
+export function buildVoiceBroadcastId(): string {
+  return sanitizeFirestoreId(
+    `vc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    64
+  );
+}
+
+export function buildVoiceBroadcastDocId(voiceId: string): string {
+  return sanitizeFirestoreId(
+    `${VOICE_BROADCAST_PREFIX}${sanitizeFirestoreId(voiceId, 96)}`,
+    128
+  );
+}
+
+export function extractVoiceIdFromBroadcastId(broadcastId?: string | null): string | null {
+  if (!broadcastId || !broadcastId.startsWith(VOICE_BROADCAST_PREFIX)) return null;
+  const raw = broadcastId.slice(VOICE_BROADCAST_PREFIX.length).trim();
+  return raw || null;
+}
+
+export function isVoiceBroadcast(
+  broadcast: Pick<CommBroadcastRecord, 'id'> | null | undefined
+): boolean {
+  return Boolean(broadcast?.id && broadcast.id.startsWith(VOICE_BROADCAST_PREFIX));
+}
+
+export function shouldAutoPlayVoiceBroadcast(
+  broadcast: Pick<CommBroadcastRecord, 'id' | 'senderUid' | 'createdAt'> | null | undefined,
+  viewerUid: string,
+  playedIds: Set<string>,
+  nowMs: number = Date.now(),
+  maxAgeMs: number = VOICE_BROADCAST_MAX_AGE_MS
+): boolean {
+  if (!broadcast || !isVoiceBroadcast(broadcast)) return false;
+  if (viewerUid && broadcast.senderUid === viewerUid) return false;
+  if (playedIds.has(broadcast.id)) return false;
+  const createdMs = Date.parse(broadcast.createdAt || '');
+  if (!Number.isFinite(createdMs)) return false;
+  const ageMs = nowMs - createdMs;
+  return ageMs >= -60_000 && ageMs <= maxAgeMs;
+}
+
 

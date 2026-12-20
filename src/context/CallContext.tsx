@@ -35,6 +35,7 @@ import {
   createAttendanceAlertBroadcast,
   createCallSignalDoc,
   emitCommBadgeUpdated,
+  fetchCommVoiceAudio,
   subscribeCallIceCandidates,
   subscribeCommBroadcasts,
   subscribeCommThreads,
@@ -49,15 +50,18 @@ import {
   CommContactItem,
 } from '../types/communication';
 import { AttendanceRecord } from '../types';
-import { buildAttendanceMessage } from '../utils/communicationHelper';
+import { buildAttendanceMessage, toAsciiDigits } from '../utils/communicationHelper';
 import { buildSpeechPayload, pickBestVoice } from '../utils/qrVoiceAnnouncement';
 import {
   ATTENDANCE_SAVED_EVENT,
   CommViewerIdentity,
   PLATFORM_SCHOOL_ID,
+  SCHOOL_INCOMING_CALL_PROMPT_BN,
+  SCHOOL_INCOMING_CALL_TITLE_BN,
   buildAttendanceAlertKind,
   buildAttendanceAlertTitle,
   chunkArray,
+  extractVoiceIdFromBroadcastId,
   formatCallDuration,
   getAttendanceAlertDedupKey,
   getPrimarySenderKey,
@@ -65,6 +69,7 @@ import {
   isStaffRole,
   isTodayAttendanceDate,
   shouldAutoPlayAttendanceAlert,
+  shouldAutoPlayVoiceBroadcast,
 } from '../utils/communicationServiceHelpers';
 
 type CallPhase = 'idle' | 'calling' | 'ringing_in' | 'connecting' | 'connected' | 'ended';
@@ -137,7 +142,7 @@ export function useCommViewerIdentity(): CommViewerIdentity {
 
     if (activeRole === 'guardian' || activeRole === 'student') {
       const students = StorageService.getStudents();
-      const normPhone = (p?: string) => (p || '').replace(/\D/g, '').slice(-10);
+      const normPhone = (p?: string) => toAsciiDigits(p || '').replace(/\D/g, '').slice(-10);
       const myPhone = normPhone(currentUser?.phone);
       const myEmail = (currentUser?.email || firebaseUser?.email || '').toLowerCase();
 
@@ -239,6 +244,7 @@ function createRingtoneController() {
 
 const SENT_ATT_ALERTS_KEY = 'school_erp_sent_att_alerts_v1';
 const PLAYED_ATT_ALERTS_KEY = 'school_erp_played_att_alerts_v1';
+const PLAYED_VOICE_BCASTS_KEY = 'school_erp_played_voice_bcasts_v1';
 
 function readBoundedIdList(key: string): string[] {
   try {
@@ -409,12 +415,21 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [activeAttendanceAlert, setActiveAttendanceAlert] = useState<CommBroadcastRecord | null>(null);
   const [alertAudioBlocked, setAlertAudioBlocked] = useState(false);
 
+  // Incoming School Voice Broadcast Call state
+  const [voiceCallQueue, setVoiceCallQueue] = useState<CommBroadcastRecord[]>([]);
+  const [activeVoiceCall, setActiveVoiceCall] = useState<CommBroadcastRecord | null>(null);
+  const [voiceCallPhase, setVoiceCallPhase] = useState<'idle' | 'ringing' | 'loading' | 'playing' | 'error'>('idle');
+  const [voiceAudioUrl, setVoiceAudioUrl] = useState<string | null>(null);
+  const [voiceDurationSec, setVoiceDurationSec] = useState<number>(0);
+  const [voiceCallError, setVoiceCallError] = useState<string | null>(null);
+
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceAudioElRef = useRef<HTMLAudioElement | null>(null);
   const callUnsubRef = useRef<(() => void) | null>(null);
   const iceUnsubRef = useRef<(() => void) | null>(null);
   const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -424,10 +439,15 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const dismissedCallIdsRef = useRef<Set<string>>(new Set());
   const speechVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const schoolPromptIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const schoolPromptDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playedAttAlertsRef = useRef<Set<string>>(new Set(readBoundedIdList(PLAYED_ATT_ALERTS_KEY)));
+  const playedVoiceBcastsRef = useRef<Set<string>>(new Set(readBoundedIdList(PLAYED_VOICE_BCASTS_KEY)));
   const sentAttAlertsRef = useRef<Set<string>>(new Set(readBoundedIdList(SENT_ATT_ALERTS_KEY)));
   const activeAttendanceAlertRef = useRef<CommBroadcastRecord | null>(null);
   const attendanceAlertQueueRef = useRef<CommBroadcastRecord[]>([]);
+  const activeVoiceCallRef = useRef<CommBroadcastRecord | null>(null);
+  const voiceCallQueueRef = useRef<CommBroadcastRecord[]>([]);
 
   useEffect(() => {
     activeAttendanceAlertRef.current = activeAttendanceAlert;
@@ -436,6 +456,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     attendanceAlertQueueRef.current = attendanceAlertQueue;
   }, [attendanceAlertQueue]);
+
+  useEffect(() => {
+    activeVoiceCallRef.current = activeVoiceCall;
+  }, [activeVoiceCall]);
+
+  useEffect(() => {
+    voiceCallQueueRef.current = voiceCallQueue;
+  }, [voiceCallQueue]);
 
   const attachStreamsToMedia = useCallback(() => {
     if (localVideoRef.current && localStreamRef.current) {
@@ -450,8 +478,37 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const cleanupMediaAndSignaling = useCallback(() => {
+  const stopSchoolCallRingPrompt = useCallback(() => {
+    if (schoolPromptIntervalRef.current) {
+      clearInterval(schoolPromptIntervalRef.current);
+      schoolPromptIntervalRef.current = null;
+    }
+    if (schoolPromptDelayTimerRef.current) {
+      clearTimeout(schoolPromptDelayTimerRef.current);
+      schoolPromptDelayTimerRef.current = null;
+    }
     ringtoneRef.current.stop();
+    stopAttendanceVoice();
+  }, []);
+
+  const startSchoolCallRingPrompt = useCallback(() => {
+    stopSchoolCallRingPrompt();
+    const playOneCycle = () => {
+      playAttendanceAlertChime();
+      if (schoolPromptDelayTimerRef.current) {
+        clearTimeout(schoolPromptDelayTimerRef.current);
+      }
+      schoolPromptDelayTimerRef.current = setTimeout(() => {
+        schoolPromptDelayTimerRef.current = null;
+        speakAttendanceAlertBn(SCHOOL_INCOMING_CALL_PROMPT_BN, speechVoicesRef.current);
+      }, 450);
+    };
+    playOneCycle();
+    schoolPromptIntervalRef.current = setInterval(playOneCycle, 6500);
+  }, [stopSchoolCallRingPrompt]);
+
+  const cleanupMediaAndSignaling = useCallback(() => {
+    stopSchoolCallRingPrompt();
     if (ringTimeoutRef.current) {
       clearTimeout(ringTimeoutRef.current);
       ringTimeoutRef.current = null;
@@ -483,14 +540,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsMuted(false);
     setIsCameraOff(false);
     setIsMinimized(false);
-  }, []);
+  }, [stopSchoolCallRingPrompt]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       cleanupMediaAndSignaling();
       if (speechTimerRef.current) clearTimeout(speechTimerRef.current);
-      stopAttendanceVoice();
     };
   }, [cleanupMediaAndSignaling]);
 
@@ -655,17 +711,116 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [isAuthenticated, firebaseUser, viewer.role, viewer.isMasterAdmin, saasSession?.school, currentUser, schoolProfile]);
 
-  // Receiver side: listen globally for fresh attendance alert broadcasts for guardian / student portals
+  const acceptVoiceBroadcastCall = useCallback(async () => {
+    const call = activeVoiceCallRef.current;
+    if (!call) return;
+    stopSchoolCallRingPrompt();
+    setVoiceCallError(null);
+    setVoiceCallPhase('loading');
+
+    const voiceId = extractVoiceIdFromBroadcastId(call.id);
+    if (!voiceId) {
+      setVoiceCallError('ভয়েস অডিও পাওয়া যায়নি।');
+      setVoiceCallPhase('error');
+      return;
+    }
+
+    const audioDoc = await fetchCommVoiceAudio(call.schoolId, voiceId);
+    if (!audioDoc?.audioDataUrl) {
+      setVoiceCallError('ভয়েস অডিওটি লোড করা যায়নি বা মুছে ফেলা হয়েছে।');
+      setVoiceCallPhase('error');
+      return;
+    }
+
+    setVoiceAudioUrl(audioDoc.audioDataUrl);
+    setVoiceDurationSec(audioDoc.durationSeconds || 0);
+    setVoiceCallPhase('playing');
+    setTimeout(() => {
+      void voiceAudioElRef.current?.play().catch(() => {});
+    }, 80);
+  }, [stopSchoolCallRingPrompt]);
+
+  const dismissVoiceBroadcastCall = useCallback(() => {
+    stopSchoolCallRingPrompt();
+    if (voiceAudioElRef.current) {
+      try {
+        voiceAudioElRef.current.pause();
+        voiceAudioElRef.current.currentTime = 0;
+      } catch {}
+    }
+    setVoiceAudioUrl(null);
+    setVoiceDurationSec(0);
+    setVoiceCallError(null);
+
+    const nextQueue = [...voiceCallQueueRef.current];
+    if (nextQueue.length === 0) {
+      activeVoiceCallRef.current = null;
+      setActiveVoiceCall(null);
+      setVoiceCallPhase('idle');
+      return;
+    }
+    const [next, ...rest] = nextQueue;
+    voiceCallQueueRef.current = rest;
+    activeVoiceCallRef.current = next;
+    setVoiceCallQueue(rest);
+    setActiveVoiceCall(next);
+    setVoiceCallPhase('ringing');
+    startSchoolCallRingPrompt();
+  }, [stopSchoolCallRingPrompt, startSchoolCallRingPrompt]);
+
+  // Receiver side: single shared listener for fresh attendance alerts (guardian/student) AND school voice broadcast calls (all school users)
   useEffect(() => {
     if (!isAuthenticated || !firebaseUser?.uid) return;
-    if (viewer.role !== 'guardian' && viewer.role !== 'student') return;
+    if (viewer.isMasterAdmin && !viewer.schoolId) return;
+
+    const isGuardianOrStudent = viewer.role === 'guardian' || viewer.role === 'student';
 
     const unsub = subscribeCommBroadcasts({
       viewer,
       onUpdate: (broadcasts) => {
+        // 1. Fresh School Voice Broadcast Calls (for guardians, students, teachers, staff, etc.)
+        const freshVoices = broadcasts
+          .filter((b) =>
+            shouldAutoPlayVoiceBroadcast(b, firebaseUser.uid, playedVoiceBcastsRef.current)
+          )
+          .reverse();
+
+        if (freshVoices.length > 0) {
+          for (const b of freshVoices) {
+            playedVoiceBcastsRef.current.add(b.id);
+          }
+          writeBoundedIdList(
+            PLAYED_VOICE_BCASTS_KEY,
+            Array.from(playedVoiceBcastsRef.current),
+            100
+          );
+
+          if (!activeVoiceCallRef.current) {
+            const [first, ...rest] = freshVoices;
+            activeVoiceCallRef.current = first;
+            setActiveVoiceCall(first);
+            setVoiceCallPhase('ringing');
+            setVoiceAudioUrl(null);
+            setVoiceCallError(null);
+            if (rest.length > 0) {
+              const nextQueue = [...voiceCallQueueRef.current, ...rest];
+              voiceCallQueueRef.current = nextQueue;
+              setVoiceCallQueue(nextQueue);
+            }
+            startSchoolCallRingPrompt();
+          } else {
+            const nextQueue = [...voiceCallQueueRef.current, ...freshVoices];
+            voiceCallQueueRef.current = nextQueue;
+            setVoiceCallQueue(nextQueue);
+          }
+        }
+
+        // 2. Fresh Automatic Attendance Alerts (guardians & students only)
+        if (!isGuardianOrStudent) return;
+
         const fresh = broadcasts
           .filter((b) => shouldAutoPlayAttendanceAlert(b, playedAttAlertsRef.current))
-          .reverse(); // oldest fresh first so speech plays in natural chronological order
+          .reverse();
 
         if (fresh.length === 0) return;
 
@@ -683,7 +838,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             attendanceAlertQueueRef.current = nextQueue;
             setAttendanceAlertQueue(nextQueue);
           }
-          triggerAttendanceVoicePlayback(first);
+          if (!activeVoiceCallRef.current) {
+            triggerAttendanceVoicePlayback(first);
+          }
         } else {
           const nextQueue = [...attendanceAlertQueueRef.current, ...fresh];
           attendanceAlertQueueRef.current = nextQueue;
@@ -693,7 +850,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => unsub();
-  }, [isAuthenticated, firebaseUser?.uid, viewer, triggerAttendanceVoicePlayback]);
+  }, [
+    isAuthenticated,
+    firebaseUser?.uid,
+    viewer,
+    triggerAttendanceVoicePlayback,
+    startSchoolCallRingPrompt,
+  ]);
 
   // Live call duration timer
   useEffect(() => {
@@ -743,7 +906,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (!isAuthenticated || !firebaseUser?.uid) {
       setIncomingCall(null);
-      ringtoneRef.current.stop();
+      stopSchoolCallRingPrompt();
       return;
     }
 
@@ -756,12 +919,19 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         const next = calls.find((c) => !dismissedCallIdsRef.current.has(c.id)) || null;
         if (next) {
+          const isSchoolCallingGuardian =
+            (viewer.role === 'guardian' || viewer.role === 'student') &&
+            isStaffRole(next.callerRole);
           setIncomingCall(next);
           setActiveCall(next);
           setCallPhase('ringing_in');
-          ringtoneRef.current.start();
+          if (isSchoolCallingGuardian) {
+            startSchoolCallRingPrompt();
+          } else {
+            ringtoneRef.current.start();
+          }
         } else if (callPhase === 'ringing_in') {
-          ringtoneRef.current.stop();
+          stopSchoolCallRingPrompt();
           setIncomingCall(null);
           setActiveCall(null);
           setCallPhase('idle');
@@ -772,7 +942,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       unsub();
     };
-  }, [isAuthenticated, firebaseUser?.uid, viewer, callPhase]);
+  }, [isAuthenticated, firebaseUser?.uid, viewer, callPhase, startSchoolCallRingPrompt, stopSchoolCallRingPrompt]);
 
   const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
     const queue = [...pendingIceRef.current];
@@ -830,7 +1000,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') {
-          ringtoneRef.current.stop();
+          stopSchoolCallRingPrompt();
           if (!callStartMsRef.current) callStartMsRef.current = Date.now();
           setCallPhase('connected');
         }
@@ -838,7 +1008,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return pc;
     },
-    [attachStreamsToMedia]
+    [attachStreamsToMedia, stopSchoolCallRingPrompt]
   );
 
   const startCall = useCallback(
@@ -978,7 +1148,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const acceptIncomingCall = useCallback(async () => {
     const call = incomingCall || activeCall;
     if (!call || !firebaseUser?.uid) return;
-    ringtoneRef.current.stop();
+    stopSchoolCallRingPrompt();
     setCallError(null);
 
     try {
@@ -1046,11 +1216,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     attachStreamsToMedia,
     currentUser,
     cleanupMediaAndSignaling,
+    stopSchoolCallRingPrompt,
   ]);
 
   const rejectIncomingCall = useCallback(async () => {
     const call = incomingCall || activeCall;
-    ringtoneRef.current.stop();
+    stopSchoolCallRingPrompt();
     if (call) {
       dismissedCallIdsRef.current.add(call.id);
       await updateCallSignalDoc(call.id, {
@@ -1062,7 +1233,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIncomingCall(null);
     setActiveCall(null);
     setCallPhase('idle');
-  }, [incomingCall, activeCall, cleanupMediaAndSignaling]);
+  }, [incomingCall, activeCall, cleanupMediaAndSignaling, stopSchoolCallRingPrompt]);
 
   const endActiveCall = useCallback(async () => {
     const call = activeCall;
@@ -1182,15 +1353,31 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             <div className="relative w-24 h-24 mx-auto mb-4">
               <span className="absolute inset-0 rounded-full bg-emerald-500/30 animate-ping" />
               <div className="relative w-24 h-24 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-3xl font-black shadow-xl">
-                {(incomingCall.callerName || '?').slice(0, 1).toUpperCase()}
+                {(viewer.role === 'guardian' || viewer.role === 'student') &&
+                isStaffRole(incomingCall.callerRole) ? (
+                  <Phone className="w-10 h-10 text-white" />
+                ) : (
+                  (incomingCall.callerName || '?').slice(0, 1).toUpperCase()
+                )}
               </div>
             </div>
 
-            <h3 className="text-xl font-black tracking-tight">{incomingCall.callerName}</h3>
+            <h3 className="text-xl font-black tracking-tight">
+              {(viewer.role === 'guardian' || viewer.role === 'student') &&
+              isStaffRole(incomingCall.callerRole)
+                ? SCHOOL_INCOMING_CALL_TITLE_BN
+                : incomingCall.callerName}
+            </h3>
             <p className="text-xs text-emerald-200/90 mt-1 font-medium">
-              {getRoleDisplayBn(incomingCall.callerRole)}
+              {(viewer.role === 'guardian' || viewer.role === 'student') &&
+              isStaffRole(incomingCall.callerRole)
+                ? incomingCall.schoolName
+                : getRoleDisplayBn(incomingCall.callerRole)}
             </p>
-            <p className="text-[11px] text-slate-400 mt-0.5 truncate">{incomingCall.schoolName}</p>
+            {!((viewer.role === 'guardian' || viewer.role === 'student') &&
+              isStaffRole(incomingCall.callerRole)) && (
+              <p className="text-[11px] text-slate-400 mt-0.5 truncate">{incomingCall.schoolName}</p>
+            )}
 
             <div className="flex items-center justify-center gap-10 mt-8">
               <div className="flex flex-col items-center gap-1.5">
@@ -1455,6 +1642,136 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           </div>
         );
       })()}
+      {/* Incoming School Voice Broadcast Call Overlay ("স্কুল থেকে আপনাকে কল করা হয়েছে") */}
+      {activeVoiceCall && voiceCallPhase !== 'idle' && callPhase === 'idle' && (
+        <div className="fixed inset-0 z-[248] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 print:hidden">
+          <div className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900 to-emerald-950 border border-emerald-500/40 shadow-2xl p-6 text-center text-white">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-200 text-[11px] font-bold mb-4">
+              <PhoneIncoming className="w-3.5 h-3.5 animate-pulse" />
+              <span>
+                {voiceCallPhase === 'ringing'
+                  ? 'স্কুল থেকে কল'
+                  : voiceCallPhase === 'playing'
+                  ? 'ভয়েস মেসেজ চলছে'
+                  : 'স্কুল ভয়েস কল'}
+              </span>
+            </div>
+
+            <div className="relative w-20 h-20 mx-auto mb-4">
+              {voiceCallPhase === 'ringing' && (
+                <span className="absolute inset-0 rounded-full bg-emerald-500/35 animate-ping" />
+              )}
+              <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-xl">
+                {voiceCallPhase === 'playing' ? (
+                  <Volume2 className="w-9 h-9 text-white animate-pulse" />
+                ) : (
+                  <Phone className="w-9 h-9 text-white" />
+                )}
+              </div>
+            </div>
+
+            <h3 className="text-lg font-black tracking-tight leading-snug">
+              {SCHOOL_INCOMING_CALL_TITLE_BN}
+            </h3>
+            <p className="text-xs text-emerald-200/90 mt-1 font-semibold truncate">
+              {activeVoiceCall.schoolName}
+            </p>
+            {activeVoiceCall.title && activeVoiceCall.title !== SCHOOL_INCOMING_CALL_TITLE_BN && (
+              <p className="text-[11px] text-slate-300 mt-1">{activeVoiceCall.title}</p>
+            )}
+
+            {voiceCallPhase === 'ringing' && (
+              <>
+                <p className="text-xs text-slate-300 mt-3 leading-relaxed">
+                  শুনতে নিচের <strong className="text-emerald-300">রিসিভ করুন</strong> বাটনে চাপ দিন।
+                </p>
+                <div className="flex items-center justify-center gap-10 mt-7">
+                  <div className="flex flex-col items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={dismissVoiceBroadcastCall}
+                      className="w-14 h-14 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center shadow-lg transition-transform active:scale-95 cursor-pointer"
+                      aria-label="Decline school call"
+                    >
+                      <PhoneOff className="w-6 h-6" />
+                    </button>
+                    <span className="text-[11px] text-slate-300 font-semibold">কেটে দিন</span>
+                  </div>
+                  <div className="flex flex-col items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void acceptVoiceBroadcastCall()}
+                      className="w-14 h-14 rounded-full bg-emerald-500 hover:bg-emerald-400 flex items-center justify-center shadow-lg animate-bounce transition-transform active:scale-95 cursor-pointer"
+                      aria-label="Receive school call"
+                    >
+                      <Phone className="w-6 h-6" />
+                    </button>
+                    <span className="text-[11px] text-emerald-300 font-bold">রিসিভ করুন</span>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {voiceCallPhase === 'loading' && (
+              <p className="text-xs text-emerald-300 mt-5 font-semibold animate-pulse">
+                ভয়েস মেসেজ চালু হচ্ছে...
+              </p>
+            )}
+
+            {voiceCallPhase === 'error' && (
+              <div className="mt-4 space-y-3">
+                <p className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/30 rounded-xl p-3">
+                  {voiceCallError || 'ভয়েস মেসেজ লোড করা যায়নি।'}
+                </p>
+                <button
+                  type="button"
+                  onClick={dismissVoiceBroadcastCall}
+                  className="w-full py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-bold cursor-pointer"
+                >
+                  বন্ধ করুন
+                </button>
+              </div>
+            )}
+
+            {voiceCallPhase === 'playing' && voiceAudioUrl && (
+              <div className="mt-4 space-y-3">
+                {activeVoiceCall.message && (
+                  <p className="text-xs text-slate-200 bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-left leading-relaxed">
+                    {activeVoiceCall.message}
+                  </p>
+                )}
+                <div className="rounded-xl bg-white/10 p-2.5">
+                  <audio
+                    ref={voiceAudioElRef}
+                    src={voiceAudioUrl}
+                    controls
+                    autoPlay
+                    className="w-full h-10"
+                  />
+                  {voiceDurationSec > 0 && (
+                    <div className="text-[10px] text-emerald-200/80 mt-1 text-right font-mono">
+                      দৈর্ঘ্য: {formatCallDuration(voiceDurationSec)}
+                    </div>
+                  )}
+                </div>
+                {voiceCallQueue.length > 0 && (
+                  <p className="text-[11px] text-slate-300">
+                    আরও {voiceCallQueue.length}টি স্কুলের ভয়েস কল অপেক্ষমান
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={dismissVoiceBroadcastCall}
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <PhoneOff className="w-4 h-4" />
+                  <span>{voiceCallQueue.length > 0 ? 'পরবর্তী কল শুনুন' : 'বন্ধ করুন'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </CallContext.Provider>
   );
 };

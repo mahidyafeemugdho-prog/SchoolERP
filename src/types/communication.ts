@@ -26,6 +26,17 @@ export interface CommBroadcastRecord {
   updatedAt: string;
 }
 
+export interface CommVoiceBroadcastAudioRecord {
+  id: string;
+  schoolId: string;
+  mimeType: string;
+  audioDataUrl: string;
+  durationSeconds: number;
+  sizeBytes: number;
+  createdByUid: string;
+  createdAt: string;
+}
+
 export type CommThreadType = 'direct' | 'school_admin' | 'master_support';
 
 export interface CommParticipantMeta {

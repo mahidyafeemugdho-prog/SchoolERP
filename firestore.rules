@@ -871,6 +871,7 @@ service cloud.firestore {
 
     match /comm_threads/{threadId} {
       allow get: if isValidId(threadId) && isSignedIn() && (
+        resource == null ||
         isMasterAdmin() ||
         resource.data.ownerUid == request.auth.uid ||
         resource.data.targetUid == request.auth.uid ||
@@ -908,7 +909,16 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         function canReadParentThread() {
-          let t = get(/databases/$(database)/documents/comm_threads/$(threadId)).data;
+          let threadPath = /databases/$(database)/documents/comm_threads/$(threadId);
+          return exists(threadPath) && (
+            isMasterAdmin()
+            || get(threadPath).data.ownerUid == request.auth.uid
+            || get(threadPath).data.targetUid == request.auth.uid
+            || hasSchoolClaim(get(threadPath).data.schoolId)
+          );
+        }
+        function canCreateInParentThread() {
+          let t = getAfter(/databases/$(database)/documents/comm_threads/$(threadId)).data;
           return isMasterAdmin()
             || t.ownerUid == request.auth.uid
             || t.targetUid == request.auth.uid
@@ -921,7 +931,7 @@ service cloud.firestore {
           && isSignedIn()
           && isValidCommMessage(request.resource.data, threadId, messageId)
           && request.resource.data.senderUid == request.auth.uid
-          && canReadParentThread();
+          && canCreateInParentThread();
         allow update, delete: if false;
       }
     }

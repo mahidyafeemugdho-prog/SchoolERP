@@ -10,7 +10,6 @@ import {
   setDoc,
   updateDoc,
   where,
-  writeBatch,
   Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -26,16 +25,22 @@ import {
   CommParticipantMeta,
   CommThreadRecord,
   CommThreadType,
+  CommVoiceBroadcastAudioRecord,
 } from '../types/communication';
 import {
   CommViewerIdentity,
+  MAX_VOICE_AUDIO_BYTES,
   PLATFORM_SCHOOL_ID,
+  SCHOOL_INCOMING_CALL_TITLE_BN,
   buildAttendanceAlertBroadcastId,
   buildCommBroadcastId,
   buildCommCallId,
   buildCommMessageId,
   buildCommStudentKey,
   buildCommThreadId,
+  buildVoiceBroadcastDocId,
+  buildVoiceBroadcastId,
+  extractVoiceIdFromBroadcastId,
   isBroadcastVisibleToViewer,
   isCallForViewer,
   isSchoolAdminRole,
@@ -134,14 +139,16 @@ export function subscribeCommBroadcasts(params: {
     );
   } else {
     if (viewer.schoolId) {
-      const qSchool = query(
-        collection(db, 'comm_broadcasts'),
-        where('schoolId', '==', viewer.schoolId),
-        limit(60)
-      );
-      unsubs.push(
-        onSnapshot(
-          qSchool,
+      let fallbackUnsub: Unsubscribe | null = null;
+      const attachFallback = () => {
+        if (fallbackUnsub) return;
+        const qFallback = query(
+          collection(db, 'comm_broadcasts'),
+          where('schoolId', '==', viewer.schoolId),
+          limit(200)
+        );
+        fallbackUnsub = onSnapshot(
+          qFallback,
           (snap) => {
             schoolRows = snap.docs.map((d) => d.data() as CommBroadcastRecord);
             emitMerged();
@@ -152,8 +159,36 @@ export function subscribeCommBroadcasts(params: {
             } catch {}
             onError?.(err);
           }
-        )
+        );
+      };
+
+      const qSchool = query(
+        collection(db, 'comm_broadcasts'),
+        where('schoolId', '==', viewer.schoolId),
+        orderBy('createdAt', 'desc'),
+        limit(80)
       );
+      const primaryUnsub = onSnapshot(
+        qSchool,
+        (snap) => {
+          schoolRows = snap.docs.map((d) => d.data() as CommBroadcastRecord);
+          emitMerged();
+        },
+        (err: any) => {
+          if (String(err?.code || '').toLowerCase() === 'failed-precondition') {
+            attachFallback();
+            return;
+          }
+          try {
+            handleFirestoreError(err, OperationType.LIST, `comm_broadcasts?schoolId=${viewer.schoolId}`);
+          } catch {}
+          onError?.(err);
+        }
+      );
+      unsubs.push(() => {
+        primaryUnsub();
+        fallbackUnsub?.();
+      });
     }
     const qPlatform = query(
       collection(db, 'comm_broadcasts'),
@@ -297,9 +332,143 @@ export async function createAttendanceAlertBroadcast(params: {
   }
 }
 
-export async function deleteCommBroadcast(broadcastId: string): Promise<void> {
+const voiceAudioCache = new Map<string, CommVoiceBroadcastAudioRecord>();
+
+export async function createCommVoiceBroadcast(params: {
+  schoolId: string;
+  schoolName: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: string;
+  audience: CommBroadcastAudience;
+  targetClasses?: string[];
+  targetRecipientKeys?: string[];
+  title?: string;
+  caption?: string;
+  audioDataUrl: string;
+  mimeType: string;
+  durationSeconds: number;
+  sizeBytes: number;
+  recipientCount: number;
+}): Promise<CommBroadcastRecord> {
+  const safeSchoolId = sanitizeFirestoreId(params.schoolId || '', 128);
+  if (!safeSchoolId || safeSchoolId === PLATFORM_SCHOOL_ID || params.audience === 'all_schools') {
+    throw new Error('ভয়েস ব্রডকাস্ট পাঠানোর জন্য একটি নির্দিষ্ট স্কুল নির্বাচন করুন।');
+  }
+  if (!params.audioDataUrl || !params.audioDataUrl.startsWith('data:audio/')) {
+    throw new Error('সঠিক অডিও রেকর্ডিং পাওয়া যায়নি। অনুগ্রহ করে আবার রেকর্ড করুন।');
+  }
+  if (params.sizeBytes > MAX_VOICE_AUDIO_BYTES) {
+    throw new Error('ভয়েস ফাইলটি অনেক বড় (সর্বোচ্চ ৪৫০ KB / ৬০ সেকেন্ড রেকর্ড করুন)।');
+  }
+
+  const voiceId = buildVoiceBroadcastId();
+  const broadcastId = buildVoiceBroadcastDocId(voiceId);
+  const ts = nowIso();
+
+  const audioRecord: CommVoiceBroadcastAudioRecord = {
+    id: voiceId,
+    schoolId: safeSchoolId,
+    mimeType: clamp(params.mimeType || 'audio/webm', 80) || 'audio/webm',
+    audioDataUrl: params.audioDataUrl,
+    durationSeconds: Math.max(1, Math.min(180, Math.round(params.durationSeconds || 1))),
+    sizeBytes: Math.max(1, Math.round(params.sizeBytes || 1)),
+    createdByUid: clamp(params.senderUid, 128),
+    createdAt: ts,
+  };
+
+  const audioRef = doc(db, 'schools', safeSchoolId, 'voiceBroadcasts', voiceId);
+  const signalRef = doc(db, 'comm_broadcasts', broadcastId);
+
+  const signalRecord: CommBroadcastRecord = {
+    id: broadcastId,
+    schoolId: safeSchoolId,
+    schoolName: clamp(params.schoolName || 'Smart School BD ERP', 200) || 'Smart School BD ERP',
+    senderUid: clamp(params.senderUid, 128),
+    senderName: clamp(params.senderName || 'School', 150) || 'School',
+    senderRole: clamp(params.senderRole || 'admin', 40) || 'admin',
+    audience: params.audience,
+    targetClasses: Array.from(
+      new Set((params.targetClasses || []).map((c) => clamp(c, 64)).filter(Boolean))
+    ).slice(0, 40),
+    targetRecipientKeys: Array.from(
+      new Set((params.targetRecipientKeys || []).map((k) => clamp(k, 128)).filter(Boolean))
+    ).slice(0, 300),
+    title: clamp(params.title || SCHOOL_INCOMING_CALL_TITLE_BN, 200) || SCHOOL_INCOMING_CALL_TITLE_BN,
+    message:
+      clamp(params.caption || '', 1900) ||
+      'স্কুল থেকে আপনাকে একটি ভয়েস কল পাঠানো হয়েছে। রিসিভ করে শুনুন।',
+    channel: 'in_app',
+    recipientCount: Math.max(0, Math.min(100000, Math.round(params.recipientCount || 0))),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  try {
+    await setDoc(audioRef, audioRecord);
+  } catch (err: any) {
+    handleFirestoreError(err, OperationType.CREATE, `schools/${safeSchoolId}/voiceBroadcasts/${voiceId}`);
+    if (String(err?.code || '').toLowerCase() === 'permission-denied') {
+      throw new Error(
+        'ভয়েস অডিও সেভ করার পারমিশন পাওয়া যায়নি। আপনার অ্যাকাউন্টের ইমেইল ভেরিফাইড ও স্কুল সাবস্ক্রিপশন সক্রিয় আছে কি না যাচাই করুন।'
+      );
+    }
+    throw new Error('ভয়েস অডিও আপলোড করা যায়নি। আবার চেষ্টা করুন।');
+  }
+
+  try {
+    await setDoc(signalRef, signalRecord);
+    voiceAudioCache.set(`${safeSchoolId}::${voiceId}`, audioRecord);
+    return signalRecord;
+  } catch (err: any) {
+    // Clean up orphaned audio doc if broadcast signal failed
+    try {
+      await deleteDoc(audioRef);
+    } catch {}
+    handleFirestoreError(err, OperationType.CREATE, `comm_broadcasts/${broadcastId}`);
+    throw new Error('ভয়েস কল নোটিফিকেশন পাঠানো যায়নি। আবার চেষ্টা করুন।');
+  }
+}
+
+export async function fetchCommVoiceAudio(
+  schoolId: string,
+  voiceId: string
+): Promise<CommVoiceBroadcastAudioRecord | null> {
+  const safeSchoolId = sanitizeFirestoreId(schoolId || '', 128);
+  const safeVoiceId = sanitizeFirestoreId(voiceId || '', 128);
+  if (!safeSchoolId || !safeVoiceId) return null;
+
+  const cacheKey = `${safeSchoolId}::${safeVoiceId}`;
+  const cached = voiceAudioCache.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const snap = await getDoc(doc(db, 'schools', safeSchoolId, 'voiceBroadcasts', safeVoiceId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as CommVoiceBroadcastAudioRecord;
+    if (data?.audioDataUrl) {
+      voiceAudioCache.set(cacheKey, data);
+    }
+    return data;
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.GET,
+      `schools/${safeSchoolId}/voiceBroadcasts/${safeVoiceId}`
+    );
+    return null;
+  }
+}
+
+export async function deleteCommBroadcast(broadcastId: string, schoolId?: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'comm_broadcasts', broadcastId));
+    const voiceId = extractVoiceIdFromBroadcastId(broadcastId);
+    if (voiceId && schoolId) {
+      const safeSchoolId = sanitizeFirestoreId(schoolId, 128);
+      voiceAudioCache.delete(`${safeSchoolId}::${voiceId}`);
+      await deleteDoc(doc(db, 'schools', safeSchoolId, 'voiceBroadcasts', voiceId)).catch(() => {});
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `comm_broadcasts/${broadcastId}`);
     throw err;
@@ -390,6 +559,7 @@ export async function ensureAndSendCommMessage(params: {
   studentId?: string;
   staffId?: string;
   text: string;
+  existingThread?: CommThreadRecord | null;
 }): Promise<{ thread: CommThreadRecord; message: CommMessageRecord }> {
   const cleanText = clamp(params.text, 2000);
   if (!cleanText) {
@@ -422,11 +592,26 @@ export async function ensureAndSendCommMessage(params: {
   };
 
   try {
-    const existingSnap = await getDoc(threadRef);
+    // Prefer already-subscribed thread state; fall back to getDoc without failing on non-existent docs
+    let prev: CommThreadRecord | null = params.existingThread ?? null;
+    if (prev === null && params.existingThread === undefined) {
+      try {
+        const existingSnap = await getDoc(threadRef);
+        if (existingSnap.exists()) {
+          prev = existingSnap.data() as CommThreadRecord;
+        }
+      } catch (readErr: any) {
+        const code = String(readErr?.code || '').toLowerCase();
+        // Existing rules may reject getDoc on non-existent docs where resource == null
+        if (code !== 'permission-denied' && code !== 'not-found') {
+          throw readErr;
+        }
+      }
+    }
+
     let nextThread: CommThreadRecord;
 
-    if (existingSnap.exists()) {
-      const prev = existingSnap.data() as CommThreadRecord;
+    if (prev) {
       const mergedMeta: Record<string, CommParticipantMeta> = {
         ...prev.participantMeta,
         [senderMeta.key]: senderMeta,
@@ -506,14 +691,32 @@ export async function ensureAndSendCommMessage(params: {
       createdAt: ts,
     };
 
-    const batch = writeBatch(db);
-    batch.set(threadRef, nextThread);
-    batch.set(messageRef, message);
-    await batch.commit();
+    // Write parent thread FIRST so subcollection create rules calling get(parent) see it immediately
+    const writeThread = async () => {
+      await setDoc(threadRef, nextThread);
+    };
+    try {
+      await writeThread();
+    } catch (writeErr: any) {
+      const code = String(writeErr?.code || '').toLowerCase();
+      if (code === 'permission-denied' && auth.currentUser) {
+        await auth.currentUser.getIdToken(true);
+        await writeThread();
+      } else {
+        throw writeErr;
+      }
+    }
+
+    await setDoc(messageRef, message);
 
     return { thread: nextThread, message };
-  } catch (err) {
+  } catch (err: any) {
     handleFirestoreError(err, OperationType.WRITE, `comm_threads/${threadId}`);
+    if (String(err?.code || '').toLowerCase() === 'permission-denied') {
+      throw new Error(
+        'মেসেজ পাঠানোর পারমিশন পাওয়া যায়নি। অনুগ্রহ করে পেজটি রিলোড অথবা একবার লগআউট করে আবার লগইন করুন।'
+      );
+    }
     throw err;
   }
 }

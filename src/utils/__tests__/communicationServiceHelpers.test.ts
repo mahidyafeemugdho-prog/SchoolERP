@@ -14,10 +14,18 @@ import {
   formatCallDuration,
   getAttendanceAlertDedupKey,
   isBroadcastVisibleToViewer,
+  SCHOOL_INCOMING_CALL_TITLE_BN,
+  VOICE_BROADCAST_PREFIX,
+  buildVoiceBroadcastDocId,
+  buildVoiceBroadcastId,
+  extractVoiceIdFromBroadcastId,
   isCallForViewer,
+  isStaffRole,
   isThreadVisibleToViewer,
   isTodayAttendanceDate,
+  isVoiceBroadcast,
   shouldAutoPlayAttendanceAlert,
+  shouldAutoPlayVoiceBroadcast,
 } from '../communicationServiceHelpers';
 import {
   CommBroadcastRecord,
@@ -288,5 +296,39 @@ describe('communicationServiceHelpers', () => {
     const refDate = new Date('2026-12-20T10:00:00.000Z');
     expect(isTodayAttendanceDate('2026-12-20', refDate)).toBe(true);
     expect(isTodayAttendanceDate('2026-12-18', refDate)).toBe(false);
+    expect(isStaffRole('gatekeeper')).toBe(true);
+    expect(isStaffRole('teacher')).toBe(true);
+    expect(isStaffRole('guardian')).toBe(false);
+    expect(isStaffRole('student')).toBe(false);
+  });
+
+  it('builds voice broadcast IDs, excludes sender from self-ringing, and enforces freshness', () => {
+    const voiceId = buildVoiceBroadcastId();
+    const docId = buildVoiceBroadcastDocId(voiceId);
+    expect(docId.startsWith(VOICE_BROADCAST_PREFIX)).toBe(true);
+    expect(docId.length).toBeLessThanOrEqual(128);
+    expect(docId).toMatch(/^[a-zA-Z0-9_-]{1,128}$/);
+    expect(extractVoiceIdFromBroadcastId(docId)).toBe(voiceId);
+    expect(extractVoiceIdFromBroadcastId('bcast_att_123')).toBeNull();
+    expect(isVoiceBroadcast({ id: docId })).toBe(true);
+    expect(isVoiceBroadcast({ id: 'bcast_123' })).toBe(false);
+    expect(SCHOOL_INCOMING_CALL_TITLE_BN).toContain('স্কুল থেকে আপনাকে কল করা হয়েছে');
+
+    const now = Date.parse('2026-12-20T09:00:00.000Z');
+    const freshVoice = {
+      id: docId,
+      senderUid: 'uid_admin',
+      createdAt: '2026-12-20T08:57:00.000Z',
+    };
+    const oldVoice = {
+      id: docId,
+      senderUid: 'uid_admin',
+      createdAt: '2026-12-20T08:30:00.000Z',
+    };
+
+    expect(shouldAutoPlayVoiceBroadcast(freshVoice, 'uid_guardian', new Set(), now)).toBe(true);
+    expect(shouldAutoPlayVoiceBroadcast(freshVoice, 'uid_admin', new Set(), now)).toBe(false);
+    expect(shouldAutoPlayVoiceBroadcast(freshVoice, 'uid_guardian', new Set([docId]), now)).toBe(false);
+    expect(shouldAutoPlayVoiceBroadcast(oldVoice, 'uid_guardian', new Set(), now)).toBe(false);
   });
 });
