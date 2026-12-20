@@ -19,10 +19,20 @@ import { StorageService } from '../services/storage';
 import { onAuthStateChanged, User, IdTokenResult } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import {
+  safeGetLocalStorage,
   safeSetLocalStorage,
   safeRemoveLocalStorage,
   hydrateLargeStorageKeysFromIndexedDB,
 } from '../utils/storageHelper';
+import {
+  STORAGE_KEY_AUTH_FLAG,
+  STORAGE_KEY_AUTH_ROLE,
+  STORAGE_KEY_AUTH_USER,
+  clearSavedNavigationState,
+  getSavedAuthRole,
+  isSessionRestoreExpectedOnMount,
+  shouldRestoreSessionOnLoad,
+} from '../utils/sessionNavigation';
 import { CloudSyncService, SliceType } from '../services/cloudSync';
 import {
   SaaSApi,
@@ -381,7 +391,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(true);
-  const [activeRole, setActiveRole] = useState<UserRole>('super_admin');
+  const [activeRole, setActiveRole] = useState<UserRole>(() => getSavedAuthRole('super_admin'));
   const [loggedInUser, setLoggedInUser] = useState<UserProfile | null>(null);
   const [saasSession, setSaasSession] = useState<SaaSMeResponse | null>(null);
   const [redirectAuthError, setRedirectAuthError] = useState<string | null>(null);
@@ -584,11 +594,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let isMounted = true;
-    // Ensure every fresh load starts at Hero Login section without wiping cached/unsynced same-school data
-    safeRemoveLocalStorage('school_erp_authenticated');
-    safeRemoveLocalStorage('school_erp_role');
-    safeRemoveLocalStorage('school_erp_user');
-    CloudSyncService.suspendTenantSession();
+    // Keep active session flags intact across browser reloads so logged-in users stay signed in
+    // until they explicitly click Logout.
+    const expectsSessionRestore = isSessionRestoreExpectedOnMount(
+      safeGetLocalStorage(STORAGE_KEY_AUTH_FLAG)
+    );
+    if (!expectsSessionRestore) {
+      CloudSyncService.suspendTenantSession();
+    }
     void hydrateLargeStorageKeysFromIndexedDB().catch(() => {});
 
     testConnection().then((connected) => {
@@ -661,28 +674,61 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
 
-        if (user && !hasExplicitLoginThisLoadRef.current) {
-          // Clear any leftover persisted auth session so Hero Login always comes first on fresh load
+        const storedAuthFlag = safeGetLocalStorage(STORAGE_KEY_AUTH_FLAG);
+        const shouldRestore = shouldRestoreSessionOnLoad({
+          hasFirebaseUser: Boolean(user),
+          authFlag: storedAuthFlag,
+          hasExplicitLoginThisLoad: hasExplicitLoginThisLoadRef.current,
+        });
+
+        if (user && !shouldRestore) {
+          // User explicitly logged out earlier; finish clearing the Firebase session
           setFirebaseUser(null);
           setSaasSession(null);
           setIsAuthenticated(false);
           setLoggedInUser(null);
+          safeRemoveLocalStorage(STORAGE_KEY_AUTH_ROLE);
+          safeRemoveLocalStorage(STORAGE_KEY_AUTH_USER);
+          clearSavedNavigationState();
           CloudSyncService.suspendTenantSession();
           await logoutUser().catch(() => {});
-          setIsAuthInitializing(false);
+          if (isMounted) setIsAuthInitializing(false);
           return;
         }
 
-        setFirebaseUser(user);
         if (user) {
-          await hydrateFromSaasMe(user);
+          setFirebaseUser(user);
+          const me = await hydrateFromSaasMe(user);
+          if (!me || !me.principal || (!me.principal.isMasterAdmin && !me.principal.schoolId)) {
+            const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+            setSaasSession(null);
+            setIsAuthenticated(false);
+            setLoggedInUser(null);
+            CloudSyncService.suspendTenantSession();
+            if (!isOffline) {
+              hasExplicitLoginThisLoadRef.current = false;
+              safeSetLocalStorage(STORAGE_KEY_AUTH_FLAG, 'false');
+              safeRemoveLocalStorage(STORAGE_KEY_AUTH_ROLE);
+              safeRemoveLocalStorage(STORAGE_KEY_AUTH_USER);
+              clearSavedNavigationState();
+              await logoutUser().catch(() => {});
+              setFirebaseUser(null);
+            }
+          }
         } else {
+          setFirebaseUser(null);
           setSaasSession(null);
           setIsAuthenticated(false);
           setLoggedInUser(null);
+          if (storedAuthFlag === 'true') {
+            safeSetLocalStorage(STORAGE_KEY_AUTH_FLAG, 'false');
+          }
+          safeRemoveLocalStorage(STORAGE_KEY_AUTH_ROLE);
+          safeRemoveLocalStorage(STORAGE_KEY_AUTH_USER);
+          clearSavedNavigationState();
           CloudSyncService.suspendTenantSession();
         }
-        setIsAuthInitializing(false);
+        if (isMounted) setIsAuthInitializing(false);
       });
     };
 
@@ -693,7 +739,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (isMounted) {
         setIsAuthInitializing(false);
       }
-    }, 6000);
+    }, 10000);
 
     const handleCloudSynced = () => {
       setSystemAccessControl(StorageService.getSystemAccessControl());
@@ -1001,9 +1047,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setActiveRole('super_admin');
     setLoggedInUser(null);
     setSaasSession(null);
-    safeSetLocalStorage('school_erp_authenticated', 'false');
-    safeRemoveLocalStorage('school_erp_role');
-    safeRemoveLocalStorage('school_erp_user');
+    safeSetLocalStorage(STORAGE_KEY_AUTH_FLAG, 'false');
+    safeRemoveLocalStorage(STORAGE_KEY_AUTH_ROLE);
+    safeRemoveLocalStorage(STORAGE_KEY_AUTH_USER);
+    clearSavedNavigationState();
     if (CloudSyncService.shouldPreserveLocalCacheOnLogout()) {
       CloudSyncService.suspendTenantSession();
     } else {

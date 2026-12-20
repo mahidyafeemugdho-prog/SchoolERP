@@ -9,6 +9,7 @@ import { normalizeSectionCode } from '../../utils/studentSort';
 import { ClassFeeSetupTab } from './ClassFeeSetupTab';
 import { ScheduledFeesTab } from './ScheduledFeesTab';
 import { TransportStudentsTab } from './TransportStudentsTab';
+import { FeeConcessionsTab } from './FeeConcessionsTab';
 import { StudentFeeStatementTab } from './StudentFeeStatementTab';
 import { StaffSalaryPayrollTab } from '../staff/StaffSalaryPayrollTab';
 import { IncomeVouchersSection } from './IncomeVouchersSection';
@@ -46,6 +47,8 @@ import {
   getHiddenStandardFeeColumns,
   getStandardFeeDeadlines,
   isNewAdmissionStudent,
+  resolveOldStudentBillingStartDate,
+  resolveStudentMonthlyTuition,
 } from '../../utils/classFeePresets';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { buildPrincipalSignatureHtml } from '../../utils/signatureHelper';
@@ -54,6 +57,11 @@ import { DigitInput } from '../common/DigitInput';
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import { CommunicationDispatchModal, QuickCommButtons } from '../common/CommunicationDispatchModal';
 import { buildFeeDueMessage, CommunicationRecipient } from '../../utils/communicationHelper';
+import {
+  getSavedFeesSubTab,
+  resolveInitialFeesSubTab,
+  saveActiveFeesSubTab,
+} from '../../utils/sessionNavigation';
 import {
   Wallet,
   Search,
@@ -171,6 +179,7 @@ export type FeesSubTab =
   | 'statement'
   | 'online_approvals'
   | 'class_fees'
+  | 'concessions'
   | 'scheduled_fees'
   | 'transport_fees'
   | 'collection'
@@ -189,7 +198,13 @@ interface FeesViewProps {
 export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) => {
   const { activeRole, currentUser } = useAuth();
   const { t, language, formatTaka, toBnNumber, formatDate, amountInWords } = useLanguage();
-  const [activeTab, setActiveTab] = useState<FeesSubTab>(initialSubTab || 'counter');
+  const [activeTab, setActiveTab] = useState<FeesSubTab>(
+    () => initialSubTab || (resolveInitialFeesSubTab(getSavedFeesSubTab()) as FeesSubTab)
+  );
+
+  useEffect(() => {
+    saveActiveFeesSubTab(activeTab);
+  }, [activeTab]);
 
   const students = StorageService.getStudents();
   const { schoolProfile } = useSchool();
@@ -349,8 +364,10 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   const [selectedMonths, setSelectedMonths] = useState<string[]>([]);
   const [academicYear, setAcademicYear] = useState<string>(() => schoolProfile.currentSession || '2026');
   const [monthlyTuitionRate, setMonthlyTuitionRate] = useState<number>(() => {
-    const s = students[0];
-    return s ? StorageService.getClassFee(s.className).tuitionFee : 1200;
+    const s = students.find((st) => (st.status || 'active') === 'active') || students[0];
+    if (!s) return 1200;
+    const base = StorageService.getClassFee(s.className).tuitionFee;
+    return resolveStudentMonthlyTuition(s, base).effectiveRate;
   });
 
   // Custom Item Inputs
@@ -1121,7 +1138,9 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   useEffect(() => {
     if (selectedStudent) {
       const classFee = StorageService.getClassFee(selectedStudent.className);
-      setMonthlyTuitionRate(classFee.tuitionFee);
+      setMonthlyTuitionRate(
+        resolveStudentMonthlyTuition(selectedStudent, classFee.tuitionFee).effectiveRate
+      );
       if (selectedStudent.session && /^\d{4}$/.test(String(selectedStudent.session).trim())) {
         setAcademicYear(String(selectedStudent.session).trim());
       }
@@ -1140,15 +1159,17 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       setLateFineAmount(0);
       setIsManualPaidAmount(false);
     }
-  }, [selectedStudent?.id, selectedStudent?.className, selectedStudent?.session]);
+  }, [selectedStudent?.id, selectedStudent?.className, selectedStudent?.session, selectedStudent?.feeConcession]);
 
   useEffect(() => {
     if (!selectedStudent) return;
     const matched = classFeeConfigs.find((c) => c.className === selectedStudent.className);
     if (matched) {
-      setMonthlyTuitionRate(matched.tuitionFee);
+      setMonthlyTuitionRate(
+        resolveStudentMonthlyTuition(selectedStudent, matched.tuitionFee).effectiveRate
+      );
     }
-  }, [classFeeConfigs, selectedStudent?.className]);
+  }, [classFeeConfigs, selectedStudent?.className, selectedStudent?.feeConcession]);
 
   // Search filtered students for Counter selection
   const searchedStudents = useMemo(() => {
@@ -1253,6 +1274,10 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       : null;
 
     const isNewAdmission = isNewAdmissionStudent(selectedStudent, academicYear);
+    const studentEffectiveTuition = resolveStudentMonthlyTuition(
+      selectedStudent,
+      targetClassFee.tuitionFee
+    ).effectiveRate;
 
     return buildClassFeePresetItems({
       classFee: targetClassFee,
@@ -1261,6 +1286,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       transport,
       standardDeadlines,
       isNewAdmission,
+      studentTuitionRate: studentEffectiveTuition,
     }).map((item) => ({
       ...item,
       icon: item.sourceType === 'custom' ? Tag : iconById[item.id] || Award,
@@ -2316,6 +2342,20 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       onClick: () => setActiveTab('class_fees'),
     },
     {
+      id: 'concessions',
+      label: language === 'bn' ? 'বৃত্তি ও ছাড়' : 'Scholarships',
+      icon: Award,
+      color: 'amber',
+      badge: (() => {
+        const count = students.filter(
+          (st) => (st.status || 'active') === 'active' && st.feeConcession && st.feeConcession.type !== 'regular'
+        ).length;
+        return count > 0 ? (language === 'bn' ? toBnNumber(count) : count) : undefined;
+      })(),
+      active: activeTab === 'concessions',
+      onClick: () => setActiveTab('concessions'),
+    },
+    {
       id: 'scheduled_fees',
       label: language === 'bn' ? 'ফি শিডিউল' : 'Fee Deadlines',
       icon: Clock,
@@ -2765,15 +2805,24 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                           </div>
                         )}
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-1">
                             <span className="font-bold text-slate-900 truncate">{st.nameEn}</span>
-                            <span className="text-[10px] px-1.5 py-0.2 bg-slate-100 font-bold text-slate-600 rounded">
+                            <span className="text-[10px] px-1.5 py-0.2 bg-slate-100 font-bold text-slate-600 rounded shrink-0">
                               Roll: {st.roll}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-500 flex items-center justify-between mt-0.5">
-                            <span>{st.className} ({st.section})</span>
-                            <span className="font-mono text-[10px] text-blue-600">{st.admissionNo || st.studentId}</span>
+                          <div className="text-[11px] text-slate-500 flex items-center justify-between mt-0.5 gap-1">
+                            <span className="truncate">
+                              {st.className} ({st.section})
+                              {st.feeConcession && st.feeConcession.type !== 'regular' && (
+                                <span className="ml-1 px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                                  {resolveStudentMonthlyTuition(st, StorageService.getClassFee(st.className).tuitionFee).isFree
+                                    ? language === 'bn' ? 'ফ্রি' : 'Free'
+                                    : st.feeConcession.categoryLabel || (st.feeConcession.type === 'half' ? (language === 'bn' ? 'হাফ' : 'Half') : (language === 'bn' ? 'বিশেষ' : 'Special'))}
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-mono text-[10px] text-blue-600 shrink-0">{st.admissionNo || st.studentId}</span>
                           </div>
                         </div>
                         {isSelected && <Check className="w-4 h-4 text-blue-600 shrink-0" />}
@@ -2867,6 +2916,28 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                               ? 'পুরাতন শিক্ষার্থী'
                               : 'Old Student'}
                           </span>
+                          {(() => {
+                            const baseTuition = StorageService.getClassFee(selectedStudent.className).tuitionFee;
+                            const resolved = resolveStudentMonthlyTuition(selectedStudent, baseTuition);
+                            if (!resolved.isModified && resolved.type === 'regular') return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('concessions')}
+                                className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors ${
+                                  resolved.isFree
+                                    ? 'bg-emerald-500/30 text-emerald-200 border-emerald-400/50 hover:bg-emerald-500/40'
+                                    : 'bg-amber-400/25 text-amber-200 border-amber-400/50 hover:bg-amber-400/35'
+                                }`}
+                                title={language === 'bn' ? 'বৃত্তি ও ছাড় সেটআপে পরিবর্তন করুন' : 'Edit in Scholarships tab'}
+                              >
+                                <Award className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {language === 'bn' ? resolved.labelBn : resolved.labelEn}
+                                </span>
+                              </button>
+                            );
+                          })()}
                         </div>
 
                         {/* Transport User Badge */}
@@ -3047,7 +3118,31 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                           </div>
                         </div>
                       </div>
-                    ) : null}
+                    ) : (() => {
+                      const oldBillingStart = resolveOldStudentBillingStartDate(selectedStudent);
+                      const todayIso = new Date().toISOString().split('T')[0];
+                      if (oldBillingStart && todayIso < oldBillingStart) {
+                        const startYm = oldBillingStart.slice(0, 7);
+                        return (
+                          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs flex items-center space-x-2.5 text-emerald-900 animate-in fade-in">
+                            <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+                            <div>
+                              <div className="font-bold">
+                                {language === 'bn'
+                                  ? 'পুরাতন শিক্ষার্থী — পূর্বের কোনো বকেয়া নেই'
+                                  : 'Old Student — No Backdated Dues'}
+                              </div>
+                              <div className="text-[11px] text-emerald-700">
+                                {language === 'bn'
+                                  ? `নতুন বকেয়া হিসাব শুরু হবে ${toBnNumber(startYm)} মাস থেকে। অগ্রিম ফি নিতে চাইলে ডান পাশ থেকে যোগ করুন।`
+                                  : `Regular dues will start from ${startYm}. Use the panel on the right for advance payment.`}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
                   </>
                 )}
               </div>
@@ -4223,8 +4318,27 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
             if (selectedStudent) {
               const currentClassConfig = newConfigs.find((c) => c.className === selectedStudent.className);
               if (currentClassConfig) {
-                setMonthlyTuitionRate(currentClassConfig.tuitionFee);
+                setMonthlyTuitionRate(
+                  resolveStudentMonthlyTuition(selectedStudent, currentClassConfig.tuitionFee).effectiveRate
+                );
               }
+            }
+          }}
+        />
+      )}
+
+      {/* TAB: SCHOLARSHIPS, STIPENDS, HALF-FREE, FULL-FREE & CUSTOM TUITION */}
+      {activeTab === 'concessions' && (
+        <FeeConcessionsTab
+          students={students}
+          classFeeConfigs={classFeeConfigs}
+          canEdit={canManage}
+          onStudentUpdated={(updated) => {
+            setSyncTick((n) => n + 1);
+            if (selectedStudent?.id === updated.id) {
+              setSelectedStudent(updated);
+              const base = StorageService.getClassFee(updated.className).tuitionFee;
+              setMonthlyTuitionRate(resolveStudentMonthlyTuition(updated, base).effectiveRate);
             }
           }}
         />

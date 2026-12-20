@@ -58,20 +58,41 @@ import {
 } from 'lucide-react';
 import { OnlinePaymentRequest } from './types';
 import { resolveSchoolDisplayName } from './utils/schoolNameResolver';
+import { safeGetLocalStorage } from './utils/storageHelper';
+import {
+  STORAGE_KEY_AUTH_FLAG,
+  getDefaultTabForRole,
+  getSavedActiveAppTab,
+  getSavedFeesSubTab,
+  isSessionRestoreExpectedOnMount,
+  resolveInitialActiveTab,
+  resolveInitialFeesSubTab,
+  saveActiveAppTab,
+  saveActiveFeesSubTab,
+} from './utils/sessionNavigation';
 
 function AppContent() {
-  const { isAuthenticated, activeRole, currentUser, saasSession, logout, firebaseUser } = useAuth();
+  const {
+    isAuthenticated,
+    isAuthInitializing,
+    activeRole,
+    currentUser,
+    saasSession,
+    logout,
+    firebaseUser,
+    loginSessionNonce,
+  } = useAuth();
   const { schoolProfile } = useSchool();
-  const [activeTab, setActiveTab] = useState<string>(() => {
-    if (activeRole === 'master_admin') return 'master_portal';
-    if (activeRole === 'gatekeeper') return 'qr_attendance';
-    return 'dashboard';
-  });
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    resolveInitialActiveTab(activeRole, getSavedActiveAppTab())
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dashboardInitialSubTab, setDashboardInitialSubTab] =
     useState<TeacherDashboardSubTab>('overview');
   const [dashboardJumpNonce, setDashboardJumpNonce] = useState<number>(0);
-  const [feesInitialSubTab, setFeesInitialSubTab] = useState<FeesSubTab>('counter');
+  const [feesInitialSubTab, setFeesInitialSubTab] = useState<FeesSubTab>(
+    () => resolveInitialFeesSubTab(getSavedFeesSubTab()) as FeesSubTab
+  );
   const [feesJumpNonce, setFeesJumpNonce] = useState<number>(0);
   const [attendanceInitialSubTab, setAttendanceInitialSubTab] = useState<AttendanceSubTab>('daily');
   const [attendanceJumpNonce, setAttendanceJumpNonce] = useState<number>(0);
@@ -126,6 +147,28 @@ function AppContent() {
       window.removeEventListener('storage', syncMode);
     };
   }, []);
+
+  // Reset to default home tab on explicit fresh login or role switch (not on browser reload)
+  const prevLoginNonceRef = React.useRef<number>(loginSessionNonce);
+  useEffect(() => {
+    if (prevLoginNonceRef.current === loginSessionNonce) return;
+    prevLoginNonceRef.current = loginSessionNonce;
+    if (loginSessionNonce > 0) {
+      const nextDefault = getDefaultTabForRole(activeRole);
+      setActiveTab(nextDefault);
+      saveActiveAppTab(nextDefault);
+      setDashboardInitialSubTab('overview');
+      setFeesInitialSubTab('counter');
+      saveActiveFeesSubTab('counter');
+    }
+  }, [loginSessionNonce, activeRole]);
+
+  // Persist active top-level tab while authenticated so page reloads return to the exact same view
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (activeRole === 'gatekeeper' || currentUser?.permissions?.onlyQrAttendanceKiosk) return;
+    saveActiveAppTab(activeTab);
+  }, [isAuthenticated, activeRole, currentUser, activeTab]);
 
   // Sync initial tab when role changes (without blocking Master Admin from navigating sidebar tabs)
   const prevRoleRef = React.useRef<string>(activeRole);
@@ -214,12 +257,15 @@ function AppContent() {
     if (baseTab === 'fees') {
       if (subTab === 'online_approvals') {
         setFeesInitialSubTab('online_approvals');
+        saveActiveFeesSubTab('online_approvals');
         setFeesJumpNonce((n) => n + 1);
         setOnlinePaymentToast(null);
       } else {
         setFeesInitialSubTab('counter');
+        saveActiveFeesSubTab('counter');
       }
       setActiveTab('fees');
+      saveActiveAppTab('fees');
       setSidebarOpen(false);
       return;
     }
@@ -268,7 +314,23 @@ function AppContent() {
     setSidebarOpen(false);
   };
 
-  // Always load directly into Hero Section / Login View before allowing workspace access
+  // Prevent Hero Login flash while silently restoring an active logged-in session on reload
+  if (
+    !isAuthenticated &&
+    isAuthInitializing &&
+    isSessionRestoreExpectedOnMount(safeGetLocalStorage(STORAGE_KEY_AUTH_FLAG))
+  ) {
+    return (
+      <div className="min-h-screen bg-[#F1F5F9] flex flex-col items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3 text-slate-700">
+          <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
+          <p className="text-sm font-semibold">সেশন লোড হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show Hero Section / Login View only when user is not logged in
   if (!isAuthenticated) {
     return <HeroLoginView />;
   }

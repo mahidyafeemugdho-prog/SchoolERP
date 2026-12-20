@@ -124,6 +124,8 @@ import {
   getCustomFeeColumns,
   getHiddenStandardFeeColumns,
   getStandardFeeDeadlines,
+  resolveOldStudentBillingStartDate,
+  resolveStudentMonthlyTuition,
 } from '../utils/classFeePresets';
 
 const STORAGE_KEYS = {
@@ -1895,6 +1897,15 @@ export const StorageService = {
       return dues;
     }
 
+    // Old/existing students added via form do not accrue backdated dues before their billing start month
+    const oldStudentBillingStartDate = resolveOldStudentBillingStartDate(student);
+    const oldStudentBillingStartMonth = oldStudentBillingStartDate
+      ? oldStudentBillingStartDate.slice(0, 7)
+      : '';
+    if (oldStudentBillingStartDate && todayStr < oldStudentBillingStartDate) {
+      return dues;
+    }
+
     // 2. Scheduled Fees (e.g. 1st Model Test Exam Fee: March 25, Sports Fee, Study Tour, Session Charge)
     const scheduledFees = isBeforeSessionBillingStart
       ? []
@@ -1903,6 +1914,7 @@ export const StorageService = {
       const sfSession = String(sf.session || '').trim();
       const stSession = String(student.session || '').trim();
       if (sfSession && stSession && sfSession !== stSession) return;
+      if (oldStudentBillingStartDate && sf.dueDate && sf.dueDate < oldStudentBillingStartDate) return;
 
       const applies = sf.applicableClasses === 'all' || sf.applicableClasses.includes(student.className);
       if (!applies) return;
@@ -2046,6 +2058,8 @@ export const StorageService = {
 
     MONTHS.forEach((mObj, idx) => {
       if (isBeforeSessionBillingStart) return;
+      const monthKey = `${currentYear}-${mObj.key}`;
+      if (oldStudentBillingStartMonth && monthKey < oldStudentBillingStartMonth) return;
       const monthNum = idx + 1;
       const monthDueDate = `${currentYear}-${mObj.key}-10`;
 
@@ -2120,14 +2134,16 @@ export const StorageService = {
           isTuitionText(d.headName)
       );
 
-      if (!hasPaidTuition && !alreadyInDueTuition && classFee && classFee.tuitionFee > 0) {
+      const resolvedTuition = resolveStudentMonthlyTuition(student, classFee?.tuitionFee ?? 0);
+      if (!hasPaidTuition && !alreadyInDueTuition && resolvedTuition.effectiveRate > 0) {
+        const concessionTag = resolvedTuition.isModified ? ` [${resolvedTuition.labelBn}]` : '';
         dues.push({
           id: `due_tuit_${currentYear}_${mObj.key}_${student.id}`,
-          headName: `মাসিক টিউশন ফি (Tuition Fee - ${mObj.nameBn} ${currentYear})`,
+          headName: `মাসিক টিউশন ফি (Tuition Fee - ${mObj.nameBn} ${currentYear})${concessionTag}`,
           month: `${mObj.nameEn} ${currentYear}`,
           dueDate: monthDueDate,
           isOverdue: todayStr > monthDueDate,
-          amount: classFee.tuitionFee,
+          amount: resolvedTuition.effectiveRate,
         });
       }
 
@@ -2213,6 +2229,7 @@ export const StorageService = {
         classFee,
         todayStr,
         isBeforeSessionBillingStart,
+        billingStartDate: oldStudentBillingStartDate,
         studentSessionNum,
         invoices,
         payments: studentPayments,

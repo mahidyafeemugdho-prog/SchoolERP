@@ -73,8 +73,11 @@ import { StorageService } from '../../services/storage';
 import {
   buildClassFeePresetItems,
   CUSTOM_FEE_COLUMNS_KEY,
+  getFirstDayOfNextMonth,
   HIDDEN_FEE_COLUMNS_KEY,
   isNewAdmissionStudent,
+  resolveOldStudentBillingStartDate,
+  resolveStudentMonthlyTuition,
   STANDARD_FEE_DEADLINES_KEY,
 } from '../classFeePresets';
 
@@ -825,6 +828,224 @@ describe('Class-wise Fee Presets & Last Date Due List Integration', () => {
     expect(afterPayDues.some((d) => d.id.includes('examFee3rdModelTest'))).toBe(false);
     // January tuition still intact in Due List
     expect(afterPayDues.some((d) => d.month === 'January 2026')).toBe(true);
+  });
+});
+
+describe('Old Student Billing Start Date — No Backdated Dues When Added via Form', () => {
+  beforeEach(() => {
+    setupClassFeeAndCleanState(1200);
+  });
+
+  it('produces zero backdated dues for an old student added in Dec 2026 and starts billing in Jan 2027', () => {
+    const addedDec2026Ms = Date.UTC(2026, 11, 20, 10, 0, 0); // 2026-12-20
+    const oldStudentAddedViaForm: Student = {
+      ...createTestStudent(),
+      id: `std_${addedDec2026Ms}`,
+      studentId: '20260099',
+      session: '2026',
+      admissionDate: '2026-01-10',
+      admissionType: 'old',
+      status: 'active',
+    };
+
+    expect(getFirstDayOfNextMonth('2026-12-20')).toBe('2027-01-01');
+    expect(resolveOldStudentBillingStartDate(oldStudentAddedViaForm)).toBe('2027-01-01');
+
+    // Configure past scheduled fee, transport, standard deadline & custom fee in 2026
+    globalThis.localStorage.setItem(
+      'school_erp_scheduled_fees',
+      JSON.stringify([
+        {
+          id: 'sf_2026_past',
+          titleEn: 'Annual Picnic 2026',
+          titleBn: 'বার্ষিক পিকনিক ২০২৬',
+          category: 'Picnic',
+          amount: 500,
+          applicableClasses: 'all',
+          dueDate: '2026-06-15',
+          session: '2026',
+          month: 'June 2026',
+          isCompulsory: true,
+          status: 'active',
+        },
+        {
+          id: 'sf_2027_future',
+          titleEn: 'Annual Sports 2027',
+          titleBn: 'বার্ষিক ক্রীড়া ২০২৭',
+          category: 'Sports',
+          amount: 300,
+          applicableClasses: 'all',
+          dueDate: '2027-02-01',
+          session: '2026',
+          month: 'February 2027',
+          isCompulsory: true,
+          status: 'active',
+        },
+      ])
+    );
+    globalThis.localStorage.setItem(
+      'school_erp_student_transports',
+      JSON.stringify([
+        {
+          id: 'tr_old_1',
+          studentId: oldStudentAddedViaForm.id,
+          studentName: oldStudentAddedViaForm.nameEn,
+          studentNameBn: oldStudentAddedViaForm.nameBn,
+          className: oldStudentAddedViaForm.className,
+          section: oldStudentAddedViaForm.section,
+          roll: oldStudentAddedViaForm.roll,
+          guardianPhone: oldStudentAddedViaForm.guardianPhone,
+          routeId: 'route_1',
+          routeName: 'Route A',
+          monthlyFare: 500,
+          startDate: '2026-01-01',
+          status: 'active',
+        },
+      ])
+    );
+    globalThis.localStorage.setItem(
+      STANDARD_FEE_DEADLINES_KEY,
+      JSON.stringify({
+        examFee1stModelTest: { dueDate: '2026-03-20', lateFee: 50 },
+      })
+    );
+    globalThis.localStorage.setItem(
+      CUSTOM_FEE_COLUMNS_KEY,
+      JSON.stringify([
+        {
+          id: 'fee_id_card_2026',
+          nameEn: 'ID Card Fee',
+          nameBn: 'আইডি কার্ড ফি',
+          defaultAmount: 150,
+          dueDate: '2026-02-10',
+        },
+      ])
+    );
+
+    // On 2026-12-20 (same month added): ZERO backdated or premature future dues
+    expect(StorageService.getStudentDueFees(oldStudentAddedViaForm, '2026-12-20')).toEqual([]);
+
+    // On 2027-01-05 (billing month started, before 10th): no Jan tuition/transport and no 2026 fees
+    const jan5Dues = StorageService.getStudentDueFees(oldStudentAddedViaForm, '2027-01-05');
+    expect(jan5Dues.some((d) => d.month === 'January 2027')).toBe(false);
+    expect(jan5Dues.some((d) => d.headName.includes('Annual Picnic 2026'))).toBe(false);
+    expect(jan5Dues.some((d) => d.id.includes('examFee1stModelTest'))).toBe(false);
+    expect(jan5Dues.some((d) => d.id.includes('fee_id_card_2026'))).toBe(false);
+
+    // On 2027-01-15 (next month past 10th): ONLY Jan 2027 tuition + transport (+ future 2027 scheduled fee); NO 2026 fees
+    const jan2027Dues = StorageService.getStudentDueFees(oldStudentAddedViaForm, '2027-01-15');
+    expect(jan2027Dues.some((d) => d.month === 'January 2027' && d.headName.includes('Tuition'))).toBe(true);
+    expect(jan2027Dues.some((d) => d.month === 'January 2027' && d.headName.includes('Transport'))).toBe(true);
+    expect(jan2027Dues.some((d) => d.headName.includes('Annual Picnic 2026'))).toBe(false);
+    expect(jan2027Dues.some((d) => d.id.includes('examFee1stModelTest'))).toBe(false);
+    expect(jan2027Dues.some((d) => d.id.includes('fee_id_card_2026'))).toBe(false);
+  });
+
+  it('respects explicit billingStartDate set to the current month (skips prior months, bills only current month onward)', () => {
+    const oldStudentCurrentMonth: Student = {
+      ...createTestStudent(),
+      id: `std_${Date.UTC(2026, 11, 20)}`,
+      session: '2026',
+      admissionDate: '2025-01-10',
+      admissionType: 'old',
+      billingStartDate: '2026-12-01',
+      status: 'active',
+    };
+
+    const decDues = StorageService.getStudentDueFees(oldStudentCurrentMonth, '2026-12-20');
+    expect(decDues).toHaveLength(1);
+    expect(decDues[0].month).toBe('December 2026');
+  });
+
+  it('keeps normal current-year dues for promoted students created in an earlier year', () => {
+    const promotedFrom2025: Student = {
+      ...createTestStudent(),
+      id: `std_${Date.UTC(2025, 2, 10)}`, // Created March 2025
+      session: '2026',
+      admissionDate: '2025-03-10',
+      admissionType: 'old',
+      status: 'active',
+    };
+
+    expect(resolveOldStudentBillingStartDate(promotedFrom2025)).toBe('2025-04-01');
+    const feb2026Dues = StorageService.getStudentDueFees(promotedFrom2025, '2026-02-15');
+    expect(feb2026Dues.some((d) => d.month === 'January 2026')).toBe(true);
+    expect(feb2026Dues.some((d) => d.month === 'February 2026')).toBe(true);
+  });
+});
+
+describe('Student Fee Concessions — Scholarships, Half-Free, Full-Free & Custom Monthly Tuition', () => {
+  beforeEach(() => {
+    setupClassFeeAndCleanState(1000);
+  });
+
+  it('calculates regular, free, half, percentage, fixed_discount, and fixed_amount (lower & higher) correctly', () => {
+    const base = createTestStudent();
+
+    expect(resolveStudentMonthlyTuition(base, 1000).effectiveRate).toBe(1000);
+
+    const freeStudent: Student = {
+      ...base,
+      feeConcession: { type: 'free', categoryLabel: 'সম্পূর্ণ ফ্রি' },
+    };
+    const freeRes = resolveStudentMonthlyTuition(freeStudent, 1000);
+    expect(freeRes.effectiveRate).toBe(0);
+    expect(freeRes.isFree).toBe(true);
+    expect(freeRes.discountAmount).toBe(1000);
+    expect(StorageService.getStudentDueFees(freeStudent, '2026-03-15')).toEqual([]);
+
+    const halfStudent: Student = {
+      ...base,
+      feeConcession: { type: 'half', categoryLabel: 'হাফ ফ্রি' },
+    };
+    expect(resolveStudentMonthlyTuition(halfStudent, 1000).effectiveRate).toBe(500);
+    const halfDues = StorageService.getStudentDueFees(halfStudent, '2026-01-15');
+    expect(halfDues).toHaveLength(1);
+    expect(halfDues[0].amount).toBe(500);
+
+    const stipendStudent: Student = {
+      ...base,
+      feeConcession: { type: 'percentage', value: 30, categoryLabel: 'উপবৃত্তি' },
+    };
+    expect(resolveStudentMonthlyTuition(stipendStudent, 1000).effectiveRate).toBe(700);
+    const stipendDues = StorageService.getStudentDueFees(stipendStudent, '2026-01-15');
+    expect(stipendDues[0].amount).toBe(700);
+    expect(stipendDues[0].headName).toContain('উপবৃত্তি');
+
+    const fixedDiscStudent: Student = {
+      ...base,
+      feeConcession: { type: 'fixed_discount', value: 250, categoryLabel: 'ভাই-বোন ছাড়' },
+    };
+    expect(resolveStudentMonthlyTuition(fixedDiscStudent, 1000).effectiveRate).toBe(750);
+
+    const customLowerStudent: Student = {
+      ...base,
+      feeConcession: { type: 'fixed_amount', value: 400, categoryLabel: 'বিশেষ ছাড়' },
+    };
+    expect(resolveStudentMonthlyTuition(customLowerStudent, 1000).effectiveRate).toBe(400);
+
+    const customHigherStudent: Student = {
+      ...base,
+      feeConcession: { type: 'fixed_amount', value: 1500, categoryLabel: 'বিশেষ কোচিংসহ' },
+    };
+    const higherRes = resolveStudentMonthlyTuition(customHigherStudent, 1000);
+    expect(higherRes.effectiveRate).toBe(1500);
+    expect(higherRes.extraAmount).toBe(500);
+    expect(StorageService.getStudentDueFees(customHigherStudent, '2026-01-15')[0].amount).toBe(1500);
+
+    // Preset items reflect the student's effective tuition rate
+    const classFee: ClassFeeConfig = {
+      className: 'Class 10',
+      classNameBn: 'দশম শ্রেণি',
+      tuitionFee: 1000,
+      sessionFee: 2000,
+      admissionFee: 1500,
+    };
+    const presets = buildClassFeePresetItems({
+      classFee,
+      studentTuitionRate: resolveStudentMonthlyTuition(halfStudent, 1000).effectiveRate,
+    });
+    expect(presets.find((p) => p.id === 'tuition')?.defaultAmount).toBe(500);
   });
 });
 

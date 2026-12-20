@@ -43,7 +43,11 @@ import { LiveCameraModal } from '../common/LiveCameraModal';
 import { buildPrincipalSignatureHtml } from '../../utils/signatureHelper';
 import { escapeHtml, sanitizeSafeMediaUrl } from '../../utils/htmlSanitizer';
 import { printStudentAdmissionForm } from '../../utils/admissionPrintHelper';
-import { isNewAdmissionStudent } from '../../utils/classFeePresets';
+import {
+  getFirstDayOfNextMonth,
+  isNewAdmissionStudent,
+  resolveOldStudentBillingStartDate,
+} from '../../utils/classFeePresets';
 import {
   normalizeStudentAddressesForSave,
   resolveStudentPermanentAddress,
@@ -951,6 +955,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       permanentAddress: '',
       status: 'active',
       admissionType: 'old',
+      billingStartDate: getFirstDayOfNextMonth(new Date().toISOString().split('T')[0]),
     });
     setSameAsPresentAddress(true);
     printAdmissionAfterSaveRef.current = false;
@@ -998,6 +1003,14 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
       sameAsPresent: sameAsPresentAddress,
     });
 
+    const todayIso = new Date().toISOString().split('T')[0];
+    const resolvedBillingStartDate =
+      studentEntryMode === 'old'
+        ? (formData.billingStartDate || '').trim() ||
+          resolveOldStudentBillingStartDate(formData as Student) ||
+          getFirstDayOfNextMonth(todayIso)
+        : undefined;
+
     if (formData.id) {
       // Update
       const updated: Student = sanitizeStudentGroupForClass(
@@ -1010,6 +1023,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
           status: targetStatus,
           admissionType: studentEntryMode,
           admissionDate: resolvedAdmissionDate,
+          billingStartDate: resolvedBillingStartDate,
         },
         academicClasses
       );
@@ -1046,6 +1060,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
           status: targetStatus,
           admissionType: studentEntryMode,
           admissionDate: resolvedAdmissionDate,
+          billingStartDate: resolvedBillingStartDate,
         },
         academicClasses
       );
@@ -2210,6 +2225,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                                     permanentAddress: resolvedPermanent || resolvedPresent,
                                     admissionType: resolvedMode,
                                     admissionDate: s.admissionDate || new Date().toISOString().split('T')[0],
+                                    billingStartDate:
+                                      resolvedMode === 'old'
+                                        ? s.billingStartDate || resolveOldStudentBillingStartDate(s) || undefined
+                                        : undefined,
                                   },
                                   academicClasses
                                 )
@@ -2308,7 +2327,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     type="button"
                     onClick={() => {
                       setStudentEntryMode('new');
-                      setFormData((prev) => ({ ...prev, admissionType: 'new' }));
+                      setFormData((prev) => ({
+                        ...prev,
+                        admissionType: 'new',
+                        billingStartDate: undefined,
+                      }));
                     }}
                     className={`px-3 py-2 rounded-lg border text-left transition-all ${
                       studentEntryMode === 'new'
@@ -2327,7 +2350,12 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                     type="button"
                     onClick={() => {
                       setStudentEntryMode('old');
-                      setFormData((prev) => ({ ...prev, admissionType: 'old' }));
+                      const nextMonthStart = getFirstDayOfNextMonth(new Date().toISOString().split('T')[0]);
+                      setFormData((prev) => ({
+                        ...prev,
+                        admissionType: 'old',
+                        billingStartDate: prev.billingStartDate || nextMonthStart,
+                      }));
                     }}
                     className={`px-3 py-2 rounded-lg border text-left transition-all ${
                       studentEntryMode === 'old'
@@ -2426,6 +2454,66 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                       </div>
                     </button>
                   </div>
+
+                  {studentEntryMode === 'old' && (formData.status || 'active') === 'active' && (() => {
+                    const todayIso = new Date().toISOString().split('T')[0];
+                    const thisMonthStart = `${todayIso.slice(0, 7)}-01`;
+                    const nextMonthStart = getFirstDayOfNextMonth(todayIso);
+                    const currentVal = (formData.billingStartDate || nextMonthStart).slice(0, 7);
+                    return (
+                      <div className="mt-2 pt-2.5 border-t border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <label className="block font-bold text-amber-950 text-[11px]">
+                            {language === 'bn'
+                              ? 'বকেয়া (Due) হিসাব শুরুর মাস'
+                              : 'Billing Start Month (No Backdated Dues)'}
+                          </label>
+                          <p className="text-[10px] text-amber-800/90">
+                            {language === 'bn'
+                              ? 'এই মাসের আগের কোনো বেতন বা ফি বকেয়া হিসেবে দেখাবে না।'
+                              : 'No dues will accrue before this month.'}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, billingStartDate: thisMonthStart })}
+                            className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors ${
+                              `${currentVal}-01` === thisMonthStart
+                                ? 'bg-amber-600 text-white border-amber-700'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            {language === 'bn' ? 'এই মাস থেকে' : 'This Month'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, billingStartDate: nextMonthStart })}
+                            className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors ${
+                              `${currentVal}-01` === nextMonthStart
+                                ? 'bg-emerald-600 text-white border-emerald-700'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            {language === 'bn' ? 'পরের মাস থেকে' : 'Next Month'}
+                          </button>
+                          <input
+                            type="month"
+                            aria-label={language === 'bn' ? 'বকেয়া হিসাব শুরুর মাস' : 'Billing Start Month'}
+                            value={currentVal}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setFormData({
+                                ...formData,
+                                billingStartDate: val ? `${val}-01` : nextMonthStart,
+                              });
+                            }}
+                            className="px-2 py-1 text-[11px] font-semibold bg-white border border-amber-300 rounded-md focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

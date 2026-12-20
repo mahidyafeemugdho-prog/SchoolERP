@@ -1,4 +1,4 @@
-import { ClassFeeConfig, FeeInvoice, FeeItem, FeePayment, OnlinePaymentRequest, Student, StudentTransport } from '../types';
+import { ClassFeeConfig, FeeInvoice, FeeItem, FeePayment, OnlinePaymentRequest, Student, StudentFeeConcession, StudentTransport } from '../types';
 import { safeGetLocalStorage, safeSetLocalStorage } from './storageHelper';
 import { matchesFeeHeadTitle } from './feeDuplicateCheck';
 
@@ -290,6 +290,164 @@ export function isNewAdmissionStudent(
   return true;
 }
 
+/**
+ * Returns the first day (YYYY-MM-01) of the month immediately following the given YYYY-MM-DD date string.
+ * Uses pure numeric parsing to avoid local timezone drift.
+ */
+export function getFirstDayOfNextMonth(dateStr: string): string {
+  const match = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})/);
+  if (!match) return '';
+  let year = parseInt(match[1], 10);
+  let month = parseInt(match[2], 10);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return '';
+  month += 1;
+  if (month > 12) {
+    month = 1;
+    year += 1;
+  }
+  return `${year}-${String(month).padStart(2, '0')}-01`;
+}
+
+/**
+ * Resolves the billing start date (YYYY-MM-DD) for an Old Student (`admissionType === 'old'`)
+ * so that adding an existing student via the form does not generate backdated dues.
+ *
+ * Precedence:
+ * 1. Explicit `student.billingStartDate` (YYYY-MM-DD or YYYY-MM -> normalized to YYYY-MM-01).
+ * 2. Creation timestamp embedded in form-created student IDs (`std_<13-digit-ms>`) -> 1st of next month.
+ * 3. Returns null when not applicable (e.g. new admissions or legacy fixtures without timestamp).
+ */
+export function resolveOldStudentBillingStartDate(
+  student: Student | null | undefined
+): string | null {
+  if (!student || student.admissionType !== 'old') return null;
+
+  const explicit = String(student.billingStartDate || '').trim();
+  if (explicit) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(explicit)) return explicit;
+    if (/^\d{4}-\d{2}$/.test(explicit)) return `${explicit}-01`;
+  }
+
+  const idMatch = String(student.id || '').trim().match(/^std_(\d{13})$/);
+  if (idMatch) {
+    const ms = Number(idMatch[1]);
+    if (Number.isFinite(ms)) {
+      const dt = new Date(ms);
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth() + 1;
+      if (y >= 2020 && y <= 2100) {
+        return getFirstDayOfNextMonth(`${y}-${String(m).padStart(2, '0')}-01`) || null;
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface ResolvedStudentTuition {
+  baseRate: number;
+  effectiveRate: number;
+  discountAmount: number;
+  extraAmount: number;
+  isModified: boolean;
+  isFree: boolean;
+  type: NonNullable<StudentFeeConcession['type']>;
+  categoryLabel: string;
+  labelBn: string;
+  labelEn: string;
+  badgeTone: 'slate' | 'emerald' | 'amber' | 'sky' | 'purple' | 'indigo';
+}
+
+/**
+ * Computes the effective monthly tuition rate for a student accounting for
+ * scholarships, stipends, half-free, full-free, fixed discounts, or custom monthly rates.
+ */
+export function resolveStudentMonthlyTuition(
+  student: Student | null | undefined,
+  baseClassTuition: number
+): ResolvedStudentTuition {
+  const baseRate = Math.max(0, Math.round(Number(baseClassTuition) || 0));
+  const c = student?.feeConcession;
+
+  if (!c || !c.type || c.type === 'regular') {
+    return {
+      baseRate,
+      effectiveRate: baseRate,
+      discountAmount: 0,
+      extraAmount: 0,
+      isModified: false,
+      isFree: baseRate === 0,
+      type: 'regular',
+      categoryLabel: '',
+      labelBn: 'সাধারণ বেতন',
+      labelEn: 'Regular',
+      badgeTone: 'slate',
+    };
+  }
+
+  const label = (c.categoryLabel || '').trim();
+  const rawVal = Number(c.value);
+  const val = Number.isFinite(rawVal) ? Math.max(0, rawVal) : 0;
+
+  let effectiveRate = baseRate;
+  let defaultBn = 'সাধারণ বেতন';
+  let defaultEn = 'Regular';
+  let badgeTone: ResolvedStudentTuition['badgeTone'] = 'slate';
+
+  switch (c.type) {
+    case 'free':
+      effectiveRate = 0;
+      defaultBn = 'সম্পূর্ণ ফ্রি';
+      defaultEn = 'Full Free';
+      badgeTone = 'emerald';
+      break;
+    case 'half':
+      effectiveRate = Math.round(baseRate / 2);
+      defaultBn = 'হাফ বেতন (৫০%)';
+      defaultEn = 'Half Fee (50%)';
+      badgeTone = 'amber';
+      break;
+    case 'percentage': {
+      const pct = Math.min(100, val);
+      effectiveRate = Math.max(0, Math.round(baseRate * (1 - pct / 100)));
+      defaultBn = `${pct}% ছাড়`;
+      defaultEn = `${pct}% Off`;
+      badgeTone = pct >= 100 ? 'emerald' : 'sky';
+      break;
+    }
+    case 'fixed_discount':
+      effectiveRate = Math.max(0, Math.round(baseRate - val));
+      defaultBn = `৳${Math.round(val)} ছাড়`;
+      defaultEn = `৳${Math.round(val)} Off`;
+      badgeTone = effectiveRate === 0 ? 'emerald' : 'purple';
+      break;
+    case 'fixed_amount':
+      effectiveRate = Math.max(0, Math.round(val));
+      defaultBn = effectiveRate > baseRate ? 'বিশেষ বেতন (বর্ধিত)' : 'বিশেষ নির্ধারিত বেতন';
+      defaultEn = effectiveRate > baseRate ? 'Custom Rate (+)' : 'Custom Rate';
+      badgeTone = effectiveRate === 0 ? 'emerald' : 'indigo';
+      break;
+  }
+
+  const discountAmount = Math.max(0, baseRate - effectiveRate);
+  const extraAmount = Math.max(0, effectiveRate - baseRate);
+  const isModified = true;
+
+  return {
+    baseRate,
+    effectiveRate,
+    discountAmount,
+    extraAmount,
+    isModified,
+    isFree: effectiveRate === 0,
+    type: c.type,
+    categoryLabel: label,
+    labelBn: label ? `${label} • ${defaultBn}` : defaultBn,
+    labelEn: label ? `${label} • ${defaultEn}` : defaultEn,
+    badgeTone,
+  };
+}
+
 export function buildClassFeePresetItems(params: {
   classFee: ClassFeeConfig;
   hiddenStandardColumns?: string[];
@@ -298,6 +456,7 @@ export function buildClassFeePresetItems(params: {
   standardDeadlines?: Record<string, StandardFeeDeadline>;
   includeFallbackActivities?: boolean;
   isNewAdmission?: boolean;
+  studentTuitionRate?: number;
 }): ClassFeePresetItem[] {
   const {
     classFee,
@@ -307,6 +466,7 @@ export function buildClassFeePresetItems(params: {
     standardDeadlines = {},
     includeFallbackActivities = true,
     isNewAdmission = true,
+    studentTuitionRate,
   } = params;
 
   const hiddenSet = new Set(hiddenStandardColumns);
@@ -317,7 +477,8 @@ export function buildClassFeePresetItems(params: {
     if (colId === 'admissionFee' && !isNewAdmission) continue;
     const def = STANDARD_FEE_COLUMN_DEFS.find((d) => d.id === colId);
     if (!def) continue;
-    const amt = def.resolveAmount(classFee);
+    const rawAmt = def.resolveAmount(classFee);
+    const amt = colId === 'tuitionFee' && studentTuitionRate !== undefined ? Math.max(0, Math.round(studentTuitionRate)) : rawAmt;
     // Admission (for new admission students) & Monthly Tuition remain visible when not deleted; other standard columns appear when amount > 0
     if (colId !== 'admissionFee' && colId !== 'tuitionFee' && amt <= 0) continue;
     const deadline = def.supportsDeadline ? standardDeadlines[colId] : undefined;
@@ -393,6 +554,7 @@ export interface CollectClassFeeColumnDuesParams {
   classFee: ClassFeeConfig;
   todayStr: string;
   isBeforeSessionBillingStart: boolean;
+  billingStartDate?: string | null;
   studentSessionNum: number;
   invoices: FeeInvoice[];
   payments: FeePayment[];
@@ -489,6 +651,7 @@ export function collectClassFeeColumnDues(params: CollectClassFeeColumnDuesParam
     classFee,
     todayStr,
     isBeforeSessionBillingStart,
+    billingStartDate,
     studentSessionNum,
     invoices,
     payments,
@@ -512,6 +675,10 @@ export function collectClassFeeColumnDues(params: CollectClassFeeColumnDuesParam
     const deadline = standardDeadlines[def.id];
     const dueDate = deadline?.dueDate?.trim();
     if (!dueDate) continue;
+
+    if (billingStartDate && dueDate < billingStartDate) {
+      continue;
+    }
 
     const colDueYear = parseInt(dueDate.slice(0, 4), 10);
     if (Number.isFinite(studentSessionNum) && Number.isFinite(colDueYear) && colDueYear < studentSessionNum) {
@@ -560,6 +727,10 @@ export function collectClassFeeColumnDues(params: CollectClassFeeColumnDuesParam
     if (!col || !col.id) continue;
     const dueDate = col.dueDate?.trim();
     if (!dueDate) continue;
+
+    if (billingStartDate && dueDate < billingStartDate) {
+      continue;
+    }
 
     const colDueYear = parseInt(dueDate.slice(0, 4), 10);
     if (Number.isFinite(studentSessionNum) && Number.isFinite(colDueYear) && colDueYear < studentSessionNum) {

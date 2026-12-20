@@ -127,6 +127,22 @@ export interface Subject {
   isOptional?: boolean; // Optional / Additional / 4th Subject (ঐচ্ছিক / ৪র্থ বিষয়)
 }
 
+export type FeeConcessionType =
+  | 'regular'
+  | 'free'
+  | 'half'
+  | 'percentage'
+  | 'fixed_amount'
+  | 'fixed_discount';
+
+export interface StudentFeeConcession {
+  type: FeeConcessionType;
+  value?: number; // % for 'percentage', monthly Taka for 'fixed_amount', discount Taka for 'fixed_discount'
+  categoryLabel?: string; // e.g. 'উপবৃত্তি', 'মেধা বৃত্তি', 'হাফ ফ্রি', 'ভাই-বোন ছাড়', 'দরিদ্র তহবিল'
+  note?: string;
+  updatedAt?: string;
+}
+
 export interface Student {
   id: string;
   studentId: string; // e.g. "S-2026-001"
@@ -162,6 +178,8 @@ export interface Student {
   status: 'active' | 'transferred' | 'graduated' | 'inactive';
   admissionType?: 'new' | 'old';
   admissionDate: string;
+  billingStartDate?: string; // YYYY-MM-DD: Earliest date from which automatic dues accrue (prevents backdated dues for old students)
+  feeConcession?: StudentFeeConcession; // Scholarship, stipend, half-free, full-free, or custom monthly tuition
   email?: string;
   username?: string;
   phone?: string;
