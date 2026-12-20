@@ -57,6 +57,7 @@ import {
   Eye,
   Newspaper,
   Pin,
+  PhoneCall,
 } from 'lucide-react';
 import { SaturdayOffToggle } from '../common/SaturdayOffToggle';
 import { AIService } from '../../services/aiService';
@@ -82,6 +83,8 @@ import {
 import { LauncherIconGrid, LauncherTileItem } from '../common/LauncherIconGrid';
 import { sortNoticesWithPinnedFirst } from '../../utils/noticePopupHelper';
 import { sanitizeSafeMediaUrl } from '../../utils/htmlSanitizer';
+import { CommunicationView } from '../communication/CommunicationView';
+import { COMM_BADGE_UPDATED_EVENT } from '../../services/communicationService';
 
 interface StudentDedicatedDashboardProps {
   onNavigateTab?: (tab: string) => void;
@@ -93,13 +96,23 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
   const isGuardianView = activeRole === 'guardian';
 
   // Active module tab within Student/Guardian Dashboard (ID Card & QR Download hidden; Fees strictly Guardian-only; Blogs strictly Read-Only)
-  const [activeSubTab, setActiveSubTab] = useState<'overview' | 'attendance' | 'homework' | 'routine' | 'exam_routine' | 'notices' | 'exams' | 'fees' | 'blogs'>('overview');
+  const [activeSubTab, setActiveSubTab] = useState<'overview' | 'attendance' | 'homework' | 'routine' | 'exam_routine' | 'notices' | 'communication' | 'exams' | 'fees' | 'blogs'>('overview');
+  const [unreadCommCount, setUnreadCommCount] = useState<number>(0);
   const [showStudentCredsModal, setShowStudentCredsModal] = useState<boolean>(false);
   const [selectedChildId, setSelectedChildId] = useState<string>('');
   const [syncTick, setSyncTick] = useState<number>(0);
   const [blogSearchTerm, setBlogSearchTerm] = useState<string>('');
   const [blogCategoryFilter, setBlogCategoryFilter] = useState<string>('all');
   const [readingBlogPost, setReadingBlogPost] = useState<BlogPost | null>(null);
+
+  useEffect(() => {
+    const onCommBadge = (e: Event) => {
+      const detail = (e as CustomEvent<{ count?: number }>).detail;
+      if (typeof detail?.count === 'number') setUnreadCommCount(detail.count);
+    };
+    window.addEventListener(COMM_BADGE_UPDATED_EVENT, onCommBadge);
+    return () => window.removeEventListener(COMM_BADGE_UPDATED_EVENT, onCommBadge);
+  }, []);
 
   useEffect(() => {
     if (!isGuardianView && activeSubTab === 'fees') {
@@ -1256,6 +1269,15 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
       badge: studentNotices.length > 0 ? studentNotices.length : undefined,
       active: activeSubTab === 'notices',
       onClick: () => setActiveSubTab('notices'),
+    },
+    {
+      id: 'communication',
+      label: language === 'bn' ? 'কল ও এসএমএস' : 'Call & SMS',
+      icon: PhoneCall,
+      color: 'green',
+      badge: unreadCommCount > 0 ? unreadCommCount : undefined,
+      active: activeSubTab === 'communication',
+      onClick: () => setActiveSubTab('communication'),
     },
     {
       id: 'exams',
@@ -2919,6 +2941,10 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
       {/* ===================================================================== */}
       {/* FEATURE 5: NOTICE BOARD (নোটিশ বোর্ড)                                  */}
       {/* ===================================================================== */}
+      {activeSubTab === 'communication' && (
+        <CommunicationView compactMode={false} />
+      )}
+
       {activeSubTab === 'notices' && (
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">

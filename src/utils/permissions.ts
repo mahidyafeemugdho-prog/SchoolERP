@@ -94,6 +94,7 @@ export const isTabAuthorized = (tab: string, role: UserRole, user: UserProfile |
     inventory: ['super_admin', 'admin', 'librarian'],
     certificates: ['super_admin', 'admin', 'receptionist', 'student'],
     notices: ['super_admin', 'admin', 'teacher', 'accountant', 'student', 'guardian', 'librarian', 'receptionist'],
+    communication: ['super_admin', 'admin', 'teacher', 'accountant', 'student', 'guardian', 'librarian', 'receptionist'],
     blog: ['super_admin', 'admin'],
     reports: ['super_admin', 'admin', 'accountant', 'teacher'],
     academic: ['super_admin', 'admin'],

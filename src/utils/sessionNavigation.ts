@@ -43,6 +43,7 @@ export const VALID_APP_TABS: ReadonlySet<string> = new Set<string>([
   'inventory',
   'certificates',
   'notices',
+  'communication',
   'blog',
   'reports',
   'analytics',

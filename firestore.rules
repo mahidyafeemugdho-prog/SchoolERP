@@ -696,6 +696,307 @@ service cloud.firestore {
       allow delete: if isValidId(docId) && isMasterAdmin();
     }
 
+    // -------------------------------------------------------------------------
+    // Real-Time Communication Hub: Broadcasts, Two-Way Chat & WebRTC Calls
+    // -------------------------------------------------------------------------
+    function isValidCommBroadcast(data, broadcastId) {
+      return data.keys().hasAll([
+          'id', 'schoolId', 'schoolName', 'senderUid', 'senderName',
+          'senderRole', 'audience', 'targetClasses', 'targetRecipientKeys',
+          'title', 'message', 'channel', 'recipientCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'schoolId', 'schoolName', 'senderUid', 'senderName',
+          'senderRole', 'audience', 'targetClasses', 'targetRecipientKeys',
+          'title', 'message', 'channel', 'recipientCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id == broadcastId
+        && data.schoolId is string && isValidId(data.schoolId)
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 200
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 150
+        && data.senderRole is string && data.senderRole.size() >= 1 && data.senderRole.size() <= 40
+        && data.audience in ['all_guardians', 'class', 'all_staff', 'all_school', 'selected', 'all_schools']
+        && data.targetClasses is list && data.targetClasses.size() <= 40
+        && data.targetRecipientKeys is list && data.targetRecipientKeys.size() <= 300
+        && data.title is string && data.title.size() <= 200
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.channel in ['in_app', 'sms_app', 'whatsapp', 'multi']
+        && data.recipientCount is int && data.recipientCount >= 0 && data.recipientCount <= 100000
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCommThread(data, threadId) {
+      return data.keys().hasAll([
+          'id', 'schoolId', 'threadType', 'participantKeys', 'participantMeta',
+          'ownerUid', 'lastMessageText', 'lastSenderUid', 'lastSenderName',
+          'lastSenderRole', 'unreadByAdmin', 'unreadByCounterpart', 'unreadByMaster',
+          'messageCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'schoolId', 'threadType', 'participantKeys', 'participantMeta',
+          'studentId', 'staffId', 'ownerUid', 'targetUid',
+          'lastMessageText', 'lastSenderUid', 'lastSenderName', 'lastSenderRole',
+          'unreadByAdmin', 'unreadByCounterpart', 'unreadByMaster',
+          'messageCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id == threadId
+        && data.schoolId is string && isValidId(data.schoolId)
+        && data.threadType in ['direct', 'school_admin', 'master_support']
+        && data.participantKeys is list && data.participantKeys.size() >= 1 && data.participantKeys.size() <= 6
+        && data.participantMeta is map && data.participantMeta.size() <= 6
+        && (!('studentId' in data) || (data.studentId is string && data.studentId.size() <= 128))
+        && (!('staffId' in data) || (data.staffId is string && data.staffId.size() <= 128))
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128))
+        && data.lastMessageText is string && data.lastMessageText.size() <= 500
+        && data.lastSenderUid is string && data.lastSenderUid.size() <= 128
+        && data.lastSenderName is string && data.lastSenderName.size() <= 150
+        && data.lastSenderRole is string && data.lastSenderRole.size() <= 40
+        && data.unreadByAdmin is bool
+        && data.unreadByCounterpart is bool
+        && data.unreadByMaster is bool
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 100000
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCommMessage(data, threadId, messageId) {
+      return data.keys().hasAll([
+          'id', 'threadId', 'schoolId', 'senderUid', 'senderName',
+          'senderRole', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'threadId', 'schoolId', 'senderUid', 'senderName',
+          'senderRole', 'text', 'createdAt'
+        ])
+        && data.id == messageId
+        && data.threadId == threadId
+        && data.schoolId is string && isValidId(data.schoolId)
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 150
+        && data.senderRole is string && data.senderRole.size() >= 1 && data.senderRole.size() <= 40
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidSdpMap(m) {
+      return m is map
+        && m.keys().hasAll(['type', 'sdp'])
+        && m.keys().hasOnly(['type', 'sdp'])
+        && m.type in ['offer', 'answer']
+        && m.sdp is string && m.sdp.size() >= 1 && m.sdp.size() <= 32768;
+    }
+
+    function isValidCommCall(data, callId) {
+      return data.keys().hasAll([
+          'id', 'schoolId', 'schoolName', 'callType', 'status',
+          'callerUid', 'callerName', 'callerRole', 'callerKey',
+          'calleeKey', 'calleeName', 'calleeRole', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'schoolId', 'schoolName', 'callType', 'status',
+          'callerUid', 'callerName', 'callerRole', 'callerKey',
+          'calleeKey', 'calleeUid', 'calleeName', 'calleeRole', 'calleePhone',
+          'answeredByUid', 'answeredByName', 'offer', 'answer',
+          'durationSeconds', 'createdAt', 'updatedAt', 'endedAt'
+        ])
+        && data.id == callId
+        && data.schoolId is string && isValidId(data.schoolId)
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 200
+        && data.callType in ['audio', 'video']
+        && data.status in ['ringing', 'accepted', 'rejected', 'ended', 'missed', 'busy']
+        && data.callerUid is string && data.callerUid.size() >= 1 && data.callerUid.size() <= 128
+        && data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 150
+        && data.callerRole is string && data.callerRole.size() >= 1 && data.callerRole.size() <= 40
+        && data.callerKey is string && data.callerKey.size() >= 1 && data.callerKey.size() <= 128
+        && data.calleeKey is string && data.calleeKey.size() >= 1 && data.calleeKey.size() <= 128
+        && (!('calleeUid' in data) || (data.calleeUid is string && data.calleeUid.size() <= 128))
+        && data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 150
+        && data.calleeRole is string && data.calleeRole.size() >= 1 && data.calleeRole.size() <= 40
+        && (!('calleePhone' in data) || (data.calleePhone is string && data.calleePhone.size() <= 40))
+        && (!('answeredByUid' in data) || (data.answeredByUid is string && data.answeredByUid.size() <= 128))
+        && (!('answeredByName' in data) || (data.answeredByName is string && data.answeredByName.size() <= 150))
+        && (!('offer' in data) || isValidSdpMap(data.offer))
+        && (!('answer' in data) || isValidSdpMap(data.answer))
+        && (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (!('endedAt' in data) || (data.endedAt is string && data.endedAt.size() <= 64));
+    }
+
+    function isValidIceCandidate(data) {
+      return data.keys().hasAll(['candidate', 'sdpMid', 'sdpMLineIndex', 'senderUid', 'createdAt'])
+        && data.keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'senderUid', 'createdAt'])
+        && data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 4096
+        && (data.sdpMid == null || (data.sdpMid is string && data.sdpMid.size() <= 64))
+        && (data.sdpMLineIndex == null || (data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32))
+        && data.senderUid == request.auth.uid
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function canAccessSchoolComm(schoolId) {
+      return isMasterAdmin() || hasSchoolClaim(schoolId);
+    }
+
+    match /comm_broadcasts/{broadcastId} {
+      allow get: if isValidId(broadcastId) && isSignedIn() && (
+        isMasterAdmin() ||
+        resource.data.schoolId == 'PLATFORM' ||
+        hasSchoolClaim(resource.data.schoolId) ||
+        resource.data.senderUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isMasterAdmin() ||
+        resource.data.schoolId == 'PLATFORM' ||
+        (request.auth.token.schoolId is string && resource.data.schoolId == request.auth.token.schoolId) ||
+        resource.data.senderUid == request.auth.uid
+      );
+      allow create: if isValidId(broadcastId)
+        && isSignedIn()
+        && isValidCommBroadcast(request.resource.data, broadcastId)
+        && request.resource.data.senderUid == request.auth.uid
+        && (
+          isMasterAdmin() ||
+          (isSchoolStaff(request.resource.data.schoolId) && request.resource.data.schoolId != 'PLATFORM' && request.resource.data.audience != 'all_schools')
+        );
+      allow update: if false;
+      allow delete: if isValidId(broadcastId) && isSignedIn() && (
+        isMasterAdmin() ||
+        isSchoolAdmin(resource.data.schoolId) ||
+        resource.data.senderUid == request.auth.uid
+      );
+    }
+
+    match /comm_threads/{threadId} {
+      allow get: if isValidId(threadId) && isSignedIn() && (
+        isMasterAdmin() ||
+        resource.data.ownerUid == request.auth.uid ||
+        resource.data.targetUid == request.auth.uid ||
+        hasSchoolClaim(resource.data.schoolId)
+      );
+      allow list: if isSignedIn() && (
+        isMasterAdmin() ||
+        resource.data.ownerUid == request.auth.uid ||
+        resource.data.targetUid == request.auth.uid ||
+        (request.auth.token.schoolId is string && resource.data.schoolId == request.auth.token.schoolId)
+      );
+      allow create: if isValidId(threadId)
+        && isSignedIn()
+        && isValidCommThread(request.resource.data, threadId)
+        && request.resource.data.ownerUid == request.auth.uid
+        && (
+          isMasterAdmin() ||
+          hasSchoolClaim(request.resource.data.schoolId) ||
+          request.resource.data.schoolId == request.auth.uid
+        );
+      allow update: if isValidId(threadId)
+        && isSignedIn()
+        && isValidCommThread(request.resource.data, threadId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.schoolId == resource.data.schoolId
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          isMasterAdmin() ||
+          resource.data.ownerUid == request.auth.uid ||
+          resource.data.targetUid == request.auth.uid ||
+          hasSchoolClaim(resource.data.schoolId)
+        );
+      allow delete: if isValidId(threadId) && isMasterAdmin();
+
+      match /messages/{messageId} {
+        function canReadParentThread() {
+          let t = get(/databases/$(database)/documents/comm_threads/$(threadId)).data;
+          return isMasterAdmin()
+            || t.ownerUid == request.auth.uid
+            || t.targetUid == request.auth.uid
+            || hasSchoolClaim(t.schoolId);
+        }
+        allow get: if isValidId(threadId) && isValidId(messageId) && isSignedIn() && canReadParentThread();
+        allow list: if isValidId(threadId) && isSignedIn() && canReadParentThread();
+        allow create: if isValidId(threadId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && isValidCommMessage(request.resource.data, threadId, messageId)
+          && request.resource.data.senderUid == request.auth.uid
+          && canReadParentThread();
+        allow update, delete: if false;
+      }
+    }
+
+    match /comm_calls/{callId} {
+      allow get: if isValidId(callId) && isSignedIn() && (
+        isMasterAdmin() ||
+        resource.data.callerUid == request.auth.uid ||
+        resource.data.calleeUid == request.auth.uid ||
+        hasSchoolClaim(resource.data.schoolId)
+      );
+      allow list: if isSignedIn() && (
+        isMasterAdmin() ||
+        resource.data.callerUid == request.auth.uid ||
+        resource.data.calleeUid == request.auth.uid ||
+        (request.auth.token.schoolId is string && resource.data.schoolId == request.auth.token.schoolId)
+      );
+      allow create: if isValidId(callId)
+        && isSignedIn()
+        && isValidCommCall(request.resource.data, callId)
+        && request.resource.data.callerUid == request.auth.uid
+        && request.resource.data.status == 'ringing'
+        && canAccessSchoolComm(request.resource.data.schoolId);
+      allow update: if isValidId(callId)
+        && isSignedIn()
+        && isValidCommCall(request.resource.data, callId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.schoolId == resource.data.schoolId
+        && request.resource.data.callerUid == resource.data.callerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          isMasterAdmin() ||
+          resource.data.callerUid == request.auth.uid ||
+          resource.data.calleeUid == request.auth.uid ||
+          hasSchoolClaim(resource.data.schoolId)
+        );
+      allow delete: if isValidId(callId) && isMasterAdmin();
+
+      match /callerCandidates/{candidateId} {
+        function canAccessParentCall() {
+          let c = get(/databases/$(database)/documents/comm_calls/$(callId)).data;
+          return isMasterAdmin()
+            || c.callerUid == request.auth.uid
+            || c.calleeUid == request.auth.uid
+            || hasSchoolClaim(c.schoolId);
+        }
+        allow get: if isValidId(callId) && isValidId(candidateId) && isSignedIn() && canAccessParentCall();
+        allow list: if isValidId(callId) && isSignedIn() && canAccessParentCall();
+        allow create: if isValidId(callId)
+          && isValidId(candidateId)
+          && isSignedIn()
+          && isValidIceCandidate(request.resource.data)
+          && canAccessParentCall();
+        allow update, delete: if false;
+      }
+
+      match /calleeCandidates/{candidateId} {
+        function canAccessParentCall() {
+          let c = get(/databases/$(database)/documents/comm_calls/$(callId)).data;
+          return isMasterAdmin()
+            || c.callerUid == request.auth.uid
+            || c.calleeUid == request.auth.uid
+            || hasSchoolClaim(c.schoolId);
+        }
+        allow get: if isValidId(callId) && isValidId(candidateId) && isSignedIn() && canAccessParentCall();
+        allow list: if isValidId(callId) && isSignedIn() && canAccessParentCall();
+        allow create: if isValidId(callId)
+          && isValidId(candidateId)
+          && isSignedIn()
+          && isValidIceCandidate(request.resource.data)
+          && canAccessParentCall();
+        allow update, delete: if false;
+      }
+    }
+
     match /test/{docId} {
       allow get: if isSignedIn();
       allow list, write: if false;

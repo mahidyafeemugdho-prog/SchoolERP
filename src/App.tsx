@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SchoolProvider, useSchool } from './context/SchoolContext';
 import { LanguageProvider } from './context/LanguageContext';
+import { CallProvider } from './context/CallContext';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
@@ -29,6 +30,7 @@ import { InventoryView } from './components/inventory/InventoryView';
 import { CertificatesView } from './components/certificates/CertificatesView';
 import { NoticesView } from './components/notices/NoticesView';
 import { NoticePopupOverlay } from './components/notices/NoticePopupModal';
+import { CommunicationView } from './components/communication/CommunicationView';
 import { BlogManagementView } from './components/blog/BlogManagementView';
 import { ReportsView, ReportType } from './components/reports/ReportsView';
 import { StudentPerformanceAnalyticsView } from './components/analytics/StudentPerformanceAnalyticsView';
@@ -636,6 +638,8 @@ function AppContent() {
         return <CertificatesView />;
       case 'notices':
         return <NoticesView />;
+      case 'communication':
+        return <CommunicationView />;
       case 'blog':
         return <BlogManagementView />;
       case 'reports':
@@ -750,7 +754,9 @@ export default function App() {
       <LanguageProvider>
         <SchoolProvider>
           <AuthProvider>
-            <AppContent />
+            <CallProvider>
+              <AppContent />
+            </CallProvider>
           </AuthProvider>
         </SchoolProvider>
       </LanguageProvider>

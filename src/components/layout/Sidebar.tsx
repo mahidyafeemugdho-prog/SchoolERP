@@ -28,6 +28,7 @@ import {
   X,
   FileSignature,
   Banknote,
+  PhoneCall,
 } from 'lucide-react';
 
 import { isTabAuthorized } from '../../utils/permissions';
@@ -38,6 +39,7 @@ import {
   SUPPORT_UPDATED_EVENT,
   subscribeToSupportTickets,
 } from '../../services/supportService';
+import { COMM_BADGE_UPDATED_EVENT } from '../../services/communicationService';
 import { SupportTicketDTO } from '../../services/saasApi';
 
 interface SidebarProps {
@@ -69,6 +71,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     StorageService.getOnlinePaymentRequests().filter((r) => r.status === 'pending').length
   );
   const [unreadSupportCount, setUnreadSupportCount] = React.useState<number>(0);
+  const [unreadCommCount, setUnreadCommCount] = React.useState<number>(0);
+
+  React.useEffect(() => {
+    const onCommBadge = (e: Event) => {
+      const detail = (e as CustomEvent<{ count?: number }>).detail;
+      if (typeof detail?.count === 'number') setUnreadCommCount(detail.count);
+    };
+    window.addEventListener(COMM_BADGE_UPDATED_EVENT, onCommBadge);
+    return () => window.removeEventListener(COMM_BADGE_UPDATED_EVENT, onCommBadge);
+  }, []);
 
   const isMasterAdminUser =
     activeRole === 'master_admin' || Boolean(saasSession?.principal?.isMasterAdmin);
@@ -229,6 +241,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       roles: ['super_admin', 'admin', 'teacher', 'accountant', 'student', 'guardian', 'librarian', 'receptionist'],
     },
     {
+      id: 'communication',
+      labelKey: 'communication',
+      icon: PhoneCall,
+      roles: ['master_admin', 'super_admin', 'admin', 'teacher', 'accountant', 'student', 'guardian', 'librarian', 'receptionist'],
+    },
+    {
       id: 'blog',
       labelKey: 'schoolBlog',
       icon: BookOpen,
@@ -352,6 +370,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 activeRole === 'accountant' ||
                 activeRole === 'master_admin');
             const showSupportBadge = item.id === 'support' && unreadSupportCount > 0;
+            const showCommBadge = item.id === 'communication' && unreadCommCount > 0;
             const isMySalaryActive = activeTab === 'dashboard' && dashboardSubTab === 'my_salary';
             const isClassFeesActive = activeTab === 'dashboard' && dashboardSubTab === 'class_fees';
             return (
@@ -384,6 +403,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {showSupportBadge && (
                   <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white shrink-0">
                     {language === 'bn' ? toBnNumber(unreadSupportCount) : unreadSupportCount}
+                  </span>
+                )}
+                {showCommBadge && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white animate-pulse shrink-0">
+                    {language === 'bn' ? toBnNumber(unreadCommCount) : unreadCommCount}
                   </span>
                 )}
               </button>

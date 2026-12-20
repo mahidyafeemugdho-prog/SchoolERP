@@ -939,6 +939,13 @@ export const StorageService = {
     setStored(STORAGE_KEYS.ATTENDANCE, updated, true);
     if (syncToCloud) {
       CloudSyncService.pushSliceToCloud('attendance', true);
+      if (typeof window !== 'undefined' && records.length > 0) {
+        window.dispatchEvent(
+          new CustomEvent('school_attendance_saved_for_alert', {
+            detail: { records },
+          })
+        );
+      }
     }
   },
   deleteAttendanceRecord(targetId: string, date: string, targetType?: 'student' | 'staff'): void {

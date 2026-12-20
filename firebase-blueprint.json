@@ -364,6 +364,115 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CommBroadcast": {
+      "title": "CommBroadcast",
+      "description": "One-to-many broadcast message/notification sent to guardians, class, staff, or all schools",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 150 },
+        "senderRole": { "type": "string", "maxLength": 40 },
+        "audience": { "type": "string", "enum": ["all_guardians", "class", "all_staff", "all_school", "selected", "all_schools"] },
+        "targetClasses": { "type": "array" },
+        "targetRecipientKeys": { "type": "array" },
+        "title": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "channel": { "type": "string", "enum": ["in_app", "sms_app", "whatsapp", "multi"] },
+        "recipientCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "schoolId", "schoolName", "senderUid", "senderName", "senderRole", "audience", "targetClasses", "targetRecipientKeys", "title", "message", "channel", "recipientCount", "createdAt", "updatedAt"]
+    },
+    "CommThread": {
+      "title": "CommThread",
+      "description": "Two-way real-time chat thread between admin/master/staff and guardian/student/staff",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "threadType": { "type": "string", "enum": ["direct", "school_admin", "master_support"] },
+        "participantKeys": { "type": "array" },
+        "participantMeta": { "type": "object" },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "lastMessageText": { "type": "string", "maxLength": 500 },
+        "lastSenderUid": { "type": "string", "maxLength": 128 },
+        "lastSenderName": { "type": "string", "maxLength": 150 },
+        "lastSenderRole": { "type": "string", "maxLength": 40 },
+        "unreadByAdmin": { "type": "boolean" },
+        "unreadByCounterpart": { "type": "boolean" },
+        "unreadByMaster": { "type": "boolean" },
+        "messageCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "schoolId", "threadType", "participantKeys", "participantMeta", "ownerUid", "lastMessageText", "lastSenderUid", "lastSenderName", "lastSenderRole", "unreadByAdmin", "unreadByCounterpart", "unreadByMaster", "messageCount", "createdAt", "updatedAt"]
+    },
+    "CommMessage": {
+      "title": "CommMessage",
+      "description": "Single chat message inside a CommThread",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "threadId": { "type": "string", "maxLength": 128 },
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 150 },
+        "senderRole": { "type": "string", "maxLength": 40 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "threadId", "schoolId", "senderUid", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "CommCall": {
+      "title": "CommCall",
+      "description": "Real-time WebRTC audio/video call signaling document and call log record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "rejected", "ended", "missed", "busy"] },
+        "callerUid": { "type": "string", "maxLength": 128 },
+        "callerName": { "type": "string", "maxLength": 150 },
+        "callerRole": { "type": "string", "maxLength": 40 },
+        "callerKey": { "type": "string", "maxLength": 128 },
+        "calleeKey": { "type": "string", "maxLength": 128 },
+        "calleeUid": { "type": "string", "maxLength": 128 },
+        "calleeName": { "type": "string", "maxLength": 150 },
+        "calleeRole": { "type": "string", "maxLength": 40 },
+        "calleePhone": { "type": "string", "maxLength": 40 },
+        "answeredByUid": { "type": "string", "maxLength": 128 },
+        "answeredByName": { "type": "string", "maxLength": 150 },
+        "offer": { "type": "object" },
+        "answer": { "type": "object" },
+        "durationSeconds": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "endedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "schoolId", "schoolName", "callType", "status", "callerUid", "callerName", "callerRole", "callerKey", "calleeKey", "calleeName", "calleeRole", "createdAt", "updatedAt"]
+    },
+    "CommIceCandidate": {
+      "title": "CommIceCandidate",
+      "description": "WebRTC ICE candidate exchanged during a live audio/video call",
+      "type": "object",
+      "properties": {
+        "candidate": { "type": "string", "maxLength": 4096 },
+        "sdpMid": { "type": "string", "maxLength": 64 },
+        "sdpMLineIndex": { "type": "number" },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["candidate", "senderUid", "createdAt"]
     }
   },
   "firestore": {
@@ -418,6 +527,30 @@
     "/support_videos/{videoId}": {
       "schema": "SupportVideo",
       "description": "YouTube tutorial video embeds uploaded by Master Admin"
+    },
+    "/comm_broadcasts/{broadcastId}": {
+      "schema": "CommBroadcast",
+      "description": "One-to-many broadcast messages/notifications per school or platform"
+    },
+    "/comm_threads/{threadId}": {
+      "schema": "CommThread",
+      "description": "Two-way real-time chat threads"
+    },
+    "/comm_threads/{threadId}/messages/{messageId}": {
+      "schema": "CommMessage",
+      "description": "Chat messages inside a thread"
+    },
+    "/comm_calls/{callId}": {
+      "schema": "CommCall",
+      "description": "WebRTC voice/video call signaling records and call log"
+    },
+    "/comm_calls/{callId}/callerCandidates/{candidateId}": {
+      "schema": "CommIceCandidate",
+      "description": "ICE candidates pushed by the call initiator"
+    },
+    "/comm_calls/{callId}/calleeCandidates/{candidateId}": {
+      "schema": "CommIceCandidate",
+      "description": "ICE candidates pushed by the call receiver"
     }
   }
 }
