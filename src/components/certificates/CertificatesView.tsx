@@ -52,8 +52,15 @@ import {
   AdmitCardVariant,
   InstructionMode,
   TableDensity,
+  ModernAdmitLanguage,
+  ModernAdmitCustomOptions,
 } from './AdmitCardTemplate';
 import { LandscapeCertificate3x2, LandscapeCertDocType } from './LandscapeCertificate3x2';
+import {
+  BengaliProttoyonTemplate,
+  ProttoyonFieldOverrides,
+  ProttoyonTheme,
+} from './BengaliProttoyonTemplate';
 
 export const CertificatesView: React.FC = () => {
   const { saasSession } = useAuth();
@@ -98,6 +105,9 @@ export const CertificatesView: React.FC = () => {
   // Advanced Admit Card Settings & Layouts
   const [admitFormat, setAdmitFormat] = useState<AdmitCardFormat>('a4_full');
   const [admitTemplateVariant, setAdmitTemplateVariant] = useState<AdmitCardVariant>('with_routine');
+  const [modernAdmitLang, setModernAdmitLang] = useState<ModernAdmitLanguage>('en');
+  const [showModernAdmitEditor, setShowModernAdmitEditor] = useState<boolean>(false);
+  const [modernAdmitOptions, setModernAdmitOptions] = useState<ModernAdmitCustomOptions>({});
   const [admitTwoPerPageMode, setAdmitTwoPerPageMode] = useState<'duplicate' | 'two_students'>('duplicate');
   const [admitDensity, setAdmitDensity] = useState<TableDensity>('auto');
   const [admitInstructionMode, setAdmitInstructionMode] = useState<InstructionMode>('auto' as any);
@@ -105,7 +115,11 @@ export const CertificatesView: React.FC = () => {
 
   // Institutional Certificate Size (A4 Landscape 297x210mm 3:2 default vs 14x11 Inch) and Templates (Royal 3:2 Demo Style vs Classic)
   const [certSize, setCertSize] = useState<'a4_landscape' | 'fourteen_by_eleven'>('a4_landscape');
-  const [certTemplate, setCertTemplate] = useState<'royal_3x2' | 'classic'>('royal_3x2');
+  const [certTemplate, setCertTemplate] = useState<'royal_3x2' | 'classic' | 'bd_prottoyon'>('royal_3x2');
+  const [prottoyonTheme, setProttoyonTheme] = useState<ProttoyonTheme>('parchment_emerald');
+  const [prottoyonLang, setProttoyonLang] = useState<'bn' | 'en'>('bn');
+  const [showProttoyonEditor, setShowProttoyonEditor] = useState<boolean>(false);
+  const [prottoyonOverrides, setProttoyonOverrides] = useState<ProttoyonFieldOverrides>({});
   const [idCardTheme, setIdCardTheme] = useState<IDCardTheme>('classic_academic');
 
   const filteredStudents = (selectedClassFilter === 'all'
@@ -346,7 +360,7 @@ export const CertificatesView: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                   <span>{language === 'bn' ? 'প্রবেশপত্র টেমপ্লেট:' : 'Admit Template:'}</span>
                 </span>
-                <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100">
+                <div className="inline-flex flex-wrap rounded-lg border border-slate-200 p-0.5 bg-slate-100 gap-0.5">
                   <button
                     type="button"
                     onClick={() => setAdmitTemplateVariant('with_routine')}
@@ -369,9 +383,147 @@ export const CertificatesView: React.FC = () => {
                   >
                     {language === 'bn' ? 'টেমপ্লেট ২: রুটিন ছাড়া (ক্লিন কার্ড)' : 'Template 2: Without Routine'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdmitTemplateVariant('modern_blue')}
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                      admitTemplateVariant === 'modern_blue'
+                        ? 'bg-[#002664] text-white shadow-2xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'bn' ? 'টেমপ্লেট ৩: মডার্ন ব্লু ডিজাইন' : 'Template 3: Modern Blue'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdmitTemplateVariant('modern_routine')}
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                      admitTemplateVariant === 'modern_routine'
+                        ? 'bg-[#00225E] text-[#FFE033] shadow-2xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'bn' ? 'টেমপ্লেট ৪: মডার্ন ব্লু-গোল্ড (রুটিনসহ)' : 'Template 4: Modern Blue-Gold (Routine)'}
+                  </button>
                 </div>
               </div>
             </div>
+
+            {/* Template 3 & 4 Language & Customization Bar */}
+            {(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && (
+              <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-2.5 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-[#002664]">
+                      {language === 'bn' ? 'প্রবেশপত্রের ভাষা:' : 'Card Language:'}
+                    </span>
+                    <div className="inline-flex rounded-lg border border-blue-200 p-0.5 bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setModernAdmitLang('bn')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all ${
+                          modernAdmitLang === 'bn' ? 'bg-[#002664] text-white' : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        বাংলা
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModernAdmitLang('en')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all ${
+                          modernAdmitLang === 'en' ? 'bg-[#002664] text-white' : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        English
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModernAdmitLang('bilingual')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all ${
+                          modernAdmitLang === 'bilingual' ? 'bg-[#002664] text-white' : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        বাংলা + English
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowModernAdmitEditor((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold text-xs transition-colors ${
+                      showModernAdmitEditor
+                        ? 'bg-[#002664] text-white border-[#002664]'
+                        : 'bg-white text-[#002664] border-blue-300 hover:bg-blue-100/60'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>{language === 'bn' ? 'কেন্দ্র / সময় / স্লোগান পরিবর্তন' : 'Customize Center / Time'}</span>
+                  </button>
+                </div>
+
+                {showModernAdmitEditor && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-blue-200">
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'উপস্থিতির সময়' : 'Reporting Time'}
+                      </label>
+                      <input
+                        type="text"
+                        value={modernAdmitOptions.reportingTime || ''}
+                        onChange={(e) => setModernAdmitOptions((p) => ({ ...p, reportingTime: e.target.value }))}
+                        placeholder={modernAdmitLang === 'bn' ? 'সকাল ০৮:৩০ টা' : '08:30 AM'}
+                        className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'পরীক্ষার কেন্দ্র' : 'Exam Center'}
+                      </label>
+                      <input
+                        type="text"
+                        value={modernAdmitOptions.examCenter || ''}
+                        onChange={(e) => setModernAdmitOptions((p) => ({ ...p, examCenter: e.target.value }))}
+                        placeholder={modernAdmitLang === 'bn' ? 'স্কুলের নাম (স্বয়ংক্রিয়)' : 'School name (auto)'}
+                        className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'স্কুলের স্লোগান / Motto' : 'School Motto'}
+                      </label>
+                      <input
+                        type="text"
+                        value={modernAdmitOptions.motto || ''}
+                        onChange={(e) => setModernAdmitOptions((p) => ({ ...p, motto: e.target.value }))}
+                        placeholder={modernAdmitLang === 'bn' ? 'শিখুন • বাড়ুন • এগিয়ে যান' : 'Learn • Grow • Excel'}
+                        className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'বাম স্বাক্ষর পদবী' : 'Left Signatory Title'}
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={modernAdmitOptions.controllerTitle || ''}
+                          onChange={(e) => setModernAdmitOptions((p) => ({ ...p, controllerTitle: e.target.value }))}
+                          placeholder={modernAdmitLang === 'bn' ? 'পরীক্ষা নিয়ন্ত্রক' : 'Controller of Examinations'}
+                          className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setModernAdmitOptions({})}
+                          className="px-2 py-1 rounded-lg border border-blue-300 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                        >
+                          {language === 'bn' ? 'রিসেট' : 'Reset'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
               {/* Format / Page Size Buttons */}
@@ -491,7 +643,17 @@ export const CertificatesView: React.FC = () => {
             {/* Smart Advisory Banner based on template or subject count */}
             <div className="flex items-center justify-between p-2.5 rounded-xl border text-xs bg-slate-50">
               <div className="flex items-center space-x-2">
-                {admitTemplateVariant === 'no_routine' ? (
+                {admitTemplateVariant === 'modern_routine' ? (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-[#00225E] font-bold text-[10px] flex items-center space-x-1">
+                    <Sparkles className="w-3 h-3 text-amber-600" />
+                    <span>{language === 'bn' ? 'মডার্ন ব্লু-গোল্ড (রুটিনসহ)' : 'Modern Blue-Gold (Routine)'}</span>
+                  </span>
+                ) : admitTemplateVariant === 'modern_blue' ? (
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-[#002664] font-bold text-[10px] flex items-center space-x-1">
+                    <Sparkles className="w-3 h-3 text-[#0088E8]" />
+                    <span>{language === 'bn' ? 'মডার্ন ব্লু ডিজাইন' : 'Modern Blue Design'}</span>
+                  </span>
+                ) : admitTemplateVariant === 'no_routine' ? (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] flex items-center space-x-1">
                     <Sparkles className="w-3 h-3 text-emerald-600" />
                     <span>{language === 'bn' ? 'রুটিন ছাড়া টেমপ্লেট' : 'No-Routine Template'}</span>
@@ -508,7 +670,15 @@ export const CertificatesView: React.FC = () => {
                   </span>
                 )}
                 <span className="text-slate-700 font-medium text-[11px]">
-                  {admitTemplateVariant === 'no_routine' ? (
+                  {admitTemplateVariant === 'modern_routine' ? (
+                    language === 'bn'
+                      ? `টেমপ্লেট ৪ (মডার্ন ব্লু-গোল্ড রুটিনসহ প্রবেশপত্র) সক্রিয় — স্বয়ংক্রিয় পরীক্ষার রুটিন, নির্দেশনা ও QR-সহ বাংলা/English/উভয় ভাষায় প্রিন্ট করুন!`
+                      : `Template 4 (Modern Blue-Gold with Exam Routine) is active — print in Bangla, English, or Bilingual with live exam schedule!`
+                  ) : admitTemplateVariant === 'modern_blue' ? (
+                    language === 'bn'
+                      ? `টেমপ্লেট ৩ (মডার্ন ব্লু ডিজাইন) সক্রিয় — বাংলা, English বা উভয় ভাষায় A4 ল্যান্ডস্কেপ অথবা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
+                      : `Template 3 (Modern Blue Design) is active — print in Bangla, English, or Bilingual (A4 Landscape or 2 Cards/Page)!`
+                  ) : admitTemplateVariant === 'no_routine' ? (
                     language === 'bn'
                       ? `রুটিন ছাড়া প্রবেশপত্র টেমপ্লেট সক্রিয় রয়েছে — পিতা-মাতার নাম, রোল, ছবি, কেন্দ্র ও নির্দেশনাসহ A4 বা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
                       : `Clean Admit Card (without exam routine) is active — supports A4, Half A4, 2 Cards/Page, bulk print, and custom rules!`
@@ -572,22 +742,22 @@ export const CertificatesView: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                   <span>{language === 'bn' ? 'ডিজাইন টেমপ্লেট:' : 'Design Template:'}</span>
                 </span>
-                <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100">
+                <div className="inline-flex flex-wrap rounded-lg border border-slate-200 p-0.5 bg-slate-100 gap-0.5">
                   <button
                     type="button"
                     onClick={() => setCertTemplate('royal_3x2')}
-                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all ${
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
                       certTemplate === 'royal_3x2'
                         ? 'bg-amber-600 text-white shadow-2xs'
                         : 'text-slate-700 hover:text-slate-900'
                     }`}
                   >
-                    {language === 'bn' ? 'টেমপ্লেট 1: 4টি রয়্যাল ডিজাইন (3:2)' : '4 Bespoke Designs (3:2 Landscape)'}
+                    {language === 'bn' ? 'টেমপ্লেট 1: 4টি রয়্যাল ডিজাইন (3:2)' : 'Royal 3:2'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setCertTemplate('classic')}
-                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all ${
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
                       certTemplate === 'classic'
                         ? 'bg-indigo-600 text-white shadow-2xs'
                         : 'text-slate-700 hover:text-slate-900'
@@ -595,15 +765,271 @@ export const CertificatesView: React.FC = () => {
                   >
                     {language === 'bn' ? 'টেমপ্লেট 2: ক্লাসিক ফর্মাল' : 'Classic Formal'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setCertTemplate('bd_prottoyon')}
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                      certTemplate === 'bd_prottoyon'
+                        ? 'bg-emerald-700 text-white shadow-2xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'bn' ? 'টেমপ্লেট 3: বাংলা প্রত্যয়নপত্র (3টি নমুনা)' : 'Bengali Prottoyon (3 Styles)'}
+                  </button>
                 </div>
               </div>
             </div>
+
+            {certTemplate === 'bd_prottoyon' && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-200 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-700 whitespace-nowrap">
+                      {language === 'bn' ? 'নমুনা ডিজাইন:' : 'Style:'}
+                    </span>
+                    <div className="inline-flex flex-wrap rounded-lg border border-slate-200 p-0.5 bg-slate-100 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setProttoyonTheme('classic_white')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                          prottoyonTheme === 'classic_white'
+                            ? 'bg-slate-900 text-white shadow-2xs'
+                            : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        {language === 'bn' ? 'নমুনা 1: সাদা ফরমাল' : 'Style 1: White'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProttoyonTheme('parchment_emerald')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                          prottoyonTheme === 'parchment_emerald'
+                            ? 'bg-emerald-700 text-white shadow-2xs'
+                            : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        {language === 'bn' ? 'নমুনা 2: প্যারচমেন্ট ও সবুজ রিবন' : 'Style 2: Parchment'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProttoyonTheme('golden_guilloche')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                          prottoyonTheme === 'golden_guilloche'
+                            ? 'bg-amber-700 text-white shadow-2xs'
+                            : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        {language === 'bn' ? 'নমুনা 3: সোনালী গিলোচ' : 'Style 3: Golden'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Pure Bangla vs Pure English switch */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-700 whitespace-nowrap">
+                      {language === 'bn' ? 'সার্টিফিকেটের ভাষা:' : 'Certificate Language:'}
+                    </span>
+                    <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProttoyonLang('bn');
+                          setProttoyonOverrides({});
+                        }}
+                        className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                          prottoyonLang === 'bn'
+                            ? 'bg-emerald-700 text-white shadow-2xs'
+                            : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        বাংলা (সম্পূর্ণ বাংলা)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProttoyonLang('en');
+                          setProttoyonOverrides({});
+                        }}
+                        className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                          prottoyonLang === 'en'
+                            ? 'bg-blue-700 text-white shadow-2xs'
+                            : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        English (Full English)
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowProttoyonEditor((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700 text-xs flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-slate-600" />
+                      <span>
+                        {prottoyonLang === 'bn' ? 'বাংলা বানান ঠিক করুন' : 'Edit Text'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {exams.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <label className="font-bold text-slate-700 whitespace-nowrap">
+                        {language === 'bn' ? 'পরীক্ষার রেফারেন্স:' : 'Exam:'}
+                      </label>
+                      <select
+                        value={selectedExamId}
+                        onChange={(e) => setSelectedExamId(e.target.value)}
+                        className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+                      >
+                        {exams.map((ex) => (
+                          <option key={ex.id} value={ex.id}>
+                            {prottoyonLang === 'bn' ? ex.nameBn || ex.nameEn : ex.nameEn || ex.nameBn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {showProttoyonEditor && (
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {prottoyonLang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}
+                      </label>
+                      <input
+                        type="text"
+                        value={prottoyonOverrides.studentName || ''}
+                        onChange={(e) =>
+                          setProttoyonOverrides((p) => ({ ...p, studentName: e.target.value }))
+                        }
+                        placeholder={prottoyonLang === 'bn' ? 'বাংলা বানান লিখুন...' : 'English spelling...'}
+                        className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {prottoyonLang === 'bn' ? 'পিতার নাম' : "Father's Name"}
+                      </label>
+                      <input
+                        type="text"
+                        value={prottoyonOverrides.fatherName || ''}
+                        onChange={(e) =>
+                          setProttoyonOverrides((p) => ({ ...p, fatherName: e.target.value }))
+                        }
+                        placeholder={prottoyonLang === 'bn' ? 'পিতার বাংলা নাম...' : "Father's name..."}
+                        className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {prottoyonLang === 'bn' ? 'মাতার নাম' : "Mother's Name"}
+                      </label>
+                      <input
+                        type="text"
+                        value={prottoyonOverrides.motherName || ''}
+                        onChange={(e) =>
+                          setProttoyonOverrides((p) => ({ ...p, motherName: e.target.value }))
+                        }
+                        placeholder={prottoyonLang === 'bn' ? 'মাতার বাংলা নাম...' : "Mother's name..."}
+                        className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {prottoyonLang === 'bn' ? 'ঠিকানা' : 'Address'}
+                      </label>
+                      <input
+                        type="text"
+                        value={prottoyonOverrides.address || ''}
+                        onChange={(e) =>
+                          setProttoyonOverrides((p) => ({ ...p, address: e.target.value }))
+                        }
+                        placeholder={prottoyonLang === 'bn' ? 'গ্রাম, ডাকঘর, উপজেলা, জেলা' : 'Village, P.O., Upazila, District'}
+                        className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {prottoyonLang === 'bn' ? 'প্রতিষ্ঠানের নাম' : 'Institute Name'}
+                      </label>
+                      <input
+                        type="text"
+                        value={prottoyonOverrides.schoolName || ''}
+                        onChange={(e) =>
+                          setProttoyonOverrides((p) => ({ ...p, schoolName: e.target.value }))
+                        }
+                        placeholder={prottoyonLang === 'bn' ? 'প্রতিষ্ঠানের বাংলা নাম...' : 'Institute name...'}
+                        className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {prottoyonLang === 'bn' ? 'প্রতিষ্ঠানের ঠিকানা' : 'Institute Address'}
+                      </label>
+                      <input
+                        type="text"
+                        value={prottoyonOverrides.schoolAddress || ''}
+                        onChange={(e) =>
+                          setProttoyonOverrides((p) => ({ ...p, schoolAddress: e.target.value }))
+                        }
+                        placeholder={prottoyonLang === 'bn' ? 'প্রতিষ্ঠানের বাংলা ঠিকানা...' : 'Institute address...'}
+                        className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                        {prottoyonLang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'}
+                      </label>
+                      <input
+                        type="text"
+                        value={prottoyonOverrides.classTeacherName || ''}
+                        onChange={(e) =>
+                          setProttoyonOverrides((p) => ({ ...p, classTeacherName: e.target.value }))
+                        }
+                        placeholder={prottoyonLang === 'bn' ? 'শিক্ষকের বাংলা নাম...' : 'Class teacher name...'}
+                        className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div className="flex items-end gap-1.5">
+                      <div className="flex-1">
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                          {prottoyonLang === 'bn' ? 'প্রধান শিক্ষক' : 'Head Teacher'}
+                        </label>
+                        <input
+                          type="text"
+                          value={prottoyonOverrides.principalName || ''}
+                          onChange={(e) =>
+                            setProttoyonOverrides((p) => ({ ...p, principalName: e.target.value }))
+                          }
+                          placeholder={prottoyonLang === 'bn' ? 'প্রধান শিক্ষকের নাম...' : 'Principal name...'}
+                          className="w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setProttoyonOverrides({})}
+                        className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg text-xs font-bold shrink-0"
+                        title="Reset"
+                      >
+                        রিসেট
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 bg-blue-50/70 p-2 rounded-lg border border-blue-200">
               <span className="flex items-center gap-1.5 font-medium text-blue-900">
                 <CheckCircle className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                 <span>
-                  {certSize === 'a4_landscape'
+                  {certTemplate === 'bd_prottoyon'
+                    ? certSize === 'a4_landscape'
+                      ? 'বাংলা প্রত্যয়নপত্রের 3টি প্রামাণিক ডিজাইন (সাদা ফরমাল, প্যারচমেন্ট সবুজ রিবন ও সোনালী গিলোচ) — A4 Landscape (297 × 210 mm) প্রিন্ট সেটআপ সক্রিয়।'
+                      : 'বাংলা প্রত্যয়নপত্রের 3টি প্রামাণিক ডিজাইন — 14 × 11 ইঞ্চি ল্যান্ডস্কেপ প্রিন্ট সেটআপ সক্রিয়।'
+                    : certSize === 'a4_landscape'
                     ? '4টি সনদের জন্য 4টি ভিন্ন প্রিমিয়াম ডিজাইন (3:2 অনুপাত · 1536 × 1024 px) — A4 Landscape (297 × 210 mm) প্রিন্ট সেটআপ সক্রিয়।'
                     : '4টি সনদের জন্য 4টি ভিন্ন প্রিমিয়াম ডিজাইন (3:2 অনুপাত) — 14 × 11 ইঞ্চি ল্যান্ডস্কেপ প্রিন্ট সেটআপ সক্রিয়।'}
                 </span>
@@ -686,8 +1112,8 @@ export const CertificatesView: React.FC = () => {
             <style>{`
               @media print {
                 @page {
-                  size: A4 portrait;
-                  margin: 6mm 6mm 6mm 6mm;
+                  size: ${(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && admitFormat === 'a4_full' ? 'A4 landscape' : 'A4 portrait'};
+                  margin: ${(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && admitFormat === 'a4_full' ? '6mm' : '6mm 6mm 6mm 6mm'};
                 }
                 body {
                   -webkit-print-color-adjust: exact !important;
@@ -723,6 +1149,8 @@ export const CertificatesView: React.FC = () => {
                   pairedStudent={pairedStudent}
                   pairedRoutines={pairedRoutines}
                   language={language}
+                  modernAdmitLang={modernAdmitLang}
+                  modernAdmitOptions={modernAdmitOptions}
                   academicClasses={academicClasses}
                 />
               )
@@ -759,6 +1187,8 @@ export const CertificatesView: React.FC = () => {
                           pairedStudent={secondStd}
                           pairedRoutines={secondRoutines}
                           language={language}
+                          modernAdmitLang={modernAdmitLang}
+                          modernAdmitOptions={modernAdmitOptions}
                           academicClasses={academicClasses}
                         />
                       </div>
@@ -779,6 +1209,8 @@ export const CertificatesView: React.FC = () => {
                         density={admitDensity}
                         templateVariant={admitTemplateVariant}
                         language={language}
+                        modernAdmitLang={modernAdmitLang}
+                        modernAdmitOptions={modernAdmitOptions}
                         academicClasses={academicClasses}
                       />
                     </div>
@@ -845,6 +1277,27 @@ export const CertificatesView: React.FC = () => {
             language={language}
             certSize={certSize}
             academicClasses={academicClasses}
+          />
+        )}
+
+        {/* 3-6 BENGALI PROTTOYONPOTRO (3 AUTHENTIC BANGLADESHI SAMPLE DESIGNS · A4 Landscape Ready) */}
+        {['testimonial', 'transfer', 'character', 'bonafide'].includes(docType) && certTemplate === 'bd_prottoyon' && (
+          <BengaliProttoyonTemplate
+            docType={docType as LandscapeCertDocType}
+            theme={prottoyonTheme}
+            certLang={prottoyonLang}
+            school={school}
+            student={student}
+            scopedStudentId={formatSchoolScopedId(student.studentId, activeSchoolCode)}
+            serialNo={certificateSerial}
+            issueDate={issueDate}
+            qrUrl={studentQrUrl}
+            certSize={certSize}
+            academicClasses={academicClasses}
+            examNameBn={exam?.nameBn}
+            examNameEn={exam?.nameEn}
+            examId={exam?.id}
+            overrides={prottoyonOverrides}
           />
         )}
 

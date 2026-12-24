@@ -6,11 +6,18 @@ import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { DocumentQrCode } from '../common/DocumentQrCode';
 import { buildAdmitCardQrPayload } from '../../utils/qrSvgHelper';
+import {
+  ModernBlueAdmitCard,
+  ModernAdmitLanguage,
+  ModernAdmitCustomOptions,
+} from './ModernBlueAdmitCard';
+import { ModernRoutineAdmitCard } from './ModernRoutineAdmitCard';
 
+export type { ModernAdmitLanguage, ModernAdmitCustomOptions };
 export type AdmitCardFormat = 'a4_full' | 'half_a4' | 'two_per_page';
 export type InstructionMode = 'full' | 'compact' | 'minimal' | 'none';
 export type TableDensity = 'auto' | 'standard' | 'compact';
-export type AdmitCardVariant = 'with_routine' | 'no_routine';
+export type AdmitCardVariant = 'with_routine' | 'no_routine' | 'modern_blue' | 'modern_routine';
 
 interface AdmitCardTemplateProps {
   school: SchoolProfile;
@@ -24,6 +31,8 @@ interface AdmitCardTemplateProps {
   templateVariant?: AdmitCardVariant;
   copyLabel?: string; // e.g. "STUDENT COPY" or "OFFICE COPY"
   language?: 'bn' | 'en';
+  modernAdmitLang?: ModernAdmitLanguage;
+  modernAdmitOptions?: ModernAdmitCustomOptions;
   academicClasses?: ClassInfo[];
 }
 
@@ -39,6 +48,8 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
   templateVariant = 'with_routine',
   copyLabel,
   language = 'bn',
+  modernAdmitLang,
+  modernAdmitOptions,
   academicClasses,
 }) => {
   const effectiveGroup = resolveEffectiveStudentGroup(student, academicClasses);
@@ -47,6 +58,44 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
   const isUltraHigh = subjectCount >= 11;
   const isHalfA4 = format === 'half_a4' || format === 'two_per_page';
   const isNoRoutine = templateVariant === 'no_routine';
+  const isModernBlue = templateVariant === 'modern_blue';
+  const isModernRoutine = templateVariant === 'modern_routine';
+
+  if (isModernBlue) {
+    return (
+      <ModernBlueAdmitCard
+        school={school}
+        student={student}
+        exam={exam}
+        routines={routines}
+        issueDate={issueDate}
+        compact={isHalfA4}
+        copyLabel={copyLabel}
+        showInstructions={instructionMode !== 'none'}
+        admitLang={modernAdmitLang || language}
+        customOptions={modernAdmitOptions}
+        academicClasses={academicClasses}
+      />
+    );
+  }
+
+  if (isModernRoutine) {
+    return (
+      <ModernRoutineAdmitCard
+        school={school}
+        student={student}
+        exam={exam}
+        routines={routines}
+        issueDate={issueDate}
+        compact={isHalfA4}
+        copyLabel={copyLabel}
+        showInstructions={instructionMode !== 'none'}
+        admitLang={modernAdmitLang || language}
+        customOptions={modernAdmitOptions}
+        academicClasses={academicClasses}
+      />
+    );
+  }
 
   // Determine effective density
   const effectiveDensity: 'standard' | 'compact' =
@@ -651,6 +700,8 @@ export const AdmitCardTemplate: React.FC<{
   pairedStudent?: Student;
   pairedRoutines?: ExamScheduleItem[];
   language?: 'bn' | 'en';
+  modernAdmitLang?: ModernAdmitLanguage;
+  modernAdmitOptions?: ModernAdmitCustomOptions;
   academicClasses?: ClassInfo[];
 }> = ({
   school,
@@ -666,12 +717,18 @@ export const AdmitCardTemplate: React.FC<{
   pairedStudent,
   pairedRoutines,
   language = 'bn',
+  modernAdmitLang,
+  modernAdmitOptions,
   academicClasses,
 }) => {
+  const isModernStyled = templateVariant === 'modern_blue' || templateVariant === 'modern_routine';
+  const isModernBlue = isModernStyled;
+  const outerMaxClass = templateVariant === 'modern_routine' ? 'max-w-[980px]' : isModernStyled ? 'max-w-[960px]' : 'max-w-3xl';
+
   // Case 1: Standard A4 Full Page
   if (format === 'a4_full') {
     return (
-      <div className="w-full max-w-3xl mx-auto print:max-w-none print:w-full print:m-0">
+      <div className={`w-full ${outerMaxClass} mx-auto print:max-w-none print:w-full print:m-0`}>
         <SingleAdmitCard
           school={school}
           student={student}
@@ -683,6 +740,8 @@ export const AdmitCardTemplate: React.FC<{
           density={density}
           templateVariant={templateVariant}
           language={language}
+          modernAdmitLang={modernAdmitLang}
+          modernAdmitOptions={modernAdmitOptions}
           academicClasses={academicClasses}
         />
       </div>
@@ -692,7 +751,7 @@ export const AdmitCardTemplate: React.FC<{
   // Case 2: Half A4 Single Card
   if (format === 'half_a4') {
     return (
-      <div className="w-full max-w-3xl mx-auto print:max-w-none print:w-full print:m-0">
+      <div className={`w-full ${outerMaxClass} mx-auto print:max-w-none print:w-full print:m-0`}>
         <SingleAdmitCard
           school={school}
           student={student}
@@ -703,8 +762,17 @@ export const AdmitCardTemplate: React.FC<{
           instructionMode={instructionMode}
           density={density}
           templateVariant={templateVariant}
-          copyLabel={language === 'bn' ? 'প্রবেশপত্র' : 'ADMIT CARD'}
+          copyLabel={
+            isModernBlue
+              ? undefined
+              : language === 'bn'
+                ? 'প্রবেশপত্র'
+                : 'ADMIT CARD'
+          }
           language={language}
+          modernAdmitLang={modernAdmitLang}
+          modernAdmitOptions={modernAdmitOptions}
+          academicClasses={academicClasses}
         />
         {/* Scissor Cutting Guide */}
         <div className="my-3 text-center text-slate-400 font-mono text-[10px] flex items-center justify-center space-x-2 print:my-2">
@@ -719,11 +787,29 @@ export const AdmitCardTemplate: React.FC<{
   // Case 3: 2 Admit Cards per A4 Page (Paper Saver)
   const secondStudent = twoPerPageMode === 'two_students' && pairedStudent ? pairedStudent : student;
   const secondRoutines = twoPerPageMode === 'two_students' && pairedRoutines ? pairedRoutines : routines;
-  const firstLabel = twoPerPageMode === 'duplicate' ? (language === 'bn' ? 'শিক্ষার্থী কপি (Student Copy)' : 'STUDENT COPY') : undefined;
-  const secondLabel = twoPerPageMode === 'duplicate' ? (language === 'bn' ? 'অফিস কপি (Office Copy)' : 'OFFICE COPY') : undefined;
+  const firstLabel =
+    twoPerPageMode === 'duplicate'
+      ? modernAdmitLang === 'en'
+        ? 'STUDENT COPY'
+        : modernAdmitLang === 'bn'
+          ? 'শিক্ষার্থী কপি'
+          : language === 'bn'
+            ? 'শিক্ষার্থী কপি (Student Copy)'
+            : 'STUDENT COPY'
+      : undefined;
+  const secondLabel =
+    twoPerPageMode === 'duplicate'
+      ? modernAdmitLang === 'en'
+        ? 'OFFICE COPY'
+        : modernAdmitLang === 'bn'
+          ? 'অফিস কপি'
+          : language === 'bn'
+            ? 'অফিস কপি (Office Copy)'
+            : 'OFFICE COPY'
+      : undefined;
 
   return (
-    <div className="w-full max-w-3xl mx-auto print:max-w-none print:w-full print:m-0 space-y-3 print:space-y-2">
+    <div className={`w-full ${outerMaxClass} mx-auto print:max-w-none print:w-full print:m-0 space-y-3 print:space-y-2`}>
       {/* Top Card */}
       <SingleAdmitCard
         school={school}
@@ -737,6 +823,9 @@ export const AdmitCardTemplate: React.FC<{
         templateVariant={templateVariant}
         copyLabel={firstLabel}
         language={language}
+        modernAdmitLang={modernAdmitLang}
+        modernAdmitOptions={modernAdmitOptions}
+        academicClasses={academicClasses}
       />
 
       {/* Scissor Cutting Line */}
@@ -761,6 +850,9 @@ export const AdmitCardTemplate: React.FC<{
         templateVariant={templateVariant}
         copyLabel={secondLabel}
         language={language}
+        modernAdmitLang={modernAdmitLang}
+        modernAdmitOptions={modernAdmitOptions}
+        academicClasses={academicClasses}
       />
     </div>
   );

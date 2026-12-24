@@ -104,6 +104,8 @@ import {
   AdmitCardVariant,
   InstructionMode,
   TableDensity,
+  ModernAdmitLanguage,
+  ModernAdmitCustomOptions,
 } from '../certificates/AdmitCardTemplate';
 import { ExamSeatPlanTab } from './ExamSeatPlanTab';
 import { MeritPromotionModal } from './MeritPromotionModal';
@@ -283,6 +285,9 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
   const [showPrintAllAdmitCards, setShowPrintAllAdmitCards] = useState<boolean>(false);
   const [admitFormat, setAdmitFormat] = useState<AdmitCardFormat>('a4_full');
   const [admitTemplateVariant, setAdmitTemplateVariant] = useState<AdmitCardVariant>('with_routine');
+  const [modernAdmitLang, setModernAdmitLang] = useState<ModernAdmitLanguage>('en');
+  const [showModernAdmitEditor, setShowModernAdmitEditor] = useState<boolean>(false);
+  const [modernAdmitOptions, setModernAdmitOptions] = useState<ModernAdmitCustomOptions>({});
   const [admitTwoPerPageMode, setAdmitTwoPerPageMode] = useState<'duplicate' | 'two_students'>('duplicate');
   const [admitDensity, setAdmitDensity] = useState<TableDensity>('auto');
   const [admitInstructionMode, setAdmitInstructionMode] = useState<InstructionMode>('auto' as any);
@@ -2089,7 +2094,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                   <span>{language === 'bn' ? 'প্রবেশপত্র টেমপ্লেট:' : 'Admit Template:'}</span>
                 </span>
-                <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100">
+                <div className="inline-flex flex-wrap rounded-lg border border-slate-200 p-0.5 bg-slate-100 gap-0.5">
                   <button
                     type="button"
                     onClick={() => setAdmitTemplateVariant('with_routine')}
@@ -2112,9 +2117,147 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   >
                     {language === 'bn' ? 'টেমপ্লেট ২: রুটিন ছাড়া (ক্লিন কার্ড)' : 'Template 2: Without Routine'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdmitTemplateVariant('modern_blue')}
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                      admitTemplateVariant === 'modern_blue'
+                        ? 'bg-[#002664] text-white shadow-2xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'bn' ? 'টেমপ্লেট ৩: মডার্ন ব্লু ডিজাইন' : 'Template 3: Modern Blue'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdmitTemplateVariant('modern_routine')}
+                    className={`px-3 py-1 rounded-md font-bold text-xs transition-all whitespace-nowrap ${
+                      admitTemplateVariant === 'modern_routine'
+                        ? 'bg-[#00225E] text-[#FFE033] shadow-2xs'
+                        : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'bn' ? 'টেমপ্লেট ৪: মডার্ন ব্লু-গোল্ড (রুটিনসহ)' : 'Template 4: Modern Blue-Gold (Routine)'}
+                  </button>
                 </div>
               </div>
             </div>
+
+            {/* Template 3 & 4 Language & Customization Bar */}
+            {(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && (
+              <div className="mt-3 bg-blue-50/70 border border-blue-200 rounded-xl p-2.5 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-[#002664]">
+                      {language === 'bn' ? 'প্রবেশপত্রের ভাষা:' : 'Card Language:'}
+                    </span>
+                    <div className="inline-flex rounded-lg border border-blue-200 p-0.5 bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setModernAdmitLang('bn')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all ${
+                          modernAdmitLang === 'bn' ? 'bg-[#002664] text-white' : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        বাংলা
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModernAdmitLang('en')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all ${
+                          modernAdmitLang === 'en' ? 'bg-[#002664] text-white' : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        English
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModernAdmitLang('bilingual')}
+                        className={`px-2.5 py-1 rounded-md font-bold text-xs transition-all ${
+                          modernAdmitLang === 'bilingual' ? 'bg-[#002664] text-white' : 'text-slate-700 hover:text-slate-900'
+                        }`}
+                      >
+                        বাংলা + English
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowModernAdmitEditor((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold text-xs transition-colors ${
+                      showModernAdmitEditor
+                        ? 'bg-[#002664] text-white border-[#002664]'
+                        : 'bg-white text-[#002664] border-blue-300 hover:bg-blue-100/60'
+                    }`}
+                  >
+                    <PenTool className="w-3.5 h-3.5" />
+                    <span>{language === 'bn' ? 'কেন্দ্র / সময় / স্লোগান পরিবর্তন' : 'Customize Center / Time'}</span>
+                  </button>
+                </div>
+
+                {showModernAdmitEditor && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-blue-200">
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'উপস্থিতির সময়' : 'Reporting Time'}
+                      </label>
+                      <input
+                        type="text"
+                        value={modernAdmitOptions.reportingTime || ''}
+                        onChange={(e) => setModernAdmitOptions((p) => ({ ...p, reportingTime: e.target.value }))}
+                        placeholder={modernAdmitLang === 'bn' ? 'সকাল ০৮:৩০ টা' : '08:30 AM'}
+                        className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'পরীক্ষার কেন্দ্র' : 'Exam Center'}
+                      </label>
+                      <input
+                        type="text"
+                        value={modernAdmitOptions.examCenter || ''}
+                        onChange={(e) => setModernAdmitOptions((p) => ({ ...p, examCenter: e.target.value }))}
+                        placeholder={modernAdmitLang === 'bn' ? 'স্কুলের নাম (স্বয়ংক্রিয়)' : 'School name (auto)'}
+                        className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'স্কুলের স্লোগান / Motto' : 'School Motto'}
+                      </label>
+                      <input
+                        type="text"
+                        value={modernAdmitOptions.motto || ''}
+                        onChange={(e) => setModernAdmitOptions((p) => ({ ...p, motto: e.target.value }))}
+                        placeholder={modernAdmitLang === 'bn' ? 'শিখুন • বাড়ুন • এগিয়ে যান' : 'Learn • Grow • Excel'}
+                        className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
+                        {language === 'bn' ? 'বাম স্বাক্ষর পদবী' : 'Left Signatory Title'}
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={modernAdmitOptions.controllerTitle || ''}
+                          onChange={(e) => setModernAdmitOptions((p) => ({ ...p, controllerTitle: e.target.value }))}
+                          placeholder={modernAdmitLang === 'bn' ? 'পরীক্ষা নিয়ন্ত্রক' : 'Controller of Examinations'}
+                          className="w-full px-2.5 py-1 rounded-lg border border-blue-200 bg-white text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setModernAdmitOptions({})}
+                          className="px-2 py-1 rounded-lg border border-blue-300 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                        >
+                          {language === 'bn' ? 'রিসেট' : 'Reset'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Layout, Half-A4, Density & Instructions Toolbar */}
             <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
@@ -2216,7 +2359,17 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             {/* Smart Advisory Banner */}
             <div className="p-2.5 rounded-xl border text-xs bg-slate-50 flex items-center justify-between">
               <div className="flex items-center space-x-2">
-                {admitTemplateVariant === 'no_routine' ? (
+                {admitTemplateVariant === 'modern_routine' ? (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-[#00225E] font-bold text-[10px] flex items-center space-x-1">
+                    <Sparkles className="w-3 h-3 text-amber-600" />
+                    <span>{language === 'bn' ? 'মডার্ন ব্লু-গোল্ড (রুটিনসহ)' : 'Modern Blue-Gold (Routine)'}</span>
+                  </span>
+                ) : admitTemplateVariant === 'modern_blue' ? (
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-[#002664] font-bold text-[10px] flex items-center space-x-1">
+                    <Sparkles className="w-3 h-3 text-[#0088E8]" />
+                    <span>{language === 'bn' ? 'মডার্ন ব্লু ডিজাইন' : 'Modern Blue Design'}</span>
+                  </span>
+                ) : admitTemplateVariant === 'no_routine' ? (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] flex items-center space-x-1">
                     <Sparkles className="w-3 h-3 text-emerald-600" />
                     <span>{language === 'bn' ? 'রুটিন ছাড়া টেমপ্লেট' : 'No-Routine Template'}</span>
@@ -2233,7 +2386,15 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   </span>
                 )}
                 <span className="text-slate-700 font-medium text-[11px]">
-                  {admitTemplateVariant === 'no_routine' ? (
+                  {admitTemplateVariant === 'modern_routine' ? (
+                    language === 'bn'
+                      ? `টেমপ্লেট ৪ (মডার্ন ব্লু-গোল্ড রুটিনসহ প্রবেশপত্র) সক্রিয় — স্বয়ংক্রিয় পরীক্ষার রুটিন, নির্দেশনা ও QR-সহ বাংলা/English/উভয় ভাষায় প্রিন্ট করুন!`
+                      : `Template 4 (Modern Blue-Gold with Exam Routine) is active — print in Bangla, English, or Bilingual with live exam schedule!`
+                  ) : admitTemplateVariant === 'modern_blue' ? (
+                    language === 'bn'
+                      ? `টেমপ্লেট ৩ (মডার্ন ব্লু ডিজাইন) সক্রিয় — বাংলা, English বা উভয় ভাষায় A4 ল্যান্ডস্কেপ অথবা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
+                      : `Template 3 (Modern Blue Design) is active — print in Bangla, English, or Bilingual (A4 Landscape or 2 Cards/Page)!`
+                  ) : admitTemplateVariant === 'no_routine' ? (
                     language === 'bn'
                       ? `রুটিন ছাড়া প্রবেশপত্র টেমপ্লেট সক্রিয় রয়েছে — পিতা-মাতার নাম, রোল, ছবি, কেন্দ্র ও নির্দেশনাসহ A4 বা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
                       : `Clean Admit Card (without exam routine) is active — supports A4, Half A4, 2 Cards/Page, bulk print, and custom rules!`
@@ -2256,6 +2417,20 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
           {/* Canvas */}
           <div className="flex justify-center bg-slate-100 p-4 md:p-8 rounded-2xl border border-slate-200 print:bg-white print:p-0 print:border-none">
+            {(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && (
+              <style>{`
+                @media print {
+                  @page {
+                    size: ${admitFormat === 'a4_full' ? 'A4 landscape' : 'A4 portrait'};
+                    margin: ${admitFormat === 'a4_full' ? '6mm' : '6mm'};
+                  }
+                  body {
+                    -webkit-print-color-adjust: exact !important;
+                    print-color-adjust: exact !important;
+                  }
+                }
+              `}</style>
+            )}
             {admitCardStudent ? (
               <div className="w-full">
                 {!showPrintAllAdmitCards ? (
@@ -2283,6 +2458,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         pairedStudent={pairedStd}
                         pairedRoutines={pairedRoutines}
                         language={language}
+                        modernAdmitLang={modernAdmitLang}
+                        modernAdmitOptions={modernAdmitOptions}
                         academicClasses={academicClasses}
                       />
                     );
@@ -2318,6 +2495,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               pairedStudent={secondStd}
                               pairedRoutines={secondRoutines}
                               language={language}
+                              modernAdmitLang={modernAdmitLang}
+                              modernAdmitOptions={modernAdmitOptions}
                               academicClasses={academicClasses}
                             />
                           </div>
@@ -2339,6 +2518,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               density={admitDensity}
                               templateVariant={admitTemplateVariant}
                               language={language}
+                              modernAdmitLang={modernAdmitLang}
+                              modernAdmitOptions={modernAdmitOptions}
                               academicClasses={academicClasses}
                             />
                           </div>

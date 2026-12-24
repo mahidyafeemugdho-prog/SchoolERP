@@ -601,9 +601,9 @@ describe('Class-wise Fee Presets & Last Date Due List Integration', () => {
     });
 
     const ids = presets.map((p) => p.id);
-    // Admission & Tuition stay intact
+    // Admission stays intact; Monthly Tuition is handled via the 12-month grid (not duplicated in presets)
     expect(presets.find((p) => p.id === 'admission')?.defaultAmount).toBe(2500);
-    expect(presets.find((p) => p.id === 'tuition')?.defaultAmount).toBe(1200);
+    expect(ids).not.toContain('tuition');
     // Deleted standard columns MUST NOT appear with 0৳
     expect(ids).not.toContain('exam_mt1');
     expect(ids).not.toContain('exam_sem1');
@@ -615,10 +615,58 @@ describe('Class-wise Fee Presets & Last Date Due List Integration', () => {
     // Added custom column appears with Class 10 override (650), while 0-rate custom column for this class is omitted
     expect(presets.find((p) => p.id === 'custom_fee_science_fair')?.defaultAmount).toBe(650);
     expect(ids).not.toContain('custom_fee_zero_nursery_only');
-    // Removed Tour & Sports default presets do not appear, while Transport remains
+    // Removed Tour & Sports default presets do not appear; Transport does NOT appear when student has no active transport
     expect(ids).not.toContain('tour');
     expect(ids).not.toContain('sports');
-    expect(ids).toContain('transport');
+    expect(ids).not.toContain('transport');
+
+    // Transport preset DOES appear with student's assigned fare when active transport is mapped
+    const activeTransport = {
+      id: 'st_tr_1',
+      studentId: 'stu_tr_1',
+      studentName: 'Bus Student',
+      studentNameBn: 'বাস শিক্ষার্থী',
+      className: 'Class 10',
+      section: 'A',
+      roll: '01',
+      guardianPhone: '01700000000',
+      routeId: 'r1',
+      routeName: 'Route 1',
+      pickupPoint: 'Gate',
+      monthlyFare: 900,
+      assignedDate: '2026-01-01',
+      status: 'active' as const,
+    };
+    const transportPresets = buildClassFeePresetItems({
+      classFee: class10Fee,
+      hiddenStandardColumns: hidden,
+      customColumns,
+      transport: activeTransport,
+    });
+    expect(transportPresets.find((p) => p.id === 'transport')?.defaultAmount).toBe(900);
+
+    const customTransportPresets = buildClassFeePresetItems({
+      classFee: class10Fee,
+      hiddenStandardColumns: hidden,
+      customColumns: [
+        ...customColumns,
+        { id: 'bus_col', nameEn: 'Transport Fee', nameBn: 'পরিবহন ফি', defaultAmount: 1500 },
+      ],
+      transport: activeTransport,
+    });
+    expect(customTransportPresets.find((p) => p.id === 'custom_bus_col')?.defaultAmount).toBe(1500);
+
+    // Non-transport student does NOT see custom transport fee column either
+    const nonTransportCustomPresets = buildClassFeePresetItems({
+      classFee: class10Fee,
+      hiddenStandardColumns: hidden,
+      customColumns: [
+        { id: 'bus_col', nameEn: 'Transport Fee', nameBn: 'পরিবহন ফি', defaultAmount: 1500 },
+      ],
+      transport: null,
+    });
+    expect(nonTransportCustomPresets.map((p) => p.id)).not.toContain('custom_bus_col');
+    expect(nonTransportCustomPresets.map((p) => p.id)).not.toContain('transport');
   });
 
   it('shows Admission Fee ONLY for new admission students and excludes it for old/promoted students', () => {
@@ -670,20 +718,20 @@ describe('Class-wise Fee Presets & Last Date Due List Integration', () => {
     expect(promoted.admissionType).toBe('old');
     expect(isNewAdmissionStudent(promoted, '2027')).toBe(false);
 
-    // Preset items check: New student gets admission + tuition + session; Old student does NOT get admission
+    // Preset items check: New student gets admission + session; Old student does NOT get admission; neither gets duplicate tuition preset
     const newPresets = buildClassFeePresetItems({
       classFee: class10Fee,
       isNewAdmission: isNewAdmissionStudent(newStudent, '2026'),
     });
     expect(newPresets.map((p) => p.id)).toContain('admission');
-    expect(newPresets.map((p) => p.id)).toContain('tuition');
+    expect(newPresets.map((p) => p.id)).not.toContain('tuition');
 
     const oldPresets = buildClassFeePresetItems({
       classFee: class10Fee,
       isNewAdmission: isNewAdmissionStudent(explicitOldStudent, '2026'),
     });
     expect(oldPresets.map((p) => p.id)).not.toContain('admission');
-    expect(oldPresets.map((p) => p.id)).toContain('tuition');
+    expect(oldPresets.map((p) => p.id)).not.toContain('tuition');
     expect(oldPresets.map((p) => p.id)).toContain('session');
 
     // Pre-session intake (e.g. Dec 2026 admission for 2027 Session) stays New Admission
@@ -1033,7 +1081,7 @@ describe('Student Fee Concessions — Scholarships, Half-Free, Full-Free & Custo
     expect(higherRes.extraAmount).toBe(500);
     expect(StorageService.getStudentDueFees(customHigherStudent, '2026-01-15')[0].amount).toBe(1500);
 
-    // Preset items reflect the student's effective tuition rate
+    // Preset items exclude redundant monthly tuition (monthly selector grid reflects effective concession rate)
     const classFee: ClassFeeConfig = {
       className: 'Class 10',
       classNameBn: 'দশম শ্রেণি',
@@ -1045,7 +1093,8 @@ describe('Student Fee Concessions — Scholarships, Half-Free, Full-Free & Custo
       classFee,
       studentTuitionRate: resolveStudentMonthlyTuition(halfStudent, 1000).effectiveRate,
     });
-    expect(presets.find((p) => p.id === 'tuition')?.defaultAmount).toBe(500);
+    expect(presets.find((p) => p.id === 'tuition')).toBeUndefined();
+    expect(presets.find((p) => p.id === 'transport')).toBeUndefined();
   });
 });
 

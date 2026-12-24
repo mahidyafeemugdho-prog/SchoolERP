@@ -122,6 +122,14 @@ export const canEditOrDeleteInvoice = (role?: UserRole | null): boolean => {
 };
 
 /**
+ * Admin roles (super_admin, admin, master_admin) may add, edit, or delete
+ * POS / store & canteen catalog items. Accountants can only sell items.
+ */
+export const canManagePosCatalog = (role?: UserRole | null): boolean => {
+  return role === 'super_admin' || role === 'admin' || role === 'master_admin';
+};
+
+/**
  * Teachers can view notices, class routines, and exam routines,
  * but ONLY school admins (super_admin, admin, master_admin) may create, edit, or delete them.
  */

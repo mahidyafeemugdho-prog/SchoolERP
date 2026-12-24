@@ -1016,7 +1016,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   const selectedStudentTransport = useMemo(() => {
     if (!selectedStudent) return undefined;
     return StorageService.getStudentTransportByStudentId(selectedStudent.id);
-  }, [selectedStudent]);
+  }, [selectedStudent, syncTick, activeTab]);
 
   // Selected student's comprehensive dues (unpaid invoices + overdue scheduled fees + transport)
   const studentAllDues = useMemo(() => {
@@ -1291,6 +1291,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       customColumns: customCols,
       transport,
       standardDeadlines,
+      includeFallbackActivities: false,
       isNewAdmission,
       studentTuitionRate: studentEffectiveTuition,
     }).map((item) => ({
@@ -3289,45 +3290,47 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                         </div>
                       </div>
 
-                      {/* Quick Preset Buttons (Dynamic based on selected student's class, admission, custom & bus) */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold text-slate-700 uppercase flex items-center space-x-1">
-                            <Sparkles className="w-3 h-3 text-amber-500" />
-                            <span>
-                              {language === 'bn'
-                                ? `শ্রেণি প্রিসেট (${selectedStudent?.className || 'Class'}):`
-                                : `Class Presets for ${selectedStudent?.className || 'Student'}:`}
+                      {/* Quick Preset Buttons (Dynamic based on selected student's class, admission, custom & active bus) */}
+                      {dynamicPresets.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-bold text-slate-700 uppercase flex items-center space-x-1">
+                              <Sparkles className="w-3 h-3 text-amber-500" />
+                              <span>
+                                {language === 'bn'
+                                  ? `শ্রেণি প্রিসেট (${selectedStudent?.className || 'Class'}):`
+                                  : `Class Presets for ${selectedStudent?.className || 'Student'}:`}
+                              </span>
                             </span>
-                          </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {dynamicPresets.map((preset) => {
+                              const Icon = preset.icon || Sparkles;
+                              const isDup = checkDuplicateFee(preset.nameBn, `${academicYear} Session`, [preset.nameEn]).isDuplicate;
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  onClick={() => handleAddPreset(preset)}
+                                  className={`flex items-center space-x-1 px-2.5 py-1 border rounded-lg font-semibold transition-colors shadow-2xs text-[11px] ${
+                                    isDup
+                                      ? 'bg-amber-50/80 border-amber-300 text-amber-900 hover:bg-amber-100'
+                                      : 'bg-white border-slate-200 text-slate-800 hover:border-emerald-500 hover:bg-emerald-50/50'
+                                  }`}
+                                  title={isDup ? 'পূর্বে পরিশোধিত ফি - ক্লিক করলে নিশ্চিতকরণ সতর্কতা আসবে' : preset.nameEn}
+                                >
+                                  <Icon className={`w-3 h-3 shrink-0 ${isDup ? 'text-amber-600' : 'text-emerald-600'}`} />
+                                  <span className="truncate">{language === 'bn' ? preset.nameBn : preset.nameEn}</span>
+                                  <span className="text-[10px] text-blue-700 font-bold font-mono">({preset.defaultAmount}৳)</span>
+                                  {isDup && (
+                                    <span className="text-[8px] bg-amber-200/90 text-amber-800 px-1 rounded font-bold">পূর্বে প্রদত্ত</span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {dynamicPresets.map((preset) => {
-                            const Icon = preset.icon || Sparkles;
-                            const isDup = checkDuplicateFee(preset.nameBn, `${academicYear} Session`, [preset.nameEn]).isDuplicate;
-                            return (
-                              <button
-                                key={preset.id}
-                                type="button"
-                                onClick={() => handleAddPreset(preset)}
-                                className={`flex items-center space-x-1 px-2.5 py-1 border rounded-lg font-semibold transition-colors shadow-2xs text-[11px] ${
-                                  isDup
-                                    ? 'bg-amber-50/80 border-amber-300 text-amber-900 hover:bg-amber-100'
-                                    : 'bg-white border-slate-200 text-slate-800 hover:border-emerald-500 hover:bg-emerald-50/50'
-                                }`}
-                                title={isDup ? 'পূর্বে পরিশোধিত ফি - ক্লিক করলে নিশ্চিতকরণ সতর্কতা আসবে' : preset.nameEn}
-                              >
-                                <Icon className={`w-3 h-3 shrink-0 ${isDup ? 'text-amber-600' : 'text-emerald-600'}`} />
-                                <span className="truncate">{language === 'bn' ? preset.nameBn : preset.nameEn}</span>
-                                <span className="text-[10px] text-blue-700 font-bold font-mono">({preset.defaultAmount}৳)</span>
-                                {isDup && (
-                                  <span className="text-[8px] bg-amber-200/90 text-amber-800 px-1 rounded font-bold">পূর্বে প্রদত্ত</span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                      )}
 
                       {/* Add Custom Fee Item */}
                       <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/60 space-y-1.5">

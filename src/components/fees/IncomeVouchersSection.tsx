@@ -18,6 +18,7 @@ import { ExpenseSummaryPrintModal, IncomeSummaryPrintModal } from './FinancePrin
 import { useTransactionPasswordGuard } from './TransactionPasswordModal';
 import { DocumentQrCode } from '../common/DocumentQrCode';
 import { buildIncomeVoucherQrPayload } from '../../utils/qrSvgHelper';
+import { canManagePosCatalog } from '../../utils/permissions';
 import {
   DateFilterPeriod,
   getPeriodDisplayLabel,
@@ -374,6 +375,7 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
   initialSubMode = 'income',
   externalCreateSignal = 0,
 }) => {
+  const canEditPosItems = canManagePosCatalog(activeRole);
   const [subMode, setSubMode] = useState<'income' | 'expense' | 'catalog'>(initialSubMode);
   const [saleItems, setSaleItems] = useState<SaleItem[]>(() => StorageService.getSaleItems());
   const { authorizeTransaction, authModalElement } = useTransactionPasswordGuard(language);
@@ -667,6 +669,7 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
 
   // Handlers
   const handleLoadStarterCatalog = () => {
+    if (!canEditPosItems) return;
     const existing = StorageService.getSaleItems();
     const existingKeys = new Set(
       existing.map((e) => `${e.nameBn.trim().toLowerCase()}|${e.nameEn.trim().toLowerCase()}`)
@@ -1014,6 +1017,7 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
 
   // Catalog CRUD handlers
   const handleOpenCatalogModal = (item?: SaleItem) => {
+    if (!canEditPosItems) return;
     if (item) {
       setEditingSaleItem(item);
       setItemNameBn(item.nameBn);
@@ -1047,6 +1051,7 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
     trackStock?: boolean;
     fromCatalog: boolean;
   }) => {
+    if (!canEditPosItems) return;
     if (poolItem.fromCatalog && poolItem.id) {
       const existing = saleItems.find((it) => it.id === poolItem.id);
       if (existing) {
@@ -1074,33 +1079,80 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
     handleOpenCatalogModal(matched);
   };
 
+  const handleDeleteQuickPickItem = (poolItem: {
+    id?: string;
+    nameBn: string;
+    nameEn: string;
+    category: SaleItemCategory;
+    unitPrice: number;
+    unit?: string;
+    stockQty?: number;
+    trackStock?: boolean;
+    fromCatalog: boolean;
+  }) => {
+    if (!canEditPosItems) return;
+    if (poolItem.fromCatalog && poolItem.id) {
+      const existing = saleItems.find((it) => it.id === poolItem.id);
+      if (existing) {
+        setConfirmDeleteCatalogItem(existing);
+        return;
+      }
+    }
+    const existing = StorageService.getSaleItems();
+    const baseCatalog: SaleItem[] =
+      existing.length > 0
+        ? existing
+        : STARTER_CATALOG_PRESETS.map((preset, idx) => ({
+            ...preset,
+            id: `sale_${Date.now()}_${idx}`,
+            createdAt: new Date().toISOString(),
+          }));
+    if (existing.length === 0) {
+      StorageService.saveSaleItems(baseCatalog);
+      setSaleItems(baseCatalog);
+    }
+    const matched = baseCatalog.find(
+      (it) => it.nameBn === poolItem.nameBn && it.category === poolItem.category
+    );
+    if (matched) {
+      setConfirmDeleteCatalogItem(matched);
+    }
+  };
+
   const handleSaveCatalogItem = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditPosItems) return;
     if (!itemNameBn.trim() && !itemNameEn.trim()) return;
     if (editingSaleItem) {
-      StorageService.updateSaleItem({
-        ...editingSaleItem,
-        nameBn: itemNameBn.trim() || itemNameEn.trim(),
-        nameEn: itemNameEn.trim() || itemNameBn.trim(),
-        category: itemCategory,
-        unitPrice: Number(itemUnitPrice) || 0,
-        unit: itemUnit.trim() || 'টি',
-        stockQty: Number(itemStockQty) || 0,
-        trackStock: itemTrackStock,
-      });
+      StorageService.updateSaleItem(
+        {
+          ...editingSaleItem,
+          nameBn: itemNameBn.trim() || itemNameEn.trim(),
+          nameEn: itemNameEn.trim() || itemNameBn.trim(),
+          category: itemCategory,
+          unitPrice: Number(itemUnitPrice) || 0,
+          unit: itemUnit.trim() || 'টি',
+          stockQty: Number(itemStockQty) || 0,
+          trackStock: itemTrackStock,
+        },
+        activeRole
+      );
     } else {
-      StorageService.addSaleItem({
-        id: `sale_${Date.now()}`,
-        nameBn: itemNameBn.trim() || itemNameEn.trim(),
-        nameEn: itemNameEn.trim() || itemNameBn.trim(),
-        category: itemCategory,
-        unitPrice: Number(itemUnitPrice) || 0,
-        unit: itemUnit.trim() || 'টি',
-        stockQty: Number(itemStockQty) || 0,
-        trackStock: itemTrackStock,
-        isActive: true,
-        createdAt: new Date().toISOString(),
-      });
+      StorageService.addSaleItem(
+        {
+          id: `sale_${Date.now()}`,
+          nameBn: itemNameBn.trim() || itemNameEn.trim(),
+          nameEn: itemNameEn.trim() || itemNameBn.trim(),
+          category: itemCategory,
+          unitPrice: Number(itemUnitPrice) || 0,
+          unit: itemUnit.trim() || 'টি',
+          stockQty: Number(itemStockQty) || 0,
+          trackStock: itemTrackStock,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        },
+        activeRole
+      );
     }
     setSaleItems(StorageService.getSaleItems());
     setShowCatalogModal(false);
@@ -1112,10 +1164,17 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
   };
 
   const handleConfirmDeleteCatalogItem = () => {
-    if (!confirmDeleteCatalogItem) return;
-    StorageService.deleteSaleItem(confirmDeleteCatalogItem.id);
+    if (!confirmDeleteCatalogItem || !canEditPosItems) return;
+    const removedName = confirmDeleteCatalogItem.nameBn;
+    StorageService.deleteSaleItem(confirmDeleteCatalogItem.id, activeRole);
     setSaleItems(StorageService.getSaleItems());
     setConfirmDeleteCatalogItem(null);
+    showBanner(
+      language === 'bn'
+        ? `✓ "${removedName}" আইটেমটি তালিকা থেকে মুছে ফেলা হয়েছে।`
+        : `✓ "${removedName}" removed from the catalog.`,
+      'info'
+    );
   };
 
   const renderCategoryBadge = (cat: SaleItemCategory | 'Mixed') => {
@@ -1226,7 +1285,7 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
               <span>{language === 'bn' ? 'নতুন ব্যয় ভাউচার' : 'New Expense Voucher'}</span>
             </button>
           )}
-          {canManage && subMode === 'catalog' && (
+          {canEditPosItems && subMode === 'catalog' && (
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1278,6 +1337,16 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
             {language === 'bn'
               ? 'নিরাপত্তা নীতি: আয় বা ব্যয় ভাউচার তৈরি হওয়ার পর হিসাবরক্ষক সেটি এডিট বা ডিলিট করতে পারবেন না — শুধুমাত্র সুপার অ্যাডমিন সংশোধন বা ডিলিট করতে পারবেন।'
               : 'Audit lock: Created income & expense vouchers cannot be edited or deleted by Accountants — only Super Admin can edit or delete them.'}
+          </span>
+        </div>
+      )}
+      {canManage && !canEditPosItems && subMode === 'catalog' && (
+        <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center gap-2 text-xs text-amber-900 font-medium print:hidden">
+          <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            {language === 'bn'
+              ? 'নিরাপত্তা নীতি: POS আইটেমের দাম, স্টক ও তালিকা শুধুমাত্র অ্যাডমিন বা সুপার অ্যাডমিন যোগ, এডিট বা ডিলিট করতে পারবেন — হিসাবরক্ষক শুধুমাত্র বিক্রয় করতে পারবেন।'
+              : 'Access policy: Only Admin or Super Admin can add, edit, or delete POS catalog items — Accountants can only sell items.'}
           </span>
         </div>
       )}
@@ -1842,24 +1911,26 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
                   ? 'বই, খাতা, কলম, সিঙ্গারা, সমুচা, কেক, বিস্কুট, জুস ও স্কুল টাই এক ক্লিকে লোড করতে পারেন অথবা নিজের মতো নতুন আইটেম যোগ করতে পারেন।'
                   : 'Load popular Bangladeshi school books, notebooks, pens, canteen snacks & uniforms in one click or add custom items.'}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleLoadStarterCatalog}
-                  className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>{language === 'bn' ? 'জনপ্রিয় বই, খাতা ও খাবার লোড করুন' : 'Load Popular Items'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOpenCatalogModal()}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{language === 'bn' ? 'কাস্টম আইটেম যোগ করুন' : 'Add Custom Item'}</span>
-                </button>
-              </div>
+              {canEditPosItems && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleLoadStarterCatalog}
+                    className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>{language === 'bn' ? 'জনপ্রিয় বই, খাতা ও খাবার লোড করুন' : 'Load Popular Items'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCatalogModal()}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{language === 'bn' ? 'কাস্টম আইটেম যোগ করুন' : 'Add Custom Item'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -1907,22 +1978,37 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
                         <span className="text-[11px] text-slate-400"> / {item.unit || 'টি'}</span>
                       </div>
                       <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCatalogModal(item)}
-                          className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
-                          title={language === 'bn' ? 'এডিট' : 'Edit'}
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteCatalogItem(item)}
-                          className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
-                          title={language === 'bn' ? 'মুছে ফেলুন' : 'Delete'}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canEditPosItems ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCatalogModal(item)}
+                              className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
+                              title={language === 'bn' ? 'এডিট' : 'Edit'}
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCatalogItem(item)}
+                              className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                              title={language === 'bn' ? 'মুছে ফেলুন' : 'Delete'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : canManage ? (
+                          <span
+                            className="inline-flex items-center p-1.5 text-slate-400 bg-slate-100 rounded-lg border border-slate-200 cursor-not-allowed"
+                            title={
+                              language === 'bn'
+                                ? 'শুধুমাত্র অ্যাডমিন POS আইটেম এডিট বা ডিলিট করতে পারবেন'
+                                : 'Only Admin can edit or delete POS items'
+                            }
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                   </div>
@@ -2015,15 +2101,17 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
                         className="pl-7 pr-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs w-40"
                       />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCatalogModal()}
-                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] whitespace-nowrap flex items-center gap-1"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>{language === 'bn' ? 'নতুন আইটেম / স্টক' : 'Add Item / Stock'}</span>
-                    </button>
-                    {saleItems.length === 0 && (
+                    {canEditPosItems && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCatalogModal()}
+                        className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-[11px] whitespace-nowrap flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>{language === 'bn' ? 'নতুন আইটেম / স্টক' : 'Add Item / Stock'}</span>
+                      </button>
+                    )}
+                    {canEditPosItems && saleItems.length === 0 && (
                       <button
                         type="button"
                         onClick={handleLoadStarterCatalog}
@@ -2044,7 +2132,9 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => handleAddQuickPickToCart(item)}
-                        className="text-left p-2.5 pr-7 w-full h-full flex flex-col justify-between gap-1.5"
+                        className={`text-left p-2.5 w-full h-full flex flex-col justify-between gap-1.5 ${
+                          canEditPosItems ? 'pr-12' : ''
+                        }`}
                       >
                         <div className="font-bold text-slate-900 text-[11px] leading-snug line-clamp-2">
                           {language === 'bn' ? item.nameBn : item.nameEn || item.nameBn}
@@ -2064,17 +2154,34 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
                           )}
                         </div>
                       </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleEditQuickPickItem(item);
-                        }}
-                        className="absolute top-1.5 right-1.5 p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors"
-                        title={language === 'bn' ? 'দাম ও স্টক এডিট করুন' : 'Edit Price & Stock'}
-                      >
-                        <Edit2 className="w-3 h-3" />
-                      </button>
+                      {canEditPosItems && (
+                        <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleEditQuickPickItem(item);
+                            }}
+                            className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors"
+                            title={language === 'bn' ? 'দাম ও স্টক এডিট করুন' : 'Edit Price & Stock'}
+                            aria-label={language === 'bn' ? 'এডিট করুন' : 'Edit item'}
+                          >
+                            <Edit2 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteQuickPickItem(item);
+                            }}
+                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
+                            title={language === 'bn' ? 'আইটেম মুছে ফেলুন' : 'Delete Item'}
+                            aria-label={language === 'bn' ? 'মুছে ফেলুন' : 'Delete item'}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2454,7 +2561,7 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
       )}
 
       {/* CATALOG ITEM ADD/EDIT MODAL */}
-      {showCatalogModal && (
+      {showCatalogModal && canEditPosItems && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs print:hidden">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 text-xs">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -2825,8 +2932,8 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
       )}
 
       {/* DELETE CONFIRMATION MODAL FOR CATALOG ITEM */}
-      {confirmDeleteCatalogItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs print:hidden">
+      {confirmDeleteCatalogItem && canEditPosItems && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs print:hidden">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-sm w-full p-5 text-xs space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2 bg-rose-50 text-rose-600 rounded-xl shrink-0">

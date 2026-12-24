@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { canEditOrDeleteInvoice, canEditOrDeleteFinanceRecord } from '../permissions';
+import { canEditOrDeleteInvoice, canEditOrDeleteFinanceRecord, canManagePosCatalog } from '../permissions';
 import { Expense, FeeInvoice, FeePayment } from '../../types';
 
 const mockLocalMap: Record<string, string> = {};
@@ -329,5 +329,51 @@ describe('Finance Edit/Delete Role Permissions (Invoices, Receipts, Expenses, Ca
     expect(StorageService.deleteIncomeVoucher('inc_test_1', 'super_admin')).toBe(true);
     expect(StorageService.getIncomeVouchers().find((v) => v.id === 'inc_test_1')).toBeUndefined();
     expect(StorageService.getSaleItems().find((i) => i.id === 'sale_khata_1')?.stockQty).toBe(50);
+  });
+
+  it('allows Admin/Super Admin to add, edit, and delete POS catalog items while blocking Accountant', () => {
+    expect(canManagePosCatalog('super_admin')).toBe(true);
+    expect(canManagePosCatalog('master_admin')).toBe(true);
+    expect(canManagePosCatalog('admin')).toBe(true);
+    expect(canManagePosCatalog('accountant')).toBe(false);
+    expect(canManagePosCatalog('teacher')).toBe(false);
+    expect(canManagePosCatalog('student')).toBe(false);
+    expect(canManagePosCatalog(null)).toBe(false);
+
+    const posItem = {
+      id: 'sale_pen_1',
+      nameBn: 'বলপেন',
+      nameEn: 'Ballpen',
+      category: 'Stationery' as const,
+      unitPrice: 10,
+      unit: 'টি',
+      stockQty: 100,
+      trackStock: true,
+      isActive: true,
+    };
+
+    // Accountant CANNOT add
+    expect(StorageService.addSaleItem(posItem, 'accountant')).toBe(false);
+    expect(StorageService.getSaleItems().find((it) => it.id === 'sale_pen_1')).toBeUndefined();
+
+    // Admin CAN add
+    expect(StorageService.addSaleItem(posItem, 'admin')).toBe(true);
+    expect(StorageService.getSaleItems().find((it) => it.id === 'sale_pen_1')?.unitPrice).toBe(10);
+
+    // Accountant CANNOT edit
+    expect(StorageService.updateSaleItem({ ...posItem, unitPrice: 99 }, 'accountant')).toBe(false);
+    expect(StorageService.getSaleItems().find((it) => it.id === 'sale_pen_1')?.unitPrice).toBe(10);
+
+    // Admin CAN edit
+    expect(StorageService.updateSaleItem({ ...posItem, unitPrice: 15 }, 'admin')).toBe(true);
+    expect(StorageService.getSaleItems().find((it) => it.id === 'sale_pen_1')?.unitPrice).toBe(15);
+
+    // Accountant CANNOT delete
+    expect(StorageService.deleteSaleItem('sale_pen_1', 'accountant')).toBe(false);
+    expect(StorageService.getSaleItems().find((it) => it.id === 'sale_pen_1')).toBeDefined();
+
+    // Admin CAN delete
+    expect(StorageService.deleteSaleItem('sale_pen_1', 'admin')).toBe(true);
+    expect(StorageService.getSaleItems().find((it) => it.id === 'sale_pen_1')).toBeUndefined();
   });
 });

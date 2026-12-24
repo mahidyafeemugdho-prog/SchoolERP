@@ -150,7 +150,6 @@ export const STANDARD_FEE_COLUMN_DEFS: StandardFeeColumnDef[] = [
 // Order used inside the Fee Collection Counter ("শ্রেণি প্রিসেট")
 const COUNTER_STANDARD_ORDER: StandardFeeColumnId[] = [
   'admissionFee',
-  'tuitionFee',
   'sessionFee',
   'examFee1stModelTest',
   'examFee1stSemester',
@@ -464,12 +463,15 @@ export function buildClassFeePresetItems(params: {
     customColumns = [],
     transport = null,
     standardDeadlines = {},
-    includeFallbackActivities = true,
+    includeFallbackActivities = false,
     isNewAdmission = true,
     studentTuitionRate,
   } = params;
 
   const hiddenSet = new Set(hiddenStandardColumns);
+  const hasActiveTransport = Boolean(
+    transport && transport.status === 'active' && Number(transport.monthlyFare) > 0
+  );
   const items: ClassFeePresetItem[] = [];
 
   for (const colId of COUNTER_STANDARD_ORDER) {
@@ -503,8 +505,16 @@ export function buildClassFeePresetItems(params: {
         ? Number(classFee.customFees[col.id])
         : Number(col.defaultAmount || 0);
     if (rawAmt <= 0) continue;
-    customTokens.add(normalizeTitleToken(col.nameEn));
-    customTokens.add(normalizeTitleToken(col.nameBn));
+    const tokenEn = normalizeTitleToken(col.nameEn);
+    const tokenBn = normalizeTitleToken(col.nameBn);
+    const isTransportCustom =
+      tokenEn.includes('transport') ||
+      tokenBn.includes('transport') ||
+      tokenBn.includes('পরিবহন');
+    // Only show transport-related custom fees to students actively enrolled in transport
+    if (isTransportCustom && !hasActiveTransport) continue;
+    customTokens.add(tokenEn);
+    customTokens.add(tokenBn);
     items.push({
       id: `custom_${col.id}`,
       sourceType: 'custom',
@@ -524,7 +534,7 @@ export function buildClassFeePresetItems(params: {
       (t) => t.includes('transport') || t.includes('পরিবহন')
     );
     if (!hasCustomTransport) {
-      if (transport && transport.status === 'active' && Number(transport.monthlyFare) > 0) {
+      if (hasActiveTransport && transport) {
         items.push({
           id: 'transport',
           sourceType: 'transport',

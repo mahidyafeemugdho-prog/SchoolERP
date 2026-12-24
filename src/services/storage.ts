@@ -51,7 +51,7 @@ import {
   buildSuperAdminPublishMeta,
   buildSuperAdminRejectMeta,
 } from '../utils/approvalWorkflow';
-import { canEditOrDeleteInvoice, canEditOrDeleteFinanceRecord } from '../utils/permissions';
+import { canEditOrDeleteInvoice, canEditOrDeleteFinanceRecord, canManagePosCatalog } from '../utils/permissions';
 import {
   applyClassTeachersForClass,
   classHasGroups,
@@ -2456,18 +2456,30 @@ export const StorageService = {
       window.dispatchEvent(new CustomEvent('school_sale_items_updated'));
     }
   },
-  addSaleItem(item: SaleItem): void {
+  addSaleItem(item: SaleItem, actorRole?: UserRole | null): boolean {
+    if (actorRole !== undefined && !canManagePosCatalog(actorRole)) {
+      return false;
+    }
     const current = this.getSaleItems();
     this.saveSaleItems([item, ...current]);
+    return true;
   },
-  updateSaleItem(item: SaleItem): void {
+  updateSaleItem(item: SaleItem, actorRole?: UserRole | null): boolean {
+    if (actorRole !== undefined && !canManagePosCatalog(actorRole)) {
+      return false;
+    }
     const current = this.getSaleItems();
     const updated = current.map((it) => (it.id === item.id ? { ...item, updatedAt: new Date().toISOString() } : it));
     this.saveSaleItems(updated);
+    return true;
   },
-  deleteSaleItem(id: string): void {
+  deleteSaleItem(id: string, actorRole?: UserRole | null): boolean {
+    if (actorRole !== undefined && !canManagePosCatalog(actorRole)) {
+      return false;
+    }
     const current = this.getSaleItems();
     this.saveSaleItems(current.filter((it) => it.id !== id));
+    return true;
   },
   applySaleItemStockDelta(lineItems: IncomeVoucherLineItem[], direction: -1 | 1): void {
     if (!Array.isArray(lineItems) || lineItems.length === 0) return;
