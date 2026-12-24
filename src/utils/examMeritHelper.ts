@@ -3,6 +3,7 @@ import { calculateExamResultFromSubjects } from './grading';
 import { isStudentOptionalSubject } from './academicClasses';
 import { getMarksheetRowBreakdown } from './marksheetBreakdown';
 import { compareStudentsByRoll } from './studentSort';
+import { computeCombinedPaperGpaItems } from './secondaryTranscriptHelper';
 
 export interface SingleExamMeritInput {
   targetStudent: Student;
@@ -100,20 +101,18 @@ export function computeSingleExamStudentMeritRank({
     const relevantSubs = getSubjectsForStudent(std, classSubjects);
     let totalObtained = 0;
     let totalFullMarks = 0;
-    const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
     let subjectsWithMarksCount = 0;
-
+    const gpaItems = computeCombinedPaperGpaItems({
+      subjects: relevantSubs,
+      getMark: (subId) => getStudentMarkForSubject(std.id, subId),
+      isOptional: (sub) => isStudentOptionalSubject(std, sub),
+    });
     for (const sub of relevantSubs) {
       const m = getStudentMarkForSubject(std.id, sub.id);
       if (m) {
         totalFullMarks += sub.fullMarks;
         subjectsWithMarksCount++;
         totalObtained += m.total;
-        gpaItems.push({
-          gpa: m.gpa,
-          isFail: m.grade === 'F',
-          isOptional: isStudentOptionalSubject(std, sub),
-        });
       }
     }
 
@@ -203,20 +202,18 @@ export function computeClassExamMeritMap({
     const relevantSubs = getSubjectsForStudent(std, classSubjects);
     let totalObtained = 0;
     let totalFullMarks = 0;
-    const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
     let subjectsWithMarksCount = 0;
-
+    const gpaItems = computeCombinedPaperGpaItems({
+      subjects: relevantSubs,
+      getMark: (subId) => getStudentMarkForSubject(std.id, subId),
+      isOptional: (sub) => isStudentOptionalSubject(std, sub),
+    });
     for (const sub of relevantSubs) {
       const m = getStudentMarkForSubject(std.id, sub.id);
       if (m) {
         totalFullMarks += sub.fullMarks;
         subjectsWithMarksCount++;
         totalObtained += m.total;
-        gpaItems.push({
-          gpa: m.gpa,
-          isFail: m.grade === 'F',
-          isOptional: isStudentOptionalSubject(std, sub),
-        });
       }
     }
 

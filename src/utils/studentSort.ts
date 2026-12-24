@@ -141,47 +141,79 @@ export function sortStudentsByClassAndRoll<T extends SortableStudentLike>(list: 
   return [...list].sort(compareStudentsByClassAndRoll);
 }
 
+export function normalizeShiftCode(shift?: string | null): string {
+  const clean = String(shift || 'Day').trim().toLowerCase();
+  if (clean.startsWith('morn') || clean.includes('প্রভাতি')) return 'morning';
+  if (clean.startsWith('day') || clean.includes('দিবা')) return 'day';
+  if (clean.startsWith('eve') || clean.includes('সন্ধ্যা') || clean.includes('বৈকাল')) return 'evening';
+  return clean || 'day';
+}
+
 export interface SectionRollScopeParams {
   className?: string | null;
   section?: string | null;
+  shift?: string | null;
   session?: string | null;
+  matchSession?: boolean;
   status?: Student['status'];
   padLength?: number;
 }
 
-export function getNextAvailableRollForSection(
-  students: Array<Partial<Pick<Student, 'className' | 'section' | 'session' | 'status' | 'roll'>>>,
+function matchesRollScope(
+  s: Partial<Pick<Student, 'className' | 'section' | 'shift' | 'session' | 'status'>>,
   {
     className,
     section = 'A',
+    shift,
     session,
+    matchSession,
     status = 'active',
-    padLength = 2,
   }: SectionRollScopeParams
-): string {
+): boolean {
   const targetCls = String(className || '').trim().toLowerCase();
   const targetSec = normalizeSectionCode(section);
-  const targetSession = String(session || '').trim();
   const targetStatus = status || 'active';
+  const targetSession = String(session || '').trim();
+  const shouldMatchSession =
+    Boolean(targetSession) &&
+    (matchSession === true || (matchSession === undefined && targetStatus !== 'active'));
 
-  const matching = (students || []).filter((s) => {
-    if (String(s.className || '').trim().toLowerCase() !== targetCls) return false;
-    if (normalizeSectionCode(s.section) !== targetSec) return false;
-    if ((s.status || 'active') !== targetStatus) return false;
-    if (targetSession && String(s.session || '').trim() !== targetSession) return false;
-    return true;
-  });
+  if (String(s.className || '').trim().toLowerCase() !== targetCls) return false;
+  if (normalizeSectionCode(s.section) !== targetSec) return false;
+  if ((s.status || 'active') !== targetStatus) return false;
+  if (shift !== undefined && shift !== null && String(shift).trim() !== '') {
+    if (normalizeShiftCode(s.shift) !== normalizeShiftCode(shift)) return false;
+  }
+  if (shouldMatchSession && String(s.session || targetSession).trim() !== targetSession) {
+    return false;
+  }
+  return true;
+}
 
-  let maxNumericRoll = 0;
-  for (const s of matching) {
+/**
+ * Returns the first available positive roll number (01, 02, 03, ...) for the given
+ * class, section, and shift across active students (regardless of old/new session).
+ */
+export function getNextAvailableRollForSection(
+  students: Array<Partial<Pick<Student, 'className' | 'section' | 'shift' | 'session' | 'status' | 'roll'>>>,
+  params: SectionRollScopeParams
+): string {
+  const padLength = params.padLength ?? 2;
+  const usedNumbers = new Set<number>();
+
+  for (const s of students || []) {
+    if (!matchesRollScope(s, params)) continue;
     const parsed = parseRollNumber(s.roll);
-    if (parsed !== Number.MAX_SAFE_INTEGER && parsed > 0 && parsed > maxNumericRoll) {
-      maxNumericRoll = parsed;
+    if (parsed !== Number.MAX_SAFE_INTEGER && parsed > 0) {
+      usedNumbers.add(parsed);
     }
   }
 
-  const nextNum = Math.max(matching.length, maxNumericRoll) + 1;
-  return String(nextNum).padStart(padLength, '0');
+  let candidate = 1;
+  while (usedNumbers.has(candidate)) {
+    candidate++;
+  }
+  return String(candidate).padStart(padLength, '0');
 }
 
 export interface DuplicateRollCheckParams extends SectionRollScopeParams {
@@ -190,30 +222,96 @@ export interface DuplicateRollCheckParams extends SectionRollScopeParams {
 }
 
 export function isDuplicateRollInSection(
-  students: Array<Partial<Pick<Student, 'id' | 'className' | 'section' | 'session' | 'status' | 'roll'>>>,
-  {
-    className,
-    section = 'A',
-    roll,
-    session,
-    status = 'active',
-    excludeStudentId,
-  }: DuplicateRollCheckParams
+  students: Array<Partial<Pick<Student, 'id' | 'className' | 'section' | 'shift' | 'session' | 'status' | 'roll'>>>,
+  params: DuplicateRollCheckParams
 ): boolean {
-  const targetRollKey = normalizeRollComparisonKey(roll);
+  const targetRollKey = normalizeRollComparisonKey(params.roll);
   if (!targetRollKey) return false;
 
-  const targetCls = String(className || '').trim().toLowerCase();
-  const targetSec = normalizeSectionCode(section);
-  const targetSession = String(session || '').trim();
-  const targetStatus = status || 'active';
-
   return (students || []).some((s) => {
-    if (excludeStudentId && s.id === excludeStudentId) return false;
-    if (String(s.className || '').trim().toLowerCase() !== targetCls) return false;
-    if (normalizeSectionCode(s.section) !== targetSec) return false;
-    if ((s.status || 'active') !== targetStatus) return false;
-    if (targetSession && String(s.session || targetSession).trim() !== targetSession) return false;
+    if (params.excludeStudentId && s.id === params.excludeStudentId) return false;
+    if (!matchesRollScope(s, params)) return false;
     return normalizeRollComparisonKey(s.roll) === targetRollKey;
   });
 }
+
+/**
+ * Detects any pre-existing duplicate rolls among active students in the same
+ * (className, section, shift) regardless of session (e.g. old 2026 + new 2027 student
+ * both holding Roll 01). Keeps the earliest-admitted student's roll unchanged and
+ * reassigns later duplicates to the next available unique roll number.
+ */
+export function resolveDuplicateActiveRolls(students: Student[]): {
+  students: Student[];
+  changed: boolean;
+  fixedCount: number;
+} {
+  if (!Array.isArray(students) || students.length < 2) {
+    return { students, changed: false, fixedCount: 0 };
+  }
+
+  const groups = new Map<string, Student[]>();
+  for (const s of students) {
+    if ((s.status || 'active') !== 'active') continue;
+    const key = `${String(s.className || '').trim().toLowerCase()}|${normalizeSectionCode(s.section)}|${normalizeShiftCode(s.shift)}`;
+    const arr = groups.get(key);
+    if (arr) arr.push(s);
+    else groups.set(key, [s]);
+  }
+
+  const updatedRollById = new Map<string, string>();
+
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+
+    // Earliest admission date keeps its roll; ties broken by session, studentId, id
+    const ordered = [...group].sort((a, b) => {
+      const dateA = String(a.admissionDate || '9999-12-31');
+      const dateB = String(b.admissionDate || '9999-12-31');
+      if (dateA !== dateB) return dateA.localeCompare(dateB);
+      const sesA = String(a.session || '');
+      const sesB = String(b.session || '');
+      if (sesA !== sesB) return sesA.localeCompare(sesB);
+      return String(a.studentId || a.id).localeCompare(String(b.studentId || b.id));
+    });
+
+    const usedRollKeys = new Set<string>();
+    const usedNumbers = new Set<number>();
+    const duplicates: Student[] = [];
+
+    for (const s of ordered) {
+      const rollKey = normalizeRollComparisonKey(s.roll);
+      const parsed = parseRollNumber(s.roll);
+      if (rollKey && !usedRollKeys.has(rollKey)) {
+        usedRollKeys.add(rollKey);
+        if (parsed !== Number.MAX_SAFE_INTEGER && parsed > 0) {
+          usedNumbers.add(parsed);
+        }
+      } else {
+        duplicates.push(s);
+      }
+    }
+
+    for (const dup of duplicates) {
+      let candidate = 1;
+      while (usedNumbers.has(candidate) || usedRollKeys.has(String(candidate))) {
+        candidate++;
+      }
+      usedNumbers.add(candidate);
+      usedRollKeys.add(String(candidate));
+      updatedRollById.set(dup.id, String(candidate).padStart(2, '0'));
+    }
+  }
+
+  if (updatedRollById.size === 0) {
+    return { students, changed: false, fixedCount: 0 };
+  }
+
+  const next = students.map((s) => {
+    const newRoll = updatedRollById.get(s.id);
+    return newRoll !== undefined ? { ...s, roll: newRoll } : s;
+  });
+
+  return { students: next, changed: true, fixedCount: updatedRollById.size };
+}
+

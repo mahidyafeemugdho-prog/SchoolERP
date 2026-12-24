@@ -271,16 +271,18 @@ export const AdmissionsView: React.FC = () => {
     setEnrollStudentId(autoId);
 
     const defaultSection = getSectionsForClass(enq.applyingClass, academicClasses)[0] || 'A';
+    const defaultShift = isEarlyChildhoodClass(enq.applyingClass) ? 'Morning' : 'Day';
     const nextRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
       className: enq.applyingClass,
       section: defaultSection,
-      session,
+      shift: defaultShift,
+      matchSession: false,
       status: 'active',
     });
     lastAutoEnrollRollRef.current = nextRoll;
     setEnrollRoll(nextRoll);
     setEnrollSection(defaultSection);
-    setEnrollShift(isEarlyChildhoodClass(enq.applyingClass) ? 'Morning' : 'Day');
+    setEnrollShift(defaultShift);
     setEnrollGroup(classHasGroups(enq.applyingClass, academicClasses) ? 'Science' : 'General');
     setEnrollBloodGroup(enq.bloodGroup || 'Unknown');
     setEnrollPhotoUrl(enq.photoUrl || '');
@@ -308,15 +310,17 @@ export const AdmissionsView: React.FC = () => {
       isDuplicateRollInSection(StorageService.getStudents(), {
         className: targetEnquiry.applyingClass,
         section: targetSec,
+        shift: enrollShift,
         roll: enrollRoll,
-        session: enrollSession,
+        matchSession: false,
         status: 'active',
       })
     ) {
+      const shiftLabelBn = enrollShift === 'Morning' ? 'প্রভাতি (Morning)' : 'দিবা (Day)';
       setEnrollError(
         language === 'bn'
-          ? `${enrollSession} শিক্ষাবর্ষে ${targetEnquiry.applyingClass} শ্রেণির শাখা ${targetSec}-এ রোল ${enrollRoll} ইতোমধ্যে বিদ্যমান!`
-          : `Roll No ${enrollRoll} already exists in ${targetEnquiry.applyingClass} Section ${targetSec} (${enrollSession})!`
+          ? `${targetEnquiry.applyingClass} শ্রেণির শাখা ${targetSec} (${shiftLabelBn} শিফট)-এ রোল ${enrollRoll} ইতোমধ্যে অন্য শিক্ষার্থীর জন্য নেওয়া হয়েছে!`
+          : `Roll No ${enrollRoll} is already assigned in ${targetEnquiry.applyingClass} Section ${targetSec} (${enrollShift} Shift)!`
       );
       return;
     }
@@ -1035,7 +1039,8 @@ export const AdmissionsView: React.FC = () => {
                       const nextRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
                         className: targetEnquiry.applyingClass,
                         section: enrollSection,
-                        session: sess,
+                        shift: enrollShift,
+                        matchSession: false,
                         status: 'active',
                       });
                       lastAutoEnrollRollRef.current = nextRoll;
@@ -1099,21 +1104,56 @@ export const AdmissionsView: React.FC = () => {
                   <label className="block font-semibold mb-1 text-slate-700">
                     {language === 'bn' ? 'শ্রেণি রোল নম্বর *' : 'Class Roll Number *'}
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={enrollRoll}
-                    onChange={(e) => {
-                      setEnrollRoll(toEnNumber(e.target.value));
-                      setEnrollError('');
-                    }}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg font-bold text-slate-900 bg-white"
-                  />
-                  <p className="text-[10px] text-blue-700 mt-0.5 font-medium">
-                    {language === 'bn'
-                      ? `শাখা ${enrollSection}-এর রোল`
-                      : `Roll for Section ${enrollSection}`}
-                  </p>
+                  {(() => {
+                    const liveEnrollConflict =
+                      Boolean(enrollRoll) &&
+                      isDuplicateRollInSection(StorageService.getStudents(), {
+                        className: targetEnquiry.applyingClass,
+                        section: normalizeSectionCode(enrollSection),
+                        shift: enrollShift,
+                        roll: enrollRoll,
+                        matchSession: false,
+                        status: 'active',
+                      });
+                    const suggestedRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
+                      className: targetEnquiry.applyingClass,
+                      section: normalizeSectionCode(enrollSection),
+                      shift: enrollShift,
+                      matchSession: false,
+                      status: 'active',
+                    });
+                    return (
+                      <>
+                        <input
+                          type="text"
+                          required
+                          value={enrollRoll}
+                          onChange={(e) => {
+                            setEnrollRoll(toEnNumber(e.target.value));
+                            setEnrollError('');
+                          }}
+                          className={`w-full px-3 py-2 border rounded-lg font-bold ${
+                            liveEnrollConflict
+                              ? 'border-rose-400 bg-rose-50 text-rose-800'
+                              : 'border-slate-200 text-slate-900 bg-white'
+                          }`}
+                        />
+                        {liveEnrollConflict ? (
+                          <p className="text-[10px] text-rose-700 mt-0.5 font-bold">
+                            {language === 'bn'
+                              ? `রোল ${enrollRoll} ইতোমধ্যে নেওয়া হয়েছে! পরবর্তী ফাঁকা রোল: ${suggestedRoll}`
+                              : `Roll ${enrollRoll} is already taken! Next free: ${suggestedRoll}`}
+                          </p>
+                        ) : (
+                          <p className="text-[10px] text-blue-700 mt-0.5 font-medium">
+                            {language === 'bn'
+                              ? `শাখা ${enrollSection} (${enrollShift === 'Morning' ? 'প্রভাতি' : 'দিবা'}) • ফাঁকা রোল: ${suggestedRoll}`
+                              : `Sec ${enrollSection} (${enrollShift}) • Next free: ${suggestedRoll}`}
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 <div>
                   <label className="block font-semibold mb-1 text-slate-700">
@@ -1129,7 +1169,8 @@ export const AdmissionsView: React.FC = () => {
                         const nextRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
                           className: targetEnquiry.applyingClass,
                           section: nextSec,
-                          session: enrollSession,
+                          shift: enrollShift,
+                          matchSession: false,
                           status: 'active',
                         });
                         lastAutoEnrollRollRef.current = nextRoll;
@@ -1161,7 +1202,22 @@ export const AdmissionsView: React.FC = () => {
                   </label>
                   <select
                     value={enrollShift}
-                    onChange={(e) => setEnrollShift(e.target.value as any)}
+                    onChange={(e) => {
+                      const nextShift = e.target.value as any;
+                      setEnrollShift(nextShift);
+                      setEnrollError('');
+                      if (!enrollRoll || enrollRoll === lastAutoEnrollRollRef.current) {
+                        const nextRoll = getNextAvailableRollForSection(StorageService.getStudents(), {
+                          className: targetEnquiry.applyingClass,
+                          section: enrollSection,
+                          shift: nextShift,
+                          matchSession: false,
+                          status: 'active',
+                        });
+                        lastAutoEnrollRollRef.current = nextRoll;
+                        setEnrollRoll(nextRoll);
+                      }
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
                   >
                     <option value="Morning">Morning Shift (প্রভাতি)</option>

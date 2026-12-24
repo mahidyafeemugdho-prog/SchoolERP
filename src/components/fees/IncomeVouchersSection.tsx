@@ -16,6 +16,8 @@ import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
 import { PeriodFilterBar } from './PeriodFilterBar';
 import { ExpenseSummaryPrintModal, IncomeSummaryPrintModal } from './FinancePrintModals';
 import { useTransactionPasswordGuard } from './TransactionPasswordModal';
+import { DocumentQrCode } from '../common/DocumentQrCode';
+import { buildIncomeVoucherQrPayload } from '../../utils/qrSvgHelper';
 import {
   DateFilterPeriod,
   getPeriodDisplayLabel,
@@ -2752,12 +2754,25 @@ export const IncomeVouchersSection: React.FC<IncomeVouchersSectionProps> = ({
                 <p className="text-[11px] text-slate-600 mb-3 italic">Note: {printingVoucher.notes}</p>
               )}
 
-              <div className="pt-6 grid grid-cols-2 text-center text-[10px] text-slate-600 items-end">
+              <div className="pt-4 grid grid-cols-[1fr_auto_1fr] items-end gap-3 text-center text-[10px] text-slate-600">
                 <div>
                   <div className="w-40 mx-auto border-t border-slate-400 pt-1 font-semibold">
                     Cashier / Store Officer ({printingVoucher.receivedBy})
                   </div>
                 </div>
+                <DocumentQrCode
+                  payload={buildIncomeVoucherQrPayload({
+                    school,
+                    voucherNo: printingVoucher.voucherNo,
+                    receivedFrom: printingVoucher.receivedFrom,
+                    amount: printingVoucher.amount,
+                    date: printingVoucher.date,
+                    method: printingVoucher.paymentMethod,
+                    trxId: printingVoucher.transactionId,
+                  })}
+                  size={54}
+                  label="Scan to Verify"
+                />
                 <div className="flex flex-col items-center">
                   <PrincipalSignatureDisplay school={school} />
                   <div className="w-44 mx-auto border-t border-slate-400 pt-1 font-bold text-slate-800">

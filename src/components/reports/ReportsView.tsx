@@ -5,6 +5,7 @@ import { StorageService } from '../../services/storage';
 import { calculateExamResultFromSubjects, calculateSubjectGrade } from '../../utils/grading';
 import { isStudentOptionalSubject } from '../../utils/academicClasses';
 import { compareStudentsByClassAndRoll, compareStudentsByRoll } from '../../utils/studentSort';
+import { computeCombinedPaperGpaItems } from '../../utils/secondaryTranscriptHelper';
 import {
   BarChart3,
   Printer,
@@ -117,21 +118,34 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReportType, jum
 
       let totalObtained = 0;
       let totalFull = 0;
-      const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
+      const markBySubId = new Map<string, (typeof studentMarks)[number]>();
 
       studentMarks.forEach((m) => {
         const sub = classSubjects.find((s) => s.id === m.subjectId);
         const fullMarks = sub?.fullMarks || 100;
         const obtained = Number(m.totalMarks ?? m.total) || 0;
-        const gradeInfo = calculateSubjectGrade(obtained, fullMarks);
         totalObtained += obtained;
         totalFull += fullMarks;
-        const isFail = gradeInfo.grade === 'F' || m.grade === 'F' || m.isPassed === false;
-        gpaItems.push({
-          gpa: gradeInfo.gpa,
-          isFail,
-          isOptional: isStudentOptionalSubject(st, sub),
-        });
+        if (sub) {
+          markBySubId.set(sub.id, m);
+        }
+      });
+
+      const gpaItems = computeCombinedPaperGpaItems({
+        subjects: classSubjects,
+        getMark: (subId) => markBySubId.get(subId),
+        isOptional: (sub) => isStudentOptionalSubject(st, sub),
+        singleMarkToGpaItem: (m, sub, isOpt) => {
+          const fullMarks = sub?.fullMarks || 100;
+          const obtained = Number(m.totalMarks ?? m.total) || 0;
+          const gradeInfo = calculateSubjectGrade(obtained, fullMarks);
+          const isFail = gradeInfo.grade === 'F' || m.grade === 'F' || m.isPassed === false;
+          return {
+            gpa: gradeInfo.gpa,
+            isFail,
+            isOptional: isOpt,
+          };
+        },
       });
 
       const summary = calculateExamResultFromSubjects(gpaItems);

@@ -4,6 +4,8 @@ import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
 import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
+import { DocumentQrCode } from '../common/DocumentQrCode';
+import { buildAdmitCardQrPayload } from '../../utils/qrSvgHelper';
 
 export type AdmitCardFormat = 'a4_full' | 'half_a4' | 'two_per_page';
 export type InstructionMode = 'full' | 'compact' | 'minimal' | 'none';
@@ -69,6 +71,18 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
       effectiveInstructions = 'full';
     }
   }
+
+  const admitQrPayload = buildAdmitCardQrPayload({
+    school,
+    studentId: student.studentId || student.admissionNo || '',
+    studentName: student.nameEn || student.nameBn || 'Student',
+    roll: student.roll,
+    className: student.className,
+    section: student.section,
+    examName: exam.nameEn || exam.nameBn || 'Exam',
+    session: student.session || school.currentSession,
+    issueDate,
+  });
 
   if (isNoRoutine) {
     const fatherDisplay = student.fatherNameEn || student.fatherNameBn || student.guardianName || '—';
@@ -313,11 +327,9 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
             </div>
           </div>
 
-          <div className="text-center">
-            <div className="h-6 bg-slate-900 text-white font-mono text-[9px] px-3 flex items-center justify-center tracking-widest rounded print:bg-black">
-              *{student.studentId || student.admissionNo}*
-            </div>
-            <span className="text-[8px] text-slate-500 block mt-0.5 font-mono">
+          <div className="flex flex-col items-center text-center">
+            <DocumentQrCode payload={admitQrPayload} size={isHalfA4 ? 46 : 58} />
+            <span className="text-[7.5px] text-slate-600 print:text-black block mt-0.5 font-mono">
               VERIFIED • {school.eiin} • {issueDate}
             </span>
           </div>
@@ -599,11 +611,9 @@ export const SingleAdmitCard: React.FC<AdmitCardTemplateProps> = ({
           </div>
         </div>
 
-        <div className="text-center">
-          <div className="h-6 bg-slate-900 text-white font-mono text-[9px] px-3 flex items-center justify-center tracking-widest rounded print:bg-black">
-            *{student.studentId || student.admissionNo}*
-          </div>
-          <span className="text-[8px] text-slate-500 block mt-0.2 font-mono">
+        <div className="flex flex-col items-center text-center">
+          <DocumentQrCode payload={admitQrPayload} size={isHalfA4 ? 44 : 56} />
+          <span className="text-[7.5px] text-slate-600 print:text-black block mt-0.5 font-mono">
             VERIFIED • {school.eiin} • {issueDate}
           </span>
         </div>

@@ -21,6 +21,12 @@ import {
   CollectionReportPrintModal,
   CashbookStatementPrintModal,
 } from './FinancePrintModals';
+import { DocumentQrCode } from '../common/DocumentQrCode';
+import {
+  buildFeeReceiptQrPayload,
+  buildFinanceReportQrPayload,
+  buildQrSvgString,
+} from '../../utils/qrSvgHelper';
 import {
   DateFilterPeriod,
   calculateExpenseItemsTotal,
@@ -2298,8 +2304,23 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       </tr>
     </tbody>
   </table>
-  <div class="footer">
+  <div class="footer" style="align-items:flex-end;">
     <div class="sig">Accounts Officer</div>
+    <div style="display:flex;flex-direction:column;align-items:center;">
+      <div style="background:#fff;border:1px solid #475569;padding:2px;border-radius:4px;line-height:0;">
+        ${buildQrSvgString(
+          buildFinanceReportQrPayload({
+            school,
+            docType: 'DUE-LIST',
+            period: selectedSessionFilter === 'all' ? 'All Sessions' : selectedSessionFilter,
+            count: groupedDueStudents.length,
+            total: totalGroupedDueAmount,
+          }),
+          52
+        )}
+      </div>
+      <span style="font-size:7.5px;font-weight:700;color:#475569;margin-top:2px;letter-spacing:0.04em;">SCAN TO VERIFY</span>
+    </div>
     <div class="sig">${buildPrincipalSignatureHtml(school)}Head Teacher / Principal</div>
   </div>
 </body>
@@ -5658,13 +5679,29 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                     </div>
                   </div>
 
-                  {/* Signature lines */}
-                  <div className="pt-6 grid grid-cols-2 text-center text-[10px] text-slate-600">
+                  {/* Signature lines & Centered Verification QR */}
+                  <div className="pt-4 grid grid-cols-[1fr_auto_1fr] items-end gap-3 text-center text-[10px] text-slate-600">
                     <div>
                       <div className="w-36 mx-auto border-t border-slate-400 pt-1">
                         Student / Guardian Signature
                       </div>
                     </div>
+                    <DocumentQrCode
+                      payload={buildFeeReceiptQrPayload({
+                        school,
+                        receiptNo: selectedReceipt.receiptNo,
+                        studentId: selectedReceipt.studentId,
+                        studentName: selectedReceipt.studentName,
+                        className: selectedReceipt.className,
+                        roll: selectedReceipt.roll,
+                        amount: selectedReceipt.amount,
+                        date: selectedReceipt.paidDate,
+                        method: selectedReceipt.paymentMethod,
+                        trxId: selectedReceipt.transactionId,
+                      })}
+                      size={52}
+                      label="Scan to Verify"
+                    />
                     <div>
                       <div className="w-48 mx-auto border-t border-slate-400 pt-1 font-bold text-slate-800">
                         Authorized Cashier ({selectedReceipt.collectedBy})
@@ -6861,13 +6898,24 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
               </div>
 
               {/* Signatures Footer */}
-              <div className="pt-10 flex items-end justify-between text-[11px] text-slate-700">
-                <div className="text-center">
+              <div className="pt-8 grid grid-cols-[1fr_auto_1fr] items-end gap-4 text-[11px] text-slate-700">
+                <div className="text-center justify-self-start">
                   <div className="border-t border-slate-400 pt-1 px-6 font-semibold">
                     {language === 'bn' ? 'হিসাবরক্ষক' : 'Accounts Officer'}
                   </div>
                 </div>
-                <div className="text-center">
+                <DocumentQrCode
+                  payload={buildFinanceReportQrPayload({
+                    school,
+                    docType: 'DUE-LIST',
+                    period: selectedSessionFilter === 'all' ? 'All Sessions' : selectedSessionFilter,
+                    count: groupedDueStudents.length,
+                    total: totalGroupedDueAmount,
+                  })}
+                  size={52}
+                  label="Scan to Verify"
+                />
+                <div className="text-center justify-self-end">
                   <PrincipalSignatureDisplay
                     school={school}
                     fallbackText=""

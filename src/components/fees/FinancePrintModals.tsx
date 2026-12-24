@@ -13,6 +13,12 @@ import {
   CollectorTransaction,
   computeIncomeExpenseStats,
 } from '../../utils/collectorReports';
+import { DocumentQrCode } from '../common/DocumentQrCode';
+import {
+  buildExpenseVoucherQrPayload,
+  buildFinanceReportQrPayload,
+  buildQrSvgString,
+} from '../../utils/qrSvgHelper';
 
 const escapeHtml = (value: string | number | undefined | null): string =>
   String(value ?? '')
@@ -98,7 +104,7 @@ export const ExpenseVoucherPrintModal: React.FC<ExpenseVoucherPrintModalProps> =
   .summary { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
   .words { flex: 1; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 8px 10px; border-radius: 6px; font-size: 11px; }
   .total { background: #fff1f2; border: 1px solid #fecdd3; padding: 10px 14px; border-radius: 6px; font-size: 13px; font-weight: 800; color: #be123c; }
-  .sigs { margin-top: 42px; display: flex; justify-content: space-between; font-size: 11px; text-align: center; }
+  .sigs { margin-top: 28px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; font-size: 11px; text-align: center; }
   .sig { border-top: 1px solid #334155; padding-top: 4px; min-width: 140px; font-weight: 600; }
   .print-bar { text-align: right; margin-bottom: 12px; }
   @media print { .print-bar { display: none; } body { padding: 0; } }
@@ -144,6 +150,23 @@ export const ExpenseVoucherPrintModal: React.FC<ExpenseVoucherPrintModalProps> =
   ${expense.notes ? `<p style="font-size:11px;color:#475569;font-style:italic;margin-top:10px;">Note: ${escapeHtml(expense.notes)}</p>` : ''}
   <div class="sigs">
     <div class="sig">প্রাপকের স্বাক্ষর (Receiver)</div>
+    <div style="display:flex;flex-direction:column;align-items:center;flex-shrink:0;">
+      <div style="background:#fff;border:1px solid #475569;padding:2px;border-radius:4px;line-height:0;">
+        ${buildQrSvgString(
+          buildExpenseVoucherQrPayload({
+            school,
+            voucherNo: expense.voucherNo,
+            paidTo: expense.paidTo,
+            amount: expense.amount,
+            date: expense.date,
+            method: expense.paymentMethod,
+            approvedBy: expense.approvedBy,
+          }),
+          52
+        )}
+      </div>
+      <span style="font-size:7.5px;font-weight:700;color:#475569;margin-top:2px;letter-spacing:0.04em;">SCAN TO VERIFY</span>
+    </div>
     <div class="sig">হিসাবরক্ষক (${escapeHtml(expense.approvedBy)})</div>
     <div class="sig">${buildPrincipalSignatureHtml(school)}অধ্যক্ষ / প্রধান শিক্ষক</div>
   </div>
@@ -302,20 +325,33 @@ export const ExpenseVoucherPrintModal: React.FC<ExpenseVoucherPrintModalProps> =
             <p className="text-[11px] text-slate-600 mb-3 italic">Note: {expense.notes}</p>
           )}
 
-          <div className="pt-8 grid grid-cols-3 gap-3 text-center text-[10px] text-slate-600 items-end">
+          <div className="pt-5 grid grid-cols-[1fr_auto_1fr_1fr] gap-2 sm:gap-3 text-center text-[10px] text-slate-600 items-end">
             <div>
-              <div className="w-32 mx-auto border-t border-slate-400 pt-1 font-semibold">
+              <div className="w-28 sm:w-32 mx-auto border-t border-slate-400 pt-1 font-semibold">
                 {language === 'bn' ? 'প্রাপকের স্বাক্ষর' : 'Receiver Signature'}
               </div>
             </div>
+            <DocumentQrCode
+              payload={buildExpenseVoucherQrPayload({
+                school,
+                voucherNo: expense.voucherNo,
+                paidTo: expense.paidTo,
+                amount: expense.amount,
+                date: expense.date,
+                method: expense.paymentMethod,
+                approvedBy: expense.approvedBy,
+              })}
+              size={52}
+              label="Scan to Verify"
+            />
             <div>
-              <div className="w-36 mx-auto border-t border-slate-400 pt-1 font-semibold">
+              <div className="w-32 sm:w-36 mx-auto border-t border-slate-400 pt-1 font-semibold">
                 {language === 'bn' ? 'হিসাবরক্ষক' : 'Accountant'} ({expense.approvedBy})
               </div>
             </div>
             <div className="flex flex-col items-center">
               <PrincipalSignatureDisplay school={school} />
-              <div className="w-36 mx-auto border-t border-slate-400 pt-1 font-bold text-slate-800">
+              <div className="w-32 sm:w-36 mx-auto border-t border-slate-400 pt-1 font-bold text-slate-800">
                 {language === 'bn' ? 'প্রধান শিক্ষক / অধ্যক্ষ' : 'Principal / Head'}
               </div>
             </div>
@@ -454,8 +490,23 @@ export const CollectionReportPrintModal: React.FC<CollectionReportPrintModalProp
     </tr>
   </tbody>
 </table>
-<div class="footer">
+<div class="footer" style="align-items:flex-end;">
   <div class="sig">Accounts Officer</div>
+  <div style="display:flex;flex-direction:column;align-items:center;">
+    <div style="background:#fff;border:1px solid #475569;padding:2px;border-radius:4px;line-height:0;">
+      ${buildQrSvgString(
+        buildFinanceReportQrPayload({
+          school,
+          docType: 'FEE-COLLECTION-REPORT',
+          period: periodLabel,
+          count: payments.length,
+          total: methodSummary.total,
+        }),
+        52
+      )}
+    </div>
+    <span style="font-size:7.5px;font-weight:700;color:#475569;margin-top:2px;letter-spacing:0.04em;">SCAN TO VERIFY</span>
+  </div>
   <div class="sig">${buildPrincipalSignatureHtml(school)}Head Teacher / Principal</div>
 </div>
 </body>
@@ -629,13 +680,24 @@ export const CollectionReportPrintModal: React.FC<CollectionReportPrintModalProp
             </table>
           </div>
 
-          <div className="pt-10 flex items-end justify-between text-[11px] text-slate-700">
-            <div className="text-center">
+          <div className="pt-8 grid grid-cols-[1fr_auto_1fr] items-end gap-4 text-[11px] text-slate-700">
+            <div className="text-center justify-self-start">
               <div className="border-t border-slate-400 pt-1 px-6 font-semibold">
                 {language === 'bn' ? 'হিসাবরক্ষক' : 'Accounts Officer'}
               </div>
             </div>
-            <div className="text-center">
+            <DocumentQrCode
+              payload={buildFinanceReportQrPayload({
+                school,
+                docType: 'FEE-COLLECTION-REPORT',
+                period: periodLabel,
+                count: payments.length,
+                total: methodSummary.total,
+              })}
+              size={52}
+              label="Scan to Verify"
+            />
+            <div className="text-center justify-self-end">
               <PrincipalSignatureDisplay school={school} fallbackText="" heightClass="h-10" textClassName="font-serif italic font-bold text-xs text-slate-900 pb-0.5" />
               <div className="border-t border-slate-400 pt-1 px-6 font-semibold">
                 {language === 'bn' ? 'প্রধান শিক্ষক / অধ্যক্ষ' : 'Principal / Head Teacher'}
@@ -785,8 +847,24 @@ export const CashbookStatementPrintModal: React.FC<CashbookStatementPrintModalPr
   <span>সময়কালের নিট ক্যাশ ব্যালেন্স (Net Surplus): ${escapeHtml(amountInWords(Math.max(0, netBalance)))}</span>
   <span>৳${netBalance.toLocaleString()}</span>
 </div>
-<div class="footer">
+<div class="footer" style="align-items:flex-end;">
   <div class="sig">Accounts Officer</div>
+  <div style="display:flex;flex-direction:column;align-items:center;">
+    <div style="background:#fff;border:1px solid #475569;padding:2px;border-radius:4px;line-height:0;">
+      ${buildQrSvgString(
+        buildFinanceReportQrPayload({
+          school,
+          docType: 'CASHBOOK-STATEMENT',
+          period: periodLabel,
+          income: totalIncome,
+          expense: totalExpense,
+          total: netBalance,
+        }),
+        52
+      )}
+    </div>
+    <span style="font-size:7.5px;font-weight:700;color:#475569;margin-top:2px;letter-spacing:0.04em;">SCAN TO VERIFY</span>
+  </div>
   <div class="sig">${buildPrincipalSignatureHtml(school)}Head Teacher / Principal</div>
 </div>
 </body>
@@ -982,13 +1060,25 @@ export const CashbookStatementPrintModal: React.FC<CashbookStatementPrintModalPr
             </table>
           </div>
 
-          <div className="pt-10 flex items-end justify-between text-[11px] text-slate-700">
-            <div className="text-center">
+          <div className="pt-8 grid grid-cols-[1fr_auto_1fr] items-end gap-4 text-[11px] text-slate-700">
+            <div className="text-center justify-self-start">
               <div className="border-t border-slate-400 pt-1 px-6 font-semibold">
                 {language === 'bn' ? 'হিসাবরক্ষক' : 'Accounts Officer'}
               </div>
             </div>
-            <div className="text-center">
+            <DocumentQrCode
+              payload={buildFinanceReportQrPayload({
+                school,
+                docType: 'CASHBOOK-STATEMENT',
+                period: periodLabel,
+                income: totalIncome,
+                expense: totalExpense,
+                total: netBalance,
+              })}
+              size={52}
+              label="Scan to Verify"
+            />
+            <div className="text-center justify-self-end">
               <PrincipalSignatureDisplay school={school} fallbackText="" heightClass="h-10" textClassName="font-serif italic font-bold text-xs text-slate-900 pb-0.5" />
               <div className="border-t border-slate-400 pt-1 px-6 font-semibold">
                 {language === 'bn' ? 'প্রধান শিক্ষক / অধ্যক্ষ' : 'Principal / Head Teacher'}
@@ -1123,9 +1213,20 @@ export const ExpenseSummaryPrintModal: React.FC<ExpenseSummaryPrintModalProps> =
             )}
           </table>
 
-          <div className="pt-10 flex items-end justify-between text-[11px] text-slate-700">
-            <div className="border-t border-slate-400 pt-1 px-6 font-semibold">হিসাবরক্ষক</div>
-            <div className="text-center">
+          <div className="pt-8 grid grid-cols-[1fr_auto_1fr] items-end gap-4 text-[11px] text-slate-700">
+            <div className="border-t border-slate-400 pt-1 px-6 font-semibold justify-self-start">হিসাবরক্ষক</div>
+            <DocumentQrCode
+              payload={buildFinanceReportQrPayload({
+                school,
+                docType: 'EXPENSE-SUMMARY',
+                period: periodLabel,
+                count: expenses.length,
+                expense: totalAmount,
+              })}
+              size={52}
+              label="Scan to Verify"
+            />
+            <div className="text-center justify-self-end">
               <PrincipalSignatureDisplay school={school} />
               <div className="border-t border-slate-400 pt-1 px-6 font-semibold">প্রধান শিক্ষক / অধ্যক্ষ</div>
             </div>
@@ -1251,9 +1352,20 @@ export const IncomeSummaryPrintModal: React.FC<IncomeSummaryPrintModalProps> = (
             )}
           </table>
 
-          <div className="pt-10 flex items-end justify-between text-[11px] text-slate-700">
-            <div className="border-t border-slate-400 pt-1 px-6 font-semibold">হিসাবরক্ষক</div>
-            <div className="text-center">
+          <div className="pt-8 grid grid-cols-[1fr_auto_1fr] items-end gap-4 text-[11px] text-slate-700">
+            <div className="border-t border-slate-400 pt-1 px-6 font-semibold justify-self-start">হিসাবরক্ষক</div>
+            <DocumentQrCode
+              payload={buildFinanceReportQrPayload({
+                school,
+                docType: 'INCOME-SUMMARY',
+                period: periodLabel,
+                count: vouchers.length,
+                income: totalAmount,
+              })}
+              size={52}
+              label="Scan to Verify"
+            />
+            <div className="text-center justify-self-end">
               <PrincipalSignatureDisplay school={school} />
               <div className="border-t border-slate-400 pt-1 px-6 font-semibold">প্রধান শিক্ষক / অধ্যক্ষ</div>
             </div>
@@ -1406,8 +1518,24 @@ ${
 <h4>বিস্তারিত আয় ও ব্যয় লেনদেন রেজিস্টার</h4>
 <table><thead><tr><th>SL</th><th>তারিখ</th><th>রসিদ/ভাউচার</th><th>ধরন</th><th>সংগ্রহকারী / ব্যয়কারী</th><th>বিবরণ</th><th>মাধ্যম</th><th style="text-align:right;">টাকা</th></tr></thead><tbody>${txRowsHtml || '<tr><td colspan="8" style="text-align:center;">কোনো লেনদেন পাওয়া যায়নি</td></tr>'}</tbody></table>
 <div style="padding:8px 10px;background:#f8fafc;border:1px solid #cbd5e1;font-size:11px;font-weight:700;">নিট ব্যালেন্স (কথায়): ${stats.netBalance < 0 ? '(-) ' : ''}${escapeHtml(amountInWords(Math.abs(stats.netBalance)))}</div>
-<div class="footer">
+<div class="footer" style="align-items:flex-end;">
   <div class="sig">হিসাবরক্ষক / Collector</div>
+  <div style="display:flex;flex-direction:column;align-items:center;">
+    <div style="background:#fff;border:1px solid #475569;padding:2px;border-radius:4px;line-height:0;">
+      ${buildQrSvgString(
+        buildFinanceReportQrPayload({
+          school,
+          docType: 'COLLECTOR-AUDIT',
+          period: periodLabel,
+          income: stats.incomeTotal,
+          expense: stats.expenseTotal,
+          total: stats.netBalance,
+        }),
+        52
+      )}
+    </div>
+    <span style="font-size:7.5px;font-weight:700;color:#475569;margin-top:2px;letter-spacing:0.04em;">SCAN TO VERIFY</span>
+  </div>
   <div class="sig">${buildPrincipalSignatureHtml(school)}সুপার অ্যাডমিন / অধ্যক্ষ</div>
 </div>
 </body>
@@ -1666,9 +1794,21 @@ ${
             </span>
           </div>
 
-          <div className="pt-10 flex items-end justify-between text-[11px] text-slate-700">
-            <div className="border-t border-slate-400 pt-1 px-6 font-semibold">হিসাবরক্ষক / Collector</div>
-            <div className="text-center">
+          <div className="pt-8 grid grid-cols-[1fr_auto_1fr] items-end gap-4 text-[11px] text-slate-700">
+            <div className="border-t border-slate-400 pt-1 px-6 font-semibold justify-self-start">হিসাবরক্ষক / Collector</div>
+            <DocumentQrCode
+              payload={buildFinanceReportQrPayload({
+                school,
+                docType: 'COLLECTOR-AUDIT',
+                period: periodLabel,
+                income: stats.incomeTotal,
+                expense: stats.expenseTotal,
+                total: stats.netBalance,
+              })}
+              size={52}
+              label="Scan to Verify"
+            />
+            <div className="text-center justify-self-end">
               <PrincipalSignatureDisplay school={school} />
               <div className="border-t border-slate-400 pt-1 px-6 font-semibold">সুপার অ্যাডমিন / অধ্যক্ষ</div>
             </div>

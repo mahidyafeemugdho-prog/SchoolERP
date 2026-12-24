@@ -1,4 +1,9 @@
 import { FeeItem, FeePayment, SchoolProfile, Student } from '../types';
+import {
+  buildFeeStatementQrPayload,
+  buildFinanceReportQrPayload,
+  buildQrSvgString,
+} from './qrSvgHelper';
 
 export type StatementStatusFilter = 'all' | 'with_dues' | 'overdue' | 'cleared';
 export type StatementSortOption = 'roll' | 'due_desc' | 'paid_desc' | 'name';
@@ -453,8 +458,24 @@ export function buildPrintableStatementHtml(params: {
       </tr>
     </tfoot>
   </table>
-  <div class="signatures">
+  <div class="signatures" style="grid-template-columns:1fr auto 1fr;align-items:end;gap:24px;">
     <div><div class="sig-line">Accounts Officer Signature</div></div>
+    <div style="display:flex;flex-direction:column;align-items:center;">
+      <div style="background:#fff;border:1px solid #475569;padding:2px;border-radius:4px;line-height:0;">
+        ${buildQrSvgString(
+          buildFinanceReportQrPayload({
+            school: schoolProfile,
+            docType: 'FEE-REGISTER',
+            period: scopeTitle,
+            count: summary.studentCount,
+            income: summary.totalPaid,
+            total: summary.totalDue,
+          }),
+          52
+        )}
+      </div>
+      <span style="font-size:7.5px;font-weight:700;color:#475569;margin-top:2px;letter-spacing:0.04em;">SCAN TO VERIFY</span>
+    </div>
     <div><div style="min-height:24px;font-style:italic;font-weight:700;">${principalName}</div><div class="sig-line">Headmaster / Principal Signature</div></div>
   </div>
 </body>
@@ -577,6 +598,23 @@ export function buildPrintableStatementHtml(params: {
 
         <div class="signatures">
           <div><div class="sig-line">Student / Guardian Signature</div></div>
+          <div style="display:flex;flex-direction:column;align-items:center;">
+            <div style="background:#fff;border:1px solid #475569;padding:2px;border-radius:4px;line-height:0;">
+              ${buildQrSvgString(
+                buildFeeStatementQrPayload({
+                  school: schoolProfile,
+                  studentId: st.studentId,
+                  studentName: st.nameEn || st.nameBn,
+                  className: st.className,
+                  roll: st.roll,
+                  paid: entry.totalPaid,
+                  due: entry.totalDue,
+                }),
+                52
+              )}
+            </div>
+            <span style="font-size:7.5px;font-weight:700;color:#475569;margin-top:2px;letter-spacing:0.04em;">SCAN TO VERIFY</span>
+          </div>
           <div><div class="sig-line">Accounts Officer</div></div>
           <div><div style="min-height:22px;font-style:italic;font-weight:700;">${principalName}</div><div class="sig-line">Headmaster / Principal</div></div>
         </div>
@@ -602,7 +640,7 @@ export function buildPrintableStatementHtml(params: {
   table { width: 100%; border-collapse: collapse; font-size: 10px; }
   th, td { border-bottom: 1px solid #e2e8f0; padding: 5px 6px; text-align: left; }
   .balance-strip { margin-top: 12px; padding: 8px 12px; background: #f1f5f9; border-radius: 6px; display: flex; justify-content: space-between; font-weight: 700; }
-  .signatures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 34px; text-align: center; }
+  .signatures { display: grid; grid-template-columns: 1fr auto 1fr 1fr; gap: 16px; margin-top: 26px; align-items: end; text-align: center; }
   .sig-line { border-top: 1px solid #64748b; padding-top: 5px; font-weight: 600; }
   @media print { body { padding: 0; } .no-print { display: none; } .statement-page { margin-bottom: 0; } }
 </style>

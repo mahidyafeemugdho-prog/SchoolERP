@@ -6,9 +6,17 @@ import {
   resolveEffectiveStudentGroup,
   sortSubjectsWithOptionalLast,
 } from './academicClasses';
-import { getMarksheetRowBreakdown } from './marksheetBreakdown';
 import { buildClassTeacherSignatureHtml, buildPrincipalSignatureHtml } from './signatureHelper';
 import { toEnNumber } from './i18n';
+import {
+  SecondaryTranscriptGroupItem,
+  StudentAttendanceStats,
+  buildSecondaryTranscriptRows,
+  getSecondaryTranscriptLabels,
+  getTranscriptComment,
+  isSecondaryTranscriptClass,
+} from './secondaryTranscriptHelper';
+import { buildMarksheetQrPayload, buildQrSvgString } from './qrSvgHelper';
 
 export type MarksheetLanguageMode = 'bn' | 'bilingual' | 'en';
 
@@ -255,6 +263,92 @@ export function formatGroupLabelForMarksheet(group: string | undefined, mode: Ma
   return bnMap[g] || g;
 }
 
+export const TRANSCRIPT_GRADING_ROWS: ReadonlyArray<{ range: string; grade: string; gp: string }> = [
+  { range: '80-100', grade: 'A+', gp: '5' },
+  { range: '70-79', grade: 'A', gp: '4' },
+  { range: '60-69', grade: 'A-', gp: '3.5' },
+  { range: '50-59', grade: 'B', gp: '3' },
+  { range: '40-49', grade: 'C', gp: '2' },
+  { range: '33-39', grade: 'D', gp: '1' },
+  { range: '0-32', grade: 'F', gp: '0' },
+];
+
+export interface TranscriptHeaderLabels {
+  websitePrefix: string;
+  transcriptTitle: string;
+  gradeColRange: string;
+  gradeColGrade: string;
+  gradeColGp: string;
+  studentName: string;
+  fatherName: string;
+  motherName: string;
+  studentId: string;
+  roll: string;
+  classLabel: string;
+  section: string;
+  exam: string;
+  yearSession: string;
+  shift: string;
+  group: string;
+}
+
+export function getTranscriptHeaderLabels(mode: MarksheetLanguageMode): TranscriptHeaderLabels {
+  if (mode === 'bn') {
+    return {
+      websitePrefix: 'ওয়েবসাইট:',
+      transcriptTitle: 'একাডেমিক ট্রান্সক্রিপ্ট',
+      gradeColRange: 'নম্বর',
+      gradeColGrade: 'গ্রেড',
+      gradeColGp: 'জিপি',
+      studentName: 'শিক্ষার্থীর নাম',
+      fatherName: 'পিতার নাম',
+      motherName: 'মাতার নাম',
+      studentId: 'শিক্ষার্থী আইডি',
+      roll: 'রোল',
+      classLabel: 'শ্রেণি',
+      section: 'শাখা',
+      exam: 'পরীক্ষা',
+      yearSession: 'শিক্ষাবর্ষ',
+      shift: 'শিফট',
+      group: 'বিভাগ',
+    };
+  }
+  return {
+    websitePrefix: 'Website:',
+    transcriptTitle: 'Academic Transcript',
+    gradeColRange: 'Range',
+    gradeColGrade: 'Grade',
+    gradeColGp: 'GP',
+    studentName: "Student's Name",
+    fatherName: "Father's Name",
+    motherName: "Mother's Name",
+    studentId: 'Student ID',
+    roll: 'Roll',
+    classLabel: 'Class',
+    section: 'Section',
+    exam: 'Exam',
+    yearSession: 'Year/Session',
+    shift: 'Shift',
+    group: 'Group',
+  };
+}
+
+export function formatTranscriptWebsite(website?: string): string {
+  const raw = (website || '').trim();
+  if (!raw) return '';
+  return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+}
+
+export function formatTranscriptShift(shift: string | undefined, mode: MarksheetLanguageMode): string {
+  const s = (shift || '').trim();
+  if (!s) return '—';
+  if (mode === 'bn') {
+    if (/^morning$/i.test(s)) return 'প্রভাতি';
+    if (/^day$/i.test(s)) return 'দিবা';
+  }
+  return s;
+}
+
 export function formatMeritSummaryTexts(
   merit: SingleExamMeritResult,
   section: string,
@@ -334,6 +428,7 @@ export interface BuildMarksheetsHtmlParams {
   meritMap: Map<string, SingleExamMeritResult>;
   title?: string;
   academicClasses?: ClassInfo[];
+  attendanceStatsMap?: Record<string, StudentAttendanceStats>;
 }
 
 export function buildMarksheetsPrintableHtml({
@@ -350,117 +445,18 @@ export function buildMarksheetsPrintableHtml({
   meritMap,
   title,
   academicClasses,
+  attendanceStatsMap,
 }: BuildMarksheetsHtmlParams): string {
   const texts = getMarksheetTexts(langMode, exam, school.currentSession || '2026');
   const logoSrc = escapeHtml(school.logoUrl || defaultLogoUrl);
 
   const sheetsHtml = studentsToRender
     .map((std, index) => {
-      const studentSubjects = sortSubjectsWithOptionalLast(
-        std,
-        getSubjectsForStudent(std, classSubjects)
-      );
-      const enteredEntries = studentSubjects
-        .map((sub) => ({ sub, mark: getStudentMarkForSubject(std.id, sub.id) }))
-        .filter((item): item is { sub: Subject; mark: MarksEntry } => Boolean(item.mark));
-
-      let grandTotal = 0;
-      let totalFullMarks = 0;
-      const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
-
-      const firstEnteredOptionalIdx = enteredEntries.findIndex(({ sub }) =>
-        isStudentOptionalSubject(std, sub)
-      );
-      const firstPendingOptionalIdx = studentSubjects.findIndex((sub) =>
-        isStudentOptionalSubject(std, sub)
-      );
-      const optionalDividerRowHtml = `<tr style="background:#fffbeb;border-top:1.5px solid #f59e0b;border-bottom:1px solid #fcd34d;">
-        <td colspan="9" style="text-align:left;padding:4px 6px;font-size:9.8px;font-weight:800;color:#92400e;">${escapeHtml(texts.optionalSectionHeading)}</td>
-      </tr>`;
-
-      const rowsHtml =
-        enteredEntries.length > 0
-          ? enteredEntries
-              .map(({ sub, mark }, idx) => {
-                const breakdown = getMarksheetRowBreakdown(mark, sub);
-                const isOpt = isStudentOptionalSubject(std, sub);
-                grandTotal += breakdown.total;
-                totalFullMarks += breakdown.fullMarks;
-                gpaItems.push({ gpa: mark.gpa, isFail: mark.grade === 'F', isOptional: isOpt });
-                const subName = formatSubjectDisplayName(sub, langMode);
-                const optTag = isOpt
-                  ? `<span style="margin-left:5px;padding:1px 5px;border-radius:3px;font-size:8.5px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">${
-                      langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'
-                    }</span>`
-                  : '';
-
-                const highestVal = highestMarksBySubject?.[sub.id];
-                const dividerHtml = idx === firstEnteredOptionalIdx ? optionalDividerRowHtml : '';
-                return `${dividerHtml}<tr>
-                  <td style="text-align:left;font-weight:600;">
-                    <span style="font-family:monospace;color:#64748b;margin-right:4px;">${escapeHtml(sub.code)}</span>
-                    ${escapeHtml(subName.primary)}${
-                      subName.secondary
-                        ? ` <span style="color:#64748b;font-weight:500;font-size:9.5px;">/ ${escapeHtml(subName.secondary)}</span>`
-                        : ''
-                    }${optTag}
-                  </td>
-                  <td style="font-variant-numeric:tabular-nums;">${breakdown.fullMarks}</td>
-                  <td style="font-weight:700;color:#334155;font-variant-numeric:tabular-nums;">${highestVal !== undefined ? highestVal : '—'}</td>
-                  <td style="font-variant-numeric:tabular-nums;">${breakdown.hasWritten ? breakdown.written : '—'}</td>
-                  <td style="font-variant-numeric:tabular-nums;">${breakdown.hasMcq ? breakdown.mcq : '—'}</td>
-                  <td style="font-variant-numeric:tabular-nums;">${breakdown.hasPractical ? breakdown.practical : '—'}</td>
-                  <td style="font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums;">${breakdown.total}</td>
-                  <td style="font-weight:800;color:${mark.grade === 'F' ? '#e11d48' : '#047857'};">${escapeHtml(mark.grade)}</td>
-                  <td style="font-weight:700;color:${mark.grade === 'F' ? '#e11d48' : '#1e293b'};font-variant-numeric:tabular-nums;">${mark.gpa.toFixed(2)}</td>
-                </tr>`;
-              })
-              .join('')
-          : studentSubjects
-              .map((sub, idx) => {
-                const subName = formatSubjectDisplayName(sub, langMode);
-                const isOpt = isStudentOptionalSubject(std, sub);
-                const highestVal = highestMarksBySubject?.[sub.id];
-                const optTag = isOpt
-                  ? `<span style="margin-left:5px;padding:1px 5px;border-radius:3px;font-size:8.5px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">${
-                      langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'
-                    }</span>`
-                  : '';
-                const dividerHtml = idx === firstPendingOptionalIdx ? optionalDividerRowHtml : '';
-                return `${dividerHtml}<tr style="color:#94a3b8;">
-                  <td style="text-align:left;font-weight:500;">
-                    <span style="font-family:monospace;margin-right:4px;">${escapeHtml(sub.code)}</span>
-                    ${escapeHtml(subName.primary)}${
-                      subName.secondary ? ` / ${escapeHtml(subName.secondary)}` : ''
-                    }${optTag}
-                  </td>
-                  <td style="font-variant-numeric:tabular-nums;">${sub.fullMarks}</td>
-                  <td style="color:${highestVal !== undefined ? '#475569' : '#94a3b8'};font-weight:${highestVal !== undefined ? '600' : '400'};font-variant-numeric:tabular-nums;">${highestVal !== undefined ? highestVal : '—'}</td>
-                  <td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
-                </tr>`;
-              })
-              .join('');
-
-      const totalResult = calculateExamResultFromSubjects(gpaItems);
-      const hasEnteredMarks = enteredEntries.length > 0;
-      const percentage = totalFullMarks > 0 ? ((grandTotal / totalFullMarks) * 100).toFixed(1) : '0';
-      const isPassed = hasEnteredMarks && !totalResult.hasCompulsoryFail && totalResult.status === 'PASSED' && totalResult.overallGrade !== 'F';
-
-      const merit = meritMap.get(std.id) || {
-        status: 'pending' as const,
-        classRank: null,
-        classPassedCount: 0,
-        classTotalStudents: studentsToRender.length,
-        sectionRank: null,
-        sectionPassedCount: 0,
-        sectionTotalStudents: 0,
-        totalObtained: grandTotal,
-        totalFullMarks,
-        gpa: totalResult.totalGPA,
-        overallGrade: totalResult.overallGrade,
-        failedCount: 0,
-      };
-      const meritTexts = formatMeritSummaryTexts(merit, std.section, langMode);
+      const hasAdditionalSubject = isSecondaryTranscriptClass(std.className);
+      const rawStudentSubjects = getSubjectsForStudent(std, classSubjects);
+      const studentSubjects = hasAdditionalSubject
+        ? sortSubjectsWithOptionalLast(std, rawStudentSubjects)
+        : rawStudentSubjects;
 
       const addressLine =
         langMode === 'en'
@@ -473,153 +469,340 @@ export function buildMarksheetsPrintableHtml({
         ? `<img src="${escapeHtml(std.photoUrl)}" alt="${escapeHtml(std.nameEn)}" style="width:100%;height:100%;object-fit:cover;" />`
         : `<div style="font-size:8px;font-weight:700;color:#64748b;">PHOTO</div>`;
 
-      const grandTotalLabel =
-        langMode === 'bn'
-          ? `${texts.grandTotalPrefix} (${totalFullMarks}) ও সার্বিক ফলাফল:`
-          : langMode === 'bilingual'
-          ? `${texts.grandTotalPrefix} (${totalFullMarks}):`
-          : `${texts.grandTotalPrefix} (${totalFullMarks}) & Overall Result:`;
-
-      const statusText = !hasEnteredMarks
-        ? texts.statusPending
-        : isPassed
-        ? texts.statusPassed
-        : texts.statusFailed;
-      const statusColor = !hasEnteredMarks ? '#d97706' : isPassed ? '#047857' : '#e11d48';
-      const conductText = !hasEnteredMarks
-        ? texts.conductPending
-        : isPassed
-        ? texts.conductPassed
-        : texts.conductFailed;
-
       const classTeacherSigHtml = buildClassTeacherSignatureHtml(school, std.className, std.section, staffList);
       const principalSigHtml = buildPrincipalSignatureHtml(school);
 
-      return `<div class="sheet${index < studentsToRender.length - 1 ? ' page-break' : ''}">
-        <div class="header">
-          <div class="header-top">
-            <img src="${logoSrc}" alt="Logo" />
-            <div style="text-align:left;">
-              ${
-                langMode === 'en'
-                  ? `<h1>${escapeHtml(school.nameEn)}</h1>`
-                  : `<h1>${escapeHtml(school.nameBn || school.nameEn)}</h1>
-                     <h2>${escapeHtml(school.nameEn.toUpperCase())}</h2>`
-              }
+      const secData = buildSecondaryTranscriptRows({
+        subjects: studentSubjects,
+        getMark: (subId) => getStudentMarkForSubject(std.id, subId),
+        isOptional: (sub) => isStudentOptionalSubject(std, sub),
+        highestMarksBySubject,
+        langMode,
+        includeAdditionalSubject: hasAdditionalSubject,
+      });
+      const secLabels = getSecondaryTranscriptLabels(langMode);
+      const secTotalResult = calculateExamResultFromSubjects(secData.gpaItems);
+      const merit = meritMap.get(std.id) || {
+        status: 'pending' as const,
+        classRank: null,
+        classPassedCount: 0,
+        classTotalStudents: studentsToRender.length,
+        sectionRank: null,
+        sectionPassedCount: 0,
+        sectionTotalStudents: 0,
+        totalObtained: secData.grandTotal,
+        totalFullMarks: secData.totalFullMarks,
+        gpa: secTotalResult.totalGPA,
+        overallGrade: secTotalResult.overallGrade,
+        failedCount: 0,
+      };
+        const secHasMarks = secData.hasEnteredMarks;
+        const secIsPassed =
+          secHasMarks &&
+          !secTotalResult.hasCompulsoryFail &&
+          secTotalResult.status === 'PASSED' &&
+          secTotalResult.overallGrade !== 'F';
+        const secPct =
+          secData.totalFullMarks > 0
+            ? ((secData.grandTotal / secData.totalFullMarks) * 100).toFixed(2)
+            : '0.00';
+        const secComment = getTranscriptComment(
+          secHasMarks,
+          secIsPassed,
+          secTotalResult.overallGrade,
+          langMode
+        );
+        const att = attendanceStatsMap?.[std.id];
+        const principalDisplayName =
+          langMode === 'bn'
+            ? school.principalNameBn || school.principalNameEn
+            : school.principalNameEn || school.principalNameBn;
+
+        const renderSecItemHtml = (item: SecondaryTranscriptGroupItem): string => {
+          if (item.kind === 'grouped') {
+            const span = item.papers.length;
+            return item.papers
+              .map((paper, pIdx) => {
+                const b = paper.breakdown;
+                const failColor = item.hasAnyMark && item.grade === 'F' ? 'color:#be123c;' : 'color:#000;';
+                return `<tr>
+                  ${
+                    pIdx === 0
+                      ? `<td rowspan="${span}" style="text-align:left;font-weight:700;vertical-align:middle;border:1px solid #000;">${escapeHtml(item.groupTitle)}</td>`
+                      : ''
+                  }
+                  <td style="text-align:left;border:1px solid #000;white-space:nowrap;">${escapeHtml(paper.displayPaperLabel)}</td>
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? b.fullMarks : paper.sub.fullMarks}</td>
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasWritten ? b.written : '-') : '-'}</td>
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasMcq ? b.mcq : '-') : '-'}</td>
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasPractical ? b.practical : '-') : '-'}</td>
+                  ${
+                    pIdx === 0
+                      ? `<td rowspan="${span}" style="border:1px solid #000;font-weight:700;vertical-align:middle;font-variant-numeric:tabular-nums;">${item.hasAnyMark ? item.combinedTotal : '-'}</td>
+                         <td rowspan="${span}" style="border:1px solid #000;font-weight:700;vertical-align:middle;${failColor}">${item.hasAnyMark ? escapeHtml(item.grade) : '-'}</td>
+                         <td rowspan="${span}" style="border:1px solid #000;font-weight:700;vertical-align:middle;font-variant-numeric:tabular-nums;${failColor}">${item.hasAnyMark ? item.gpa.toFixed(2) : '-'}</td>`
+                      : ''
+                  }
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${paper.highestVal !== undefined ? paper.highestVal : '-'}</td>
+                </tr>`;
+              })
+              .join('');
+          }
+          const p = item.paper;
+          const b = p.breakdown;
+          const failColor = item.hasAnyMark && item.grade === 'F' ? 'color:#be123c;' : 'color:#000;';
+          return `<tr>
+            <td colspan="2" style="text-align:left;font-weight:700;border:1px solid #000;">${escapeHtml(item.displaySubjectLabel)}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? b.fullMarks : p.sub.fullMarks}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasWritten ? b.written : '-') : '-'}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasMcq ? b.mcq : '-') : '-'}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasPractical ? b.practical : '-') : '-'}</td>
+            <td style="border:1px solid #000;font-weight:700;font-variant-numeric:tabular-nums;">${b ? b.total : '-'}</td>
+            <td style="border:1px solid #000;font-weight:700;${failColor}">${item.hasAnyMark ? escapeHtml(item.grade) : '-'}</td>
+            <td style="border:1px solid #000;font-weight:700;font-variant-numeric:tabular-nums;${failColor}">${item.hasAnyMark ? item.gpa.toFixed(2) : '-'}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${p.highestVal !== undefined ? p.highestVal : '-'}</td>
+          </tr>`;
+        };
+
+        const secCompHtml = secData.compulsoryItems.map(renderSecItemHtml).join('');
+        const secAddHtml =
+          secData.additionalItems.length > 0
+            ? `<tr><td colspan="10" style="text-align:left;font-weight:700;border:1px solid #000;background:#f8fafc;">${escapeHtml(secLabels.additionalHeading)}</td></tr>${secData.additionalItems.map(renderSecItemHtml).join('')}`
+            : '';
+
+      const lowerSectionHtml = `
+          <table class="sec-table">
+            <thead>
+              <tr>
+                <th rowspan="2">${escapeHtml(secLabels.subjects)}</th>
+                <th rowspan="2">${escapeHtml(secLabels.papers)}</th>
+                <th rowspan="2" style="width:62px;">${escapeHtml(secLabels.fullMarks)}</th>
+                <th colspan="4">${escapeHtml(secLabels.marksObtained)}</th>
+                <th rowspan="2" style="width:48px;">${escapeHtml(secLabels.grade)}</th>
+                <th rowspan="2" style="width:48px;">${escapeHtml(secLabels.gp)}</th>
+                <th rowspan="2" style="width:66px;">${escapeHtml(secLabels.highestMarks)}</th>
+              </tr>
+              <tr>
+                <th style="width:42px;">${escapeHtml(secLabels.cq)}</th>
+                <th style="width:42px;">${escapeHtml(secLabels.mcq)}</th>
+                <th style="width:56px;">${escapeHtml(secLabels.practical)}</th>
+                <th style="width:52px;">${escapeHtml(secLabels.gTotal)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${secCompHtml}
+              ${secAddHtml}
+            </tbody>
+          </table>
+
+          <table class="sec-summary">
+            <thead>
+              <tr>
+                <th>${escapeHtml(secLabels.workingDays)}</th>
+                <th>${escapeHtml(secLabels.present)}</th>
+                <th>${escapeHtml(secLabels.absent)}</th>
+                <th>${escapeHtml(secLabels.totalMarks)}</th>
+                <th>${escapeHtml(secLabels.totalMarksObtained)}</th>
+                <th>${escapeHtml(secLabels.percentage)}</th>
+                <th>${escapeHtml(secLabels.gpa)}</th>
+                <th>${escapeHtml(secLabels.letterGrade)}</th>
+                <th>${escapeHtml(secLabels.classPosition)}</th>
+                <th>${escapeHtml(secLabels.comments)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>${att?.hasData ? att.workingDays : '-'}</td>
+                <td>${att?.hasData ? att.present : '-'}</td>
+                <td>${att?.hasData && att.absent > 0 ? att.absent : '-'}</td>
+                <td>${secData.totalFullMarks > 0 ? secData.totalFullMarks : '-'}</td>
+                <td>${secHasMarks ? secData.grandTotal.toFixed(2) : '-'}</td>
+                <td>${secHasMarks ? `${secPct}%` : '-'}</td>
+                <td style="${secHasMarks && !secIsPassed ? 'color:#be123c;' : ''}">${secHasMarks ? secTotalResult.totalGPA.toFixed(2) : '-'}</td>
+                <td style="${secHasMarks && !secIsPassed ? 'color:#be123c;' : ''}">${secHasMarks ? escapeHtml(secTotalResult.overallGrade) : '-'}</td>
+                <td>${secIsPassed && merit.classRank !== null ? merit.classRank : '-'}</td>
+                <td style="white-space:nowrap;">${escapeHtml(secComment)}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="sec-sigs-wrap">
+            <div class="sec-sigs">
+              <div class="sig-col">
+                <div class="sig-slot"></div>
+                <div class="sec-sig-line">${escapeHtml(secLabels.guardianSig)}</div>
+              </div>
+              <div class="sig-col">
+                <div class="sig-slot">${classTeacherSigHtml}</div>
+                <div class="sec-sig-line">${escapeHtml(secLabels.classTeacherSig)}</div>
+              </div>
+              <div class="sig-col">
+                <div class="sig-slot"></div>
+                <div class="sec-sig-line">${escapeHtml(secLabels.coordinatorSig)}</div>
+              </div>
+              <div class="sig-col">
+                <div class="sig-slot">${principalSigHtml}</div>
+                <div class="sec-sig-line">${escapeHtml(secLabels.principalSig)}</div>
+                ${
+                  principalDisplayName
+                    ? `<div style="font-size:8.5px;color:#334155;margin-top:2px;">${escapeHtml(principalDisplayName)}</div>`
+                    : ''
+                }
+              </div>
+            </div>
+            <div class="sec-verify-bar">
+              <div class="sec-qr-box">
+                ${buildQrSvgString(
+                  buildMarksheetQrPayload({
+                    school,
+                    studentId: std.studentId,
+                    studentName: std.nameEn || std.nameBn || 'Student',
+                    roll: std.roll,
+                    className: std.className,
+                    section: std.section,
+                    examName: exam?.nameEn || exam?.nameBn || 'Exam',
+                    session: exam?.session || std.session || school.currentSession,
+                    obtained: secHasMarks ? secData.grandTotal : undefined,
+                    fullMarks: secData.totalFullMarks,
+                    gpa: secHasMarks ? secTotalResult.totalGPA.toFixed(2) : undefined,
+                    grade: secHasMarks ? secTotalResult.overallGrade : undefined,
+                    status: secHasMarks ? (secIsPassed ? 'PASSED' : 'FAILED') : 'PENDING',
+                  }),
+                  48
+                )}
+              </div>
+              <div class="sec-verify-meta">
+                <div class="sec-verify-title">${langMode === 'bn' ? 'ডিজিটাল যাচাই (Scan to Verify)' : 'Scan QR to Verify'}</div>
+                <div class="sec-verify-line">ID: ${escapeHtml(std.studentId)} &bull; Roll: ${escapeHtml(std.roll)} &bull; ${secHasMarks ? `GPA: ${secTotalResult.totalGPA.toFixed(2)} (${escapeHtml(secTotalResult.overallGrade)})` : 'Pending'}</div>
+              </div>
+              <p class="sec-footer-note">${escapeHtml(secLabels.footerNote)}</p>
             </div>
           </div>
-          <p>${escapeHtml(addressLine)} • EIIN: ${escapeHtml(school.eiin)} • ${escapeHtml(texts.estLabel)} ${escapeHtml(school.establishedYear)}</p>
-          <div class="badge">${escapeHtml(texts.examBanner)}</div>
+        `;
+
+      const hdrLabels = getTranscriptHeaderLabels(langMode);
+      const cleanWebsite = formatTranscriptWebsite(school.website);
+      const examDisplayName =
+        langMode === 'bn'
+          ? exam?.nameBn || exam?.nameEn || '—'
+          : langMode === 'bilingual' && exam?.nameBn && exam?.nameEn && exam.nameBn !== exam.nameEn
+          ? `${exam.nameEn} (${exam.nameBn})`
+          : exam?.nameEn || exam?.nameBn || '—';
+      const sessionDisplay = exam?.session || std.session || school.currentSession || '—';
+      const effectiveGroup = resolveEffectiveStudentGroup(std, academicClasses);
+      const groupDisplay = formatGroupLabelForMarksheet(effectiveGroup, langMode);
+      const studentDisplayName =
+        langMode === 'en'
+          ? (std.nameEn || std.nameBn || '—').toUpperCase()
+          : langMode === 'bilingual' && std.nameBn && std.nameEn && std.nameBn !== std.nameEn
+          ? `${std.nameBn} (${std.nameEn})`
+          : std.nameBn || std.nameEn || '—';
+      const fatherDisplayName = formatParentDisplayName(std.fatherNameBn, std.fatherNameEn, langMode);
+      const motherDisplayName = formatParentDisplayName(std.motherNameBn, std.motherNameEn, langMode);
+      const fatherFormatted = langMode === 'en' && fatherDisplayName !== '—' ? fatherDisplayName.toUpperCase() : fatherDisplayName;
+      const motherFormatted = langMode === 'en' && motherDisplayName !== '—' ? motherDisplayName.toUpperCase() : motherDisplayName;
+      const groupFormatted = langMode === 'en' ? groupDisplay.toUpperCase() : groupDisplay;
+      const shiftDisplay = formatTranscriptShift(std.shift, langMode);
+      const gradingRowsHtml = TRANSCRIPT_GRADING_ROWS.map(
+        (r) => `<tr><td>${r.range}</td><td>${r.grade}</td><td>${r.gp}</td></tr>`
+      ).join('');
+      const metaLineHtml = cleanWebsite
+        ? `${escapeHtml(hdrLabels.websitePrefix)} ${escapeHtml(cleanWebsite)}`
+        : school.eiin
+        ? `EIIN: ${escapeHtml(school.eiin)}${school.establishedYear ? ` • ${escapeHtml(texts.estLabel)} ${escapeHtml(school.establishedYear)}` : ''}`
+        : '';
+
+      return `<div class="sheet sheet-secondary${index < studentsToRender.length - 1 ? ' page-break' : ''}">
+        <div class="tx-school-head">
+          ${
+            langMode === 'en'
+              ? `<h1>${escapeHtml((school.nameEn || school.nameBn).toUpperCase())}</h1>`
+              : `<h1>${escapeHtml(school.nameBn || school.nameEn)}</h1>
+                 <h2>${escapeHtml(school.nameEn.toUpperCase())}</h2>`
+          }
+          ${addressLine ? `<div class="tx-addr">${escapeHtml(addressLine)}</div>` : ''}
+          ${metaLineHtml ? `<div class="tx-meta">${metaLineHtml}</div>` : ''}
         </div>
 
-        <div class="bio-row">
-          <div class="photo-col">
-            <div class="photo-box">${photoHtml}</div>
-            <div class="photo-cap">${escapeHtml(texts.photoCaption)}</div>
+        <div class="tx-mid-row">
+          <div class="tx-photo-col">
+            <div class="tx-photo-box">${photoHtml}</div>
           </div>
 
-          <div class="bio-grid">
-            <div><span class="lbl">${escapeHtml(texts.studentNameLabel)}</span> <strong>${escapeHtml(
-              langMode === 'en' ? std.nameEn || std.nameBn : std.nameBn || std.nameEn
-            )}</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.englishNameLabel)}</span> <strong>${escapeHtml(
-              langMode === 'en' ? std.nameBn || std.nameEn : std.nameEn || std.nameBn
-            )}</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.studentIdLabel)}</span> <strong style="color:#1d4ed8;font-family:monospace;">${escapeHtml(std.studentId)}</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.rollLabel)}</span> <strong>${escapeHtml(std.roll)}</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.classSectionLabel)}</span> <strong>${escapeHtml(std.className)} (${escapeHtml(std.section)})</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.groupLabel)}</span> <strong style="color:#3730a3;">${escapeHtml(
-              formatGroupLabelForMarksheet(resolveEffectiveStudentGroup(std, academicClasses), langMode)
-            )}</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.fatherLabel)}</span> <span>${escapeHtml(
-              formatParentDisplayName(std.fatherNameBn, std.fatherNameEn, langMode)
-            )}</span></div>
-            <div><span class="lbl">${escapeHtml(texts.motherLabel)}</span> <span>${escapeHtml(
-              formatParentDisplayName(std.motherNameBn, std.motherNameEn, langMode)
-            )}</span></div>
+          <div class="tx-center-col">
+            <img src="${logoSrc}" alt="Logo" class="tx-logo" />
+            <div class="tx-title">${escapeHtml(hdrLabels.transcriptTitle)}</div>
           </div>
 
-          <div class="grade-box">
-            <div class="grade-title">${escapeHtml(texts.gradingTitle)}</div>
-            <div class="grade-rows">
-              <div class="grade-pair">
-                <div>80-100% : <strong>A+ (5.0)</strong></div>
-                <div>50-59% : <strong>B (3.0)</strong></div>
-              </div>
-              <div class="grade-pair">
-                <div>70-79% : <strong>A (4.0)</strong></div>
-                <div>40-49% : <strong>C (2.0)</strong></div>
-              </div>
-              <div class="grade-pair">
-                <div>60-69% : <strong>A- (3.5)</strong></div>
-                <div>33-39% : <strong>D (1.0)</strong></div>
-              </div>
-              <div class="grade-fail">${escapeHtml(texts.gradingFailText)}</div>
-            </div>
+          <div class="tx-grade-col">
+            <table class="tx-grade-tbl">
+              <thead>
+                <tr>
+                  <th>${escapeHtml(hdrLabels.gradeColRange)}</th>
+                  <th>${escapeHtml(hdrLabels.gradeColGrade)}</th>
+                  <th>${escapeHtml(hdrLabels.gradeColGp)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${gradingRowsHtml}
+              </tbody>
+            </table>
           </div>
         </div>
 
-        <table>
-          <thead>
-            <tr>
-              <th style="text-align:left;">${escapeHtml(texts.colSubject)}</th>
-              <th style="width:48px;">${escapeHtml(texts.colFullMarks)}</th>
-              <th style="width:54px;">${escapeHtml(texts.colHighestMarks)}</th>
-              <th style="width:54px;">${escapeHtml(texts.colWritten)}</th>
-              <th style="width:54px;">${escapeHtml(texts.colMcq)}${texts.colMcqSub ? `<br/><span style="font-size:8px;color:#64748b;">${escapeHtml(texts.colMcqSub)}</span>` : ''}</th>
-              <th style="width:54px;">${escapeHtml(texts.colPractical)}${texts.colPracticalSub ? `<br/><span style="font-size:8px;color:#64748b;">${escapeHtml(texts.colPracticalSub)}</span>` : ''}</th>
-              <th style="width:54px;">${escapeHtml(texts.colTotal)}</th>
-              <th style="width:50px;">${escapeHtml(texts.colGrade)}</th>
-              <th style="width:50px;">${escapeHtml(texts.colGp)}</th>
-            </tr>
-          </thead>
+        <table class="tx-info-tbl">
           <tbody>
-            ${rowsHtml}
-            <tr style="background:#f1f5f9;font-weight:800;border-top:2px solid #1e293b;">
-              <td colspan="6" style="text-align:right;">${escapeHtml(grandTotalLabel)}</td>
-              <td style="font-size:11.5px;">${
-                hasEnteredMarks ? `${grandTotal}<span style="display:block;font-size:8.5px;color:#64748b;">(${percentage}%)</span>` : '—'
-              }</td>
-              <td style="font-size:11.5px;color:${!hasEnteredMarks ? '#64748b' : isPassed ? '#1d4ed8' : '#e11d48'};">${
-                hasEnteredMarks ? escapeHtml(totalResult.overallGrade) : '—'
-              }</td>
-              <td style="font-size:11.5px;color:${!hasEnteredMarks ? '#64748b' : isPassed ? '#1d4ed8' : '#e11d48'};">${
-                hasEnteredMarks ? totalResult.totalGPA.toFixed(2) : '—'
-              }</td>
+            <tr>
+              <td class="tx-lbl">${escapeHtml(hdrLabels.studentName)}</td>
+              <td class="tx-sep">:</td>
+              <td colspan="4" class="tx-val">${escapeHtml(studentDisplayName)}</td>
+            </tr>
+            <tr>
+              <td class="tx-lbl">${escapeHtml(hdrLabels.fatherName)}</td>
+              <td class="tx-sep">:</td>
+              <td colspan="4" class="tx-val">${escapeHtml(fatherFormatted)}</td>
+            </tr>
+            <tr>
+              <td class="tx-lbl">${escapeHtml(hdrLabels.motherName)}</td>
+              <td class="tx-sep">:</td>
+              <td colspan="4" class="tx-val">${escapeHtml(motherFormatted)}</td>
+            </tr>
+            <tr>
+              <td class="tx-lbl">${escapeHtml(hdrLabels.studentId)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-l">${escapeHtml(std.studentId)}</td>
+              <td class="tx-lbl-r">${escapeHtml(hdrLabels.exam)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-r">${escapeHtml(examDisplayName)}</td>
+            </tr>
+            <tr>
+              <td class="tx-lbl">${escapeHtml(hdrLabels.roll)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-l">${escapeHtml(std.roll)}</td>
+              <td class="tx-lbl-r">${escapeHtml(hdrLabels.yearSession)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-r">${escapeHtml(sessionDisplay)}</td>
+            </tr>
+            <tr>
+              <td class="tx-lbl">${escapeHtml(hdrLabels.classLabel)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-l">${escapeHtml(std.className)}</td>
+              <td class="tx-lbl-r">${escapeHtml(hdrLabels.shift)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-r">${escapeHtml(shiftDisplay)}</td>
+            </tr>
+            <tr>
+              <td class="tx-lbl">${escapeHtml(hdrLabels.section)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-l">${escapeHtml(std.section)}</td>
+              <td class="tx-lbl-r">${escapeHtml(hdrLabels.group)}</td>
+              <td class="tx-sep">:</td>
+              <td class="tx-val-r">${escapeHtml(groupFormatted)}</td>
             </tr>
           </tbody>
         </table>
 
-        <div class="summary-box">
-          <div class="summary-row">
-            <div><span class="lbl">${escapeHtml(texts.resultEvaluationLabel)}</span> <strong style="color:${statusColor};">${escapeHtml(statusText)}</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.attendanceLabel)}</span> <strong>${escapeHtml(String((std as any).attendanceSummary?.percentage || '94'))}%</strong></div>
-            <div><span class="lbl">${escapeHtml(texts.conductLabel)}</span> <strong>${escapeHtml(conductText)}</strong></div>
-          </div>
-          <div class="merit-row">
-            <div><span class="lbl" style="font-weight:600;">${escapeHtml(texts.meritHeading)}</span> <strong>${escapeHtml(meritTexts.rankText)}</strong></div>
-            <div style="font-size:10px;color:#475569;">${
-              meritTexts.sectionRankText
-                ? `${escapeHtml(texts.sectionRankLabel)}: <strong style="color:#0f172a;">${escapeHtml(meritTexts.sectionRankText)}</strong> · `
-                : ''
-            }${escapeHtml(meritTexts.passedSummaryText)}</div>
-          </div>
-        </div>
-
-        <div class="sigs">
-          <div class="sig-col">
-            <div class="sig-slot">${classTeacherSigHtml}</div>
-            <div class="sig-line">${escapeHtml(texts.classTeacherSig)}</div>
-          </div>
-          <div class="sig-col">
-            <div class="sig-slot"></div>
-            <div class="sig-line">${escapeHtml(texts.controllerSig)}</div>
-          </div>
-          <div class="sig-col">
-            <div class="sig-slot">${principalSigHtml}</div>
-            <div class="sig-line">${escapeHtml(texts.principalSig)}</div>
-          </div>
-        </div>
+        ${lowerSectionHtml}
       </div>`;
     })
     .join('\n');
@@ -633,11 +816,11 @@ export function buildMarksheetsPrintableHtml({
   <title>${safeTitle}</title>
   <style>
     @page { size: A4 portrait; margin: 8mm; }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Bengali', 'Hind Siliguri', sans-serif; color: #0f172a; margin: 0; padding: 14px; background: #f8fafc; font-size: 11px; }
     .print-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; max-width: 794px; margin: 0 auto 12px auto; padding: 10px 14px; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; }
     .btn-print { padding: 8px 16px; background: #2563eb; color: #fff; border: none; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; }
-    .sheet { max-width: 794px; margin: 0 auto 18px auto; background: #fff; border: 2px solid #1e293b; border-radius: 10px; padding: 14px 16px; }
+    .sheet { width: 100%; max-width: 794px; margin: 0 auto 18px auto; background: #fff; border: 2px solid #1e293b; border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; break-inside: avoid; page-break-inside: avoid; }
     .page-break { page-break-after: always; break-after: page; }
     .header { text-align: center; border-bottom: 2px solid #1e293b; padding-bottom: 8px; }
     .header-top { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 2px; }
@@ -646,7 +829,7 @@ export function buildMarksheetsPrintableHtml({
     .header h2 { margin: 1px 0 0; font-size: 11px; font-weight: 700; color: #334155; letter-spacing: 0.04em; }
     .header p { margin: 3px 0 0; font-size: 10px; color: #475569; }
     .badge { display: inline-block; margin-top: 5px; padding: 3px 10px; background: #0f172a; color: #fff; border-radius: 4px; font-size: 9.5px; font-weight: 900; letter-spacing: 0.06em; }
-    .bio-row { display: flex; align-items: stretch; gap: 10px; margin: 9px 0; padding: 6px 0; border-bottom: 1px solid #cbd5e1; }
+    .bio-row { display: flex; align-items: stretch; gap: 10px; margin: 10px 0 8px 0; padding: 6px 0; border-bottom: 1px solid #cbd5e1; }
     .photo-col { width: 74px; flex-shrink: 0; text-align: center; }
     .photo-box { width: 72px; height: 86px; border: 1.5px solid #94a3b8; border-radius: 5px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #f8fafc; margin: 0 auto; }
     .photo-cap { font-size: 8px; font-weight: 700; color: #64748b; margin-top: 2px; }
@@ -669,10 +852,51 @@ export function buildMarksheetsPrintableHtml({
     .sigs { margin-top: 22px; padding-top: 10px; border-top: 1px solid #cbd5e1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; text-align: center; font-size: 9.8px; }
     .sig-slot { height: 42px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; margin-bottom: 2px; }
     .sig-line { border-top: 1px solid #64748b; padding-top: 3px; font-weight: 700; }
+    .tx-school-head { text-align: center; margin-bottom: 6px; color: #000; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Bengali', sans-serif; }
+    .tx-school-head h1 { margin: 0; font-size: 16.5px; font-weight: 800; line-height: 1.2; letter-spacing: 0.01em; color: #000; }
+    .tx-school-head h2 { margin: 1px 0 0; font-size: 11px; font-weight: 700; line-height: 1.2; color: #111; letter-spacing: 0.03em; }
+    .tx-addr { margin-top: 2px; font-size: 11px; font-weight: 700; color: #000; line-height: 1.25; }
+    .tx-meta { margin-top: 1px; font-size: 10.5px; font-weight: 700; color: #000; line-height: 1.25; }
+    .tx-mid-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 10px 0; }
+    .tx-photo-col { width: 148px; flex-shrink: 0; display: flex; justify-content: flex-start; align-items: flex-start; }
+    .tx-photo-box { width: 88px; height: 106px; border: 1.5px solid #cbd5e1; background: #fff; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .tx-center-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+    .tx-logo { width: 78px; height: 78px; object-fit: contain; display: block; margin-bottom: 6px; }
+    .tx-title { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Bengali', sans-serif; font-size: 14.5px; font-weight: 800; color: #000; border-bottom: 1.5px solid #334155; padding: 0 8px 2px; display: inline-block; line-height: 1.2; }
+    .tx-grade-col { width: 148px; flex-shrink: 0; display: flex; justify-content: flex-end; }
+    .tx-grade-tbl { width: 144px; border-collapse: collapse; margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Bengali', sans-serif; font-size: 9.2px; color: #000; }
+    .tx-grade-tbl th, .tx-grade-tbl td { border: 1px solid #334155; padding: 2px 5px; text-align: center; background: #fff; line-height: 1.25; font-variant-numeric: tabular-nums; }
+    .tx-grade-tbl th { font-weight: 700; text-transform: none; font-size: 9.2px; }
+    .tx-info-tbl { width: 100%; border-collapse: collapse; margin: 4px 0 8px 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Bengali', sans-serif; font-size: 10.6px; color: #000; }
+    .tx-info-tbl td { border: none; padding: 2px 2px; text-align: left; vertical-align: top; line-height: 1.3; }
+    .tx-lbl { width: 104px; font-weight: 700; white-space: nowrap; color: #000; }
+    .tx-lbl-r { width: 92px; font-weight: 700; white-space: nowrap; color: #000; }
+    .tx-sep { width: 12px; font-weight: 700; text-align: center; }
+    .tx-val { font-weight: 500; color: #000; }
+    .tx-val-l { width: 34%; font-weight: 500; color: #000; padding-right: 12px; }
+    .tx-val-r { font-weight: 500; color: #000; }
+    .sheet-secondary { border: 3px double #000; border-radius: 0; font-family: Georgia, 'Times New Roman', 'Noto Sans Bengali', serif; color: #000; min-height: 277mm; }
+    .sec-table { width: 100%; border-collapse: collapse; font-size: 10.4px; margin: 10px 0 8px 0; color: #000; }
+    .sec-table th, .sec-table td { border: 1px solid #000; padding: 5px 6px; text-align: center; }
+    .sec-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .sec-table th { background: #f1f5f9; font-weight: 700; font-size: 9.9px; text-transform: none; }
+    .sec-summary { width: 100%; border-collapse: collapse; border: 2px solid #000; font-size: 9.8px; margin: 10px 0 8px 0; color: #000; break-inside: avoid; page-break-inside: avoid; }
+    .sec-summary th, .sec-summary td { border: 1px solid #000; padding: 5px 4px; text-align: center; font-weight: 700; text-transform: none; background: #fff; font-variant-numeric: tabular-nums; }
+    .sec-summary td { font-size: 10.3px; }
+    .sec-sigs-wrap { margin-top: auto; padding-top: 34px; break-inside: avoid; page-break-inside: avoid; }
+    .sec-sigs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; text-align: center; font-size: 10px; color: #000; align-items: start; }
+    .sec-sig-line { border-top: 1px solid #000; padding-top: 4px; font-weight: 700; }
+    .sec-verify-bar { margin-top: 12px; padding-top: 8px; border-top: 1px dashed #cbd5e1; display: flex; align-items: center; gap: 10px; }
+    .sec-qr-box { width: 52px; height: 52px; padding: 1px; background: #fff; border: 1px solid #475569; border-radius: 3px; flex-shrink: 0; line-height: 0; }
+    .sec-verify-meta { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Bengali', sans-serif; line-height: 1.25; }
+    .sec-verify-title { font-size: 8.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #0f172a; }
+    .sec-verify-line { font-size: 8px; color: #475569; font-family: monospace; margin-top: 1px; }
+    .sec-footer-note { margin: 0 0 0 auto; text-align: right; font-size: 8.8px; font-style: italic; color: #334155; }
     @media print {
-      body { background: #fff; padding: 0; }
+      html, body { width: 210mm; background: #fff; padding: 0; margin: 0; }
       .print-bar { display: none !important; }
-      .sheet { max-width: none; width: 100%; margin: 0; border-radius: 0; }
+      .sheet { max-width: none; width: 100%; margin: 0; border-radius: 0; padding: 12px 14px; }
+      .sheet-secondary { min-height: 277mm; }
     }
   </style>
 </head>

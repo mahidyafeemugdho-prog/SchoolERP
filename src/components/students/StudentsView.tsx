@@ -868,7 +868,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const nextRoll = getNextAvailableRollForSection(students, {
       className: defaultClass,
       section: defaultSection,
-      session: curSession,
+      shift: 'Day',
+      matchSession: false,
       status: 'active',
     });
     lastAutoRollRef.current = nextRoll;
@@ -921,7 +922,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const nextRoll = getNextAvailableRollForSection(students, {
       className: defaultClass,
       section: defaultSection,
-      session: prevSession,
+      shift: 'Day',
+      matchSession: false,
       status: 'active',
     });
     lastAutoRollRef.current = nextRoll;
@@ -975,21 +977,25 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
     const targetSection = normalizeSectionCode(formData.section);
     const targetStatus = formData.status || 'active';
 
-    // Duplicate check for Roll within the same class, section, session, and status
+    const targetShift = formData.shift || 'Day';
+    // Duplicate check for Roll within the same class, section, and shift (across active old/new students)
     const isDuplicate = isDuplicateRollInSection(students, {
       className: formData.className,
       section: targetSection,
+      shift: targetShift,
       roll: formData.roll,
       session: targetSession,
+      matchSession: targetStatus !== 'active',
       status: targetStatus,
       excludeStudentId: formData.id,
     });
 
     if (isDuplicate) {
+      const shiftLabelBn = targetShift === 'Morning' ? 'প্রভাতি (Morning)' : 'দিবা (Day)';
       setFormError(
         language === 'bn'
-          ? `${targetSession} শিক্ষাবর্ষে ${formData.className} শ্রেণির শাখা ${targetSection}-এ রোল ${formData.roll} ইতোমধ্যে বিদ্যমান!`
-          : `Roll No ${formData.roll} already exists in ${formData.className} Section ${targetSection} (${targetSession})!`
+          ? `${formData.className} শ্রেণির শাখা ${targetSection} (${shiftLabelBn} শিফট)-এ রোল ${formData.roll} ইতোমধ্যে অন্য শিক্ষার্থীর জন্য নেওয়া হয়েছে! অনুগ্রহ করে ফাঁকা রোল দিন।`
+          : `Roll No ${formData.roll} is already assigned in ${formData.className} Section ${targetSection} (${targetShift} Shift)! Please choose an available roll.`
       );
       return;
     }
@@ -2853,7 +2859,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                           const computedRoll = getNextAvailableRollForSection(students, {
                             className: prev.className || managedClassNames[0] || 'Class 10',
                             section: prev.section || 'A',
-                            session: nextSession,
+                            shift: prev.shift || 'Day',
+                            matchSession: false,
                             status: prev.status || 'active',
                           });
                           lastAutoRollRef.current = computedRoll;
@@ -2914,7 +2921,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                           const computedRoll = getNextAvailableRollForSection(students, {
                             className: nextClass,
                             section: targetSec,
-                            session: prev.session || school.currentSession || '2026',
+                            shift: prev.shift || 'Day',
+                            matchSession: false,
                             status: prev.status || 'active',
                           });
                           lastAutoRollRef.current = computedRoll;
@@ -2954,7 +2962,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                           const computedRoll = getNextAvailableRollForSection(students, {
                             className: prev.className || managedClassNames[0] || 'Class 10',
                             section: nextSec,
-                            session: prev.session || school.currentSession || '2026',
+                            shift: prev.shift || 'Day',
+                            matchSession: false,
                             status: prev.status || 'active',
                           });
                           lastAutoRollRef.current = computedRoll;
@@ -2992,7 +3001,24 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
                   <label className="block font-semibold text-slate-700 mb-1">Shift</label>
                   <select
                     value={formData.shift || 'Day'}
-                    onChange={(e) => setFormData({ ...formData, shift: e.target.value as ShiftType })}
+                    onChange={(e) => {
+                      const nextShift = e.target.value as ShiftType;
+                      setFormData((prev) => {
+                        let nextRollVal = prev.roll;
+                        if (!prev.id && (!prev.roll || prev.roll === lastAutoRollRef.current)) {
+                          const computedRoll = getNextAvailableRollForSection(students, {
+                            className: prev.className || managedClassNames[0] || 'Class 10',
+                            section: prev.section || 'A',
+                            shift: nextShift,
+                            matchSession: false,
+                            status: prev.status || 'active',
+                          });
+                          lastAutoRollRef.current = computedRoll;
+                          nextRollVal = computedRoll;
+                        }
+                        return { ...prev, shift: nextShift, roll: nextRollVal };
+                      });
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   >
                     <option value="Morning">Morning (প্রভাতি)</option>
@@ -3002,21 +3028,61 @@ export const StudentsView: React.FC<StudentsViewProps> = ({ onPrintCertificate }
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Roll No *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.roll || ''}
-                    onChange={(e) => setFormData({ ...formData, roll: toEnNumber(e.target.value) })}
-                    placeholder="e.g. 01"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                  {!formData.id && (
-                    <p className="text-[10px] text-blue-700 mt-0.5 font-medium">
-                      {language === 'bn'
-                        ? `শাখা ${formData.section || 'A'}-এর রোল`
-                        : `Roll for Section ${formData.section || 'A'}`}
-                    </p>
-                  )}
+                  {(() => {
+                    const liveRollConflict =
+                      Boolean(formData.roll) &&
+                      isDuplicateRollInSection(students, {
+                        className: formData.className,
+                        section: normalizeSectionCode(formData.section),
+                        shift: formData.shift || 'Day',
+                        roll: formData.roll,
+                        session: formData.session || school.currentSession || '2026',
+                        matchSession: (formData.status || 'active') !== 'active',
+                        status: formData.status || 'active',
+                        excludeStudentId: formData.id,
+                      });
+                    const suggestedRoll = getNextAvailableRollForSection(students, {
+                      className: formData.className,
+                      section: normalizeSectionCode(formData.section),
+                      shift: formData.shift || 'Day',
+                      matchSession: false,
+                      status: formData.status || 'active',
+                    });
+                    return (
+                      <>
+                        <input
+                          type="text"
+                          required
+                          value={formData.roll || ''}
+                          onChange={(e) => {
+                            setFormData({ ...formData, roll: toEnNumber(e.target.value) });
+                            if (formError) setFormError('');
+                          }}
+                          placeholder="e.g. 01"
+                          className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:outline-none ${
+                            liveRollConflict
+                              ? 'border-rose-400 bg-rose-50 text-rose-800 focus:ring-rose-500'
+                              : 'border-slate-200 focus:ring-blue-500'
+                          }`}
+                        />
+                        {liveRollConflict ? (
+                          <p className="text-[10px] text-rose-700 mt-0.5 font-bold">
+                            {language === 'bn'
+                              ? `রোল ${formData.roll} ইতোমধ্যে নেওয়া হয়েছে! পরবর্তী ফাঁকা রোল: ${suggestedRoll}`
+                              : `Roll ${formData.roll} is already taken! Next free: ${suggestedRoll}`}
+                          </p>
+                        ) : (
+                          !formData.id && (
+                            <p className="text-[10px] text-blue-700 mt-0.5 font-medium">
+                              {language === 'bn'
+                                ? `শাখা ${formData.section || 'A'} (${formData.shift === 'Morning' ? 'প্রভাতি' : 'দিবা'}) • ফাঁকা রোল: ${suggestedRoll}`
+                                : `Sec ${formData.section || 'A'} (${formData.shift || 'Day'}) • Next free: ${suggestedRoll}`}
+                            </p>
+                          )
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 

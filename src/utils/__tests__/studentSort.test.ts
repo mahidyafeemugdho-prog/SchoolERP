@@ -7,6 +7,7 @@ import {
   getNextAvailableRollForSection,
   isDuplicateRollInSection,
   parseRollNumber,
+  resolveDuplicateActiveRolls,
   sortStudentsByClassAndRoll,
   sortStudentsByRoll,
 } from '../studentSort';
@@ -255,5 +256,100 @@ describe('studentSort & StorageService roll ordering', () => {
     expect(sorted[50].roll).toBe('01');
     expect(sorted[51].section).toBe('B');
     expect(sorted[51].roll).toBe('02');
+  });
+
+  it('prevents duplicate active rolls across old (2026) and new (2027) students in the same class, section, and shift while keeping Morning/Day independent', () => {
+    const existing = [
+      makeStudent({
+        id: 'old_1',
+        studentId: '20260001',
+        className: 'Class 6',
+        section: 'A',
+        shift: 'Day',
+        session: '2026',
+        admissionDate: '2026-01-10',
+        roll: '01',
+      }),
+    ];
+
+    // New 2027 Day Shift student MUST get Roll 02 (NOT 01!)
+    expect(
+      getNextAvailableRollForSection(existing, {
+        className: 'Class 6',
+        section: 'A',
+        shift: 'Day',
+        session: '2027',
+        matchSession: false,
+      })
+    ).toBe('02');
+
+    // Trying to manually take Roll 01 in Class 6 Sec A Day Shift for 2027 MUST be rejected
+    expect(
+      isDuplicateRollInSection(existing, {
+        className: 'Class 6',
+        section: 'A',
+        shift: 'Day',
+        roll: '1',
+        session: '2027',
+        matchSession: false,
+      })
+    ).toBe(true);
+
+    // Morning Shift in the same class/section can still start from 01
+    expect(
+      getNextAvailableRollForSection(existing, {
+        className: 'Class 6',
+        section: 'A',
+        shift: 'Morning',
+        session: '2027',
+        matchSession: false,
+      })
+    ).toBe('01');
+
+    // Gap filling: if 01 and 03 are taken, next roll is 02 (and 01/03 are blocked)
+    const withGap = [
+      ...existing,
+      makeStudent({
+        id: 'new_3',
+        studentId: '20270005',
+        className: 'Class 6',
+        section: 'A',
+        shift: 'Day',
+        session: '2027',
+        roll: '03',
+      }),
+    ];
+    expect(
+      getNextAvailableRollForSection(withGap, {
+        className: 'Class 6',
+        section: 'A',
+        shift: 'Day',
+        matchSession: false,
+      })
+    ).toBe('02');
+
+    // Auto-fix pre-existing duplicates: earliest student keeps 01, later duplicate moves to 02
+    const duplicated = [
+      ...existing,
+      makeStudent({
+        id: 'new_dup',
+        studentId: '20270004',
+        className: 'Class 6',
+        section: 'A',
+        shift: 'Day',
+        session: '2027',
+        admissionDate: '2026-12-24',
+        roll: '01',
+      }),
+    ];
+    const resolved = resolveDuplicateActiveRolls(duplicated);
+    expect(resolved.changed).toBe(true);
+    expect(resolved.fixedCount).toBe(1);
+    expect(resolved.students.find((s) => s.id === 'old_1')?.roll).toBe('01');
+    expect(resolved.students.find((s) => s.id === 'new_dup')?.roll).toBe('02');
+
+    // Idempotent second run
+    const resolvedAgain = resolveDuplicateActiveRolls(resolved.students);
+    expect(resolvedAgain.changed).toBe(false);
   });
 });

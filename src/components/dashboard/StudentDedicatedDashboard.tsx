@@ -21,6 +21,7 @@ import {
 import { calculateExamResultFromSubjects } from '../../utils/grading';
 import { isStudentOptionalSubject } from '../../utils/academicClasses';
 import { normalizeSectionCode } from '../../utils/studentSort';
+import { computeCombinedPaperGpaItems } from '../../utils/secondaryTranscriptHelper';
 import {
   CalendarCheck2,
   BookOpen,
@@ -849,13 +850,16 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
           isPublishedForStudents(m.approvalStatus)
       );
       const totalScore = pMarks.reduce((sum, m) => sum + m.total, 0);
-      const gpaItems = pMarks.map((m) => {
-        const sub = allSubjects.find((s) => s.id === m.subjectId || s.nameEn === m.subjectName);
-        return {
-          gpa: m.gpa,
-          isFail: m.grade === 'F',
-          isOptional: isStudentOptionalSubject(peer, sub),
-        };
+      const peerMarkMap = new Map<string, MarksEntry>();
+      const peerSubjects = allSubjects.filter((s) => s.className === peer.className);
+      pMarks.forEach((m) => {
+        const sub = peerSubjects.find((s) => s.id === m.subjectId || s.nameEn === m.subjectName);
+        if (sub) peerMarkMap.set(sub.id, m);
+      });
+      const gpaItems = computeCombinedPaperGpaItems({
+        subjects: peerSubjects,
+        getMark: (subId) => peerMarkMap.get(subId),
+        isOptional: (sub) => isStudentOptionalSubject(peer, sub),
       });
       const gpaRes = calculateExamResultFromSubjects(gpaItems);
       const hasFail = gpaRes.hasCompulsoryFail;
@@ -3158,13 +3162,16 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                     )}
                   </tbody>
                   {studentMarks.length > 0 && (() => {
-                    const gpaItems = studentMarks.map((m) => {
-                      const matchedSub = findSubjectForMark(allSubjects, m, student.className);
-                      return {
-                        gpa: m.gpa,
-                        isFail: m.grade === 'F',
-                        isOptional: isStudentOptionalSubject(student, matchedSub),
-                      };
+                    const stdMarkMap = new Map<string, MarksEntry>();
+                    const stdSubjects = allSubjects.filter((s) => s.className === student.className);
+                    studentMarks.forEach((m) => {
+                      const matchedSub = findSubjectForMark(stdSubjects, m, student.className);
+                      if (matchedSub) stdMarkMap.set(matchedSub.id, m);
+                    });
+                    const gpaItems = computeCombinedPaperGpaItems({
+                      subjects: stdSubjects,
+                      getMark: (subId) => stdMarkMap.get(subId),
+                      isOptional: (sub) => isStudentOptionalSubject(student, sub),
                     });
                     const gpaRes = calculateExamResultFromSubjects(gpaItems);
                     const totalScore = studentMarks.reduce((sum, m) => sum + getMarksheetRowBreakdown(m, findSubjectForMark(allSubjects, m, student.className)).total, 0);
@@ -3295,13 +3302,16 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
 
                 {/* Overall Performance Card */}
                 {studentMarks.length > 0 && (() => {
-                  const gpaItems = studentMarks.map((m) => {
-                    const matchedSub = findSubjectForMark(allSubjects, m, student.className);
-                    return {
-                      gpa: m.gpa,
-                      isFail: m.grade === 'F',
-                      isOptional: isStudentOptionalSubject(student, matchedSub),
-                    };
+                  const stdMarkMap = new Map<string, MarksEntry>();
+                  const stdSubjects = allSubjects.filter((s) => s.className === student.className);
+                  studentMarks.forEach((m) => {
+                    const matchedSub = findSubjectForMark(stdSubjects, m, student.className);
+                    if (matchedSub) stdMarkMap.set(matchedSub.id, m);
+                  });
+                  const gpaItems = computeCombinedPaperGpaItems({
+                    subjects: stdSubjects,
+                    getMark: (subId) => stdMarkMap.get(subId),
+                    isOptional: (sub) => isStudentOptionalSubject(student, sub),
                   });
                   const gpaRes = calculateExamResultFromSubjects(gpaItems);
                   const isPassed = !gpaRes.hasCompulsoryFail && gpaRes.status === 'PASSED';

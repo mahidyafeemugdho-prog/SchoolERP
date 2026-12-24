@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trophy, User } from 'lucide-react';
+import { User } from 'lucide-react';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { ClassInfo, Exam, MarksEntry, SchoolProfile, Staff, Student, Subject } from '../../types';
 import { SingleExamMeritResult } from '../../utils/examMeritHelper';
@@ -9,17 +9,28 @@ import {
   resolveEffectiveStudentGroup,
   sortSubjectsWithOptionalLast,
 } from '../../utils/academicClasses';
-import { getMarksheetRowBreakdown } from '../../utils/marksheetBreakdown';
 import {
   MarksheetLanguageMode,
+  TRANSCRIPT_GRADING_ROWS,
   formatGroupLabelForMarksheet,
-  formatMeritSummaryTexts,
   formatParentDisplayName,
-  formatSubjectDisplayName,
+  formatTranscriptShift,
+  formatTranscriptWebsite,
   getMarksheetTexts,
+  getTranscriptHeaderLabels,
 } from '../../utils/marksheetLocale';
 import { ClassTeacherSignatureDisplay } from '../common/ClassTeacherSignatureDisplay';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
+import {
+  SecondaryTranscriptGroupItem,
+  StudentAttendanceStats,
+  buildSecondaryTranscriptRows,
+  getSecondaryTranscriptLabels,
+  getTranscriptComment,
+  isSecondaryTranscriptClass,
+} from '../../utils/secondaryTranscriptHelper';
+import { DocumentQrCode } from '../common/DocumentQrCode';
+import { buildMarksheetQrPayload } from '../../utils/qrSvgHelper';
 
 export interface OfficialMarksheetSheetProps {
   student: Student;
@@ -34,6 +45,7 @@ export interface OfficialMarksheetSheetProps {
   meritResult: SingleExamMeritResult;
   isBulkPage?: boolean;
   academicClasses?: ClassInfo[];
+  attendanceStats?: StudentAttendanceStats;
 }
 
 export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
@@ -49,141 +61,15 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
   meritResult,
   isBulkPage = false,
   academicClasses,
+  attendanceStats,
 }) => {
   const effectiveGroup = resolveEffectiveStudentGroup(student, academicClasses);
+  const hasAdditionalSubject = isSecondaryTranscriptClass(student.className);
   const texts = getMarksheetTexts(langMode, exam, school.currentSession || '2026');
-  const studentSubjects = sortSubjectsWithOptionalLast(
-    student,
-    getSubjectsForStudent(student, classSubjects)
-  );
-  const enteredSubjectEntries = studentSubjects
-    .map((sub) => ({ sub, mark: getStudentMarkForSubject(student.id, sub.id) }))
-    .filter((item): item is { sub: Subject; mark: MarksEntry } => Boolean(item.mark));
-
-  let grandTotal = 0;
-  let totalFullMarks = 0;
-  const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
-
-  const firstEnteredOptionalIdx = enteredSubjectEntries.findIndex(({ sub }) =>
-    isStudentOptionalSubject(student, sub)
-  );
-  const firstPendingOptionalIdx = studentSubjects.findIndex((sub) =>
-    isStudentOptionalSubject(student, sub)
-  );
-
-  const renderOptionalSectionDivider = (key: string) => (
-    <tr key={key} className="bg-amber-50 border-y border-amber-300">
-      <td colSpan={9} className="py-1 px-2 text-[10px] font-bold text-amber-800 text-left">
-        {texts.optionalSectionHeading}
-      </td>
-    </tr>
-  );
-
-  const rows =
-    enteredSubjectEntries.length > 0
-      ? enteredSubjectEntries.map(({ sub, mark: m }, idx) => {
-          const breakdown = getMarksheetRowBreakdown(m, sub);
-          const isOpt = isStudentOptionalSubject(student, sub);
-          grandTotal += breakdown.total;
-          totalFullMarks += breakdown.fullMarks;
-          gpaItems.push({ gpa: m.gpa, isFail: m.grade === 'F', isOptional: isOpt });
-          const subName = formatSubjectDisplayName(sub, langMode);
-          const highestVal = highestMarksBySubject?.[sub.id];
-
-          return (
-            <React.Fragment key={sub.id}>
-              {idx === firstEnteredOptionalIdx && renderOptionalSectionDivider(`opt-div-${sub.id}`)}
-              <tr className="border-b border-slate-300 hover:bg-slate-50/50">
-                <td className="py-1 px-2 border-r border-slate-300 font-medium">
-                  <span className="font-mono text-slate-500 mr-1">{sub.code}</span>
-                  <span>{subName.primary}</span>
-                  {subName.secondary && (
-                    <span className="text-slate-500 font-normal text-[10px] ml-1">/ {subName.secondary}</span>
-                  )}
-                  {isOpt && (
-                    <span className="ml-1.5 px-1.5 py-0.2 bg-amber-50 text-amber-800 border border-amber-300 rounded text-[9px] font-bold">
-                      {langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'}
-                    </span>
-                  )}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center text-slate-700 tabular-nums">
-                  {breakdown.fullMarks}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center font-semibold text-slate-700 tabular-nums">
-                  {highestVal !== undefined ? highestVal : '—'}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
-                  {breakdown.hasWritten ? breakdown.written : '—'}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
-                  {breakdown.hasMcq ? breakdown.mcq : '—'}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">
-                  {breakdown.hasPractical ? breakdown.practical : '—'}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center font-bold text-slate-900 tabular-nums">
-                  {breakdown.total}
-                </td>
-                <td
-                  className={`py-1 px-1.5 border-r border-slate-300 text-center font-black ${
-                    m.grade === 'F' ? 'text-rose-600' : 'text-emerald-700'
-                  }`}
-                >
-                  {m.grade}
-                </td>
-                <td
-                  className={`py-1 px-1.5 text-center font-bold tabular-nums ${
-                    m.grade === 'F' ? 'text-rose-600' : 'text-slate-800'
-                  }`}
-                >
-                  {m.gpa.toFixed(2)}
-                </td>
-              </tr>
-            </React.Fragment>
-          );
-        })
-      : studentSubjects.map((sub, idx) => {
-          const subName = formatSubjectDisplayName(sub, langMode);
-          const isOpt = isStudentOptionalSubject(student, sub);
-          const highestVal = highestMarksBySubject?.[sub.id];
-          return (
-            <React.Fragment key={sub.id}>
-              {idx === firstPendingOptionalIdx && renderOptionalSectionDivider(`opt-div-pending-${sub.id}`)}
-              <tr className="border-b border-slate-300 text-slate-400">
-                <td className="py-1 px-2 border-r border-slate-300 font-medium">
-                  <span className="font-mono mr-1">{sub.code}</span>
-                  <span>{subName.primary}</span>
-                  {subName.secondary && <span className="text-[10px] ml-1">/ {subName.secondary}</span>}
-                  {isOpt && (
-                    <span className="ml-1.5 px-1.5 py-0.2 bg-amber-50 text-amber-800 border border-amber-300 rounded text-[9px] font-bold">
-                      {langMode === 'en' ? '4th / Optional' : langMode === 'bn' ? '৪র্থ বিষয়' : '৪র্থ বিষয় / 4th'}
-                    </span>
-                  )}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center tabular-nums">{sub.fullMarks}</td>
-                <td
-                  className={`py-1 px-1.5 border-r border-slate-300 text-center tabular-nums ${
-                    highestVal !== undefined ? 'font-semibold text-slate-600' : ''
-                  }`}
-                >
-                  {highestVal !== undefined ? highestVal : '—'}
-                </td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-                <td className="py-1 px-1.5 border-r border-slate-300 text-center">—</td>
-                <td className="py-1 px-1.5 text-center">—</td>
-              </tr>
-            </React.Fragment>
-          );
-        });
-
-  const totalResult = calculateExamResultFromSubjects(gpaItems);
-  const percentage = totalFullMarks > 0 ? ((grandTotal / totalFullMarks) * 100).toFixed(1) : '0';
-  const hasEnteredMarks = enteredSubjectEntries.length > 0;
-  const isPassed = hasEnteredMarks && !totalResult.hasCompulsoryFail && totalResult.status === 'PASSED' && totalResult.overallGrade !== 'F';
-  const meritTexts = formatMeritSummaryTexts(meritResult, student.section, langMode);
+  const rawStudentSubjects = getSubjectsForStudent(student, classSubjects);
+  const studentSubjects = hasAdditionalSubject
+    ? sortSubjectsWithOptionalLast(student, rawStudentSubjects)
+    : rawStudentSubjects;
 
   const addressLine =
     langMode === 'en'
@@ -192,57 +78,222 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
       ? `${school.addressBn} (${school.addressEn})`
       : school.addressBn || school.addressEn;
 
-  const grandTotalLabel =
+  const hdrLabels = getTranscriptHeaderLabels(langMode);
+  const cleanWebsite = formatTranscriptWebsite(school.website);
+  const examDisplayName =
     langMode === 'bn'
-      ? `${texts.grandTotalPrefix} (${totalFullMarks}) ও সার্বিক ফলাফল:`
-      : langMode === 'bilingual'
-      ? `${texts.grandTotalPrefix} (${totalFullMarks}):`
-      : `${texts.grandTotalPrefix} (${totalFullMarks}) & Overall Result:`;
+      ? exam?.nameBn || exam?.nameEn || '—'
+      : langMode === 'bilingual' && exam?.nameBn && exam?.nameEn && exam.nameBn !== exam.nameEn
+      ? `${exam.nameEn} (${exam.nameBn})`
+      : exam?.nameEn || exam?.nameBn || '—';
+  const sessionDisplay = exam?.session || student.session || school.currentSession || '—';
+  const groupDisplay = formatGroupLabelForMarksheet(effectiveGroup, langMode);
+  const studentDisplayName =
+    langMode === 'en'
+      ? (student.nameEn || student.nameBn || '—').toUpperCase()
+      : langMode === 'bilingual' && student.nameBn && student.nameEn && student.nameBn !== student.nameEn
+      ? `${student.nameBn} (${student.nameEn})`
+      : student.nameBn || student.nameEn || '—';
+  const fatherDisplayName = formatParentDisplayName(student.fatherNameBn, student.fatherNameEn, langMode);
+  const motherDisplayName = formatParentDisplayName(student.motherNameBn, student.motherNameEn, langMode);
+  const fatherFormatted =
+    langMode === 'en' && fatherDisplayName !== '—' ? fatherDisplayName.toUpperCase() : fatherDisplayName;
+  const motherFormatted =
+    langMode === 'en' && motherDisplayName !== '—' ? motherDisplayName.toUpperCase() : motherDisplayName;
+  const groupFormatted = langMode === 'en' ? groupDisplay.toUpperCase() : groupDisplay;
+  const shiftDisplay = formatTranscriptShift(student.shift, langMode);
+  const metaLine = cleanWebsite
+    ? `${hdrLabels.websitePrefix} ${cleanWebsite}`
+    : school.eiin
+    ? `EIIN: ${school.eiin}${school.establishedYear ? ` • ${texts.estLabel} ${school.establishedYear}` : ''}`
+    : '';
+
+  // Unified Academic Transcript computations (all classes; Additional/4th Subject only for Class 9 & 10)
+  const secData = buildSecondaryTranscriptRows({
+    subjects: studentSubjects,
+    getMark: (subId) => getStudentMarkForSubject(student.id, subId),
+    isOptional: (sub) => isStudentOptionalSubject(student, sub),
+    highestMarksBySubject,
+    langMode,
+    includeAdditionalSubject: hasAdditionalSubject,
+  });
+  const secLabels = getSecondaryTranscriptLabels(langMode);
+  const secTotalResult = calculateExamResultFromSubjects(secData.gpaItems);
+  const secHasMarks = secData.hasEnteredMarks;
+  const secIsPassed =
+    secHasMarks &&
+    !secTotalResult.hasCompulsoryFail &&
+    secTotalResult.status === 'PASSED' &&
+    secTotalResult.overallGrade !== 'F';
+  const secPercentage =
+    secData.totalFullMarks > 0
+      ? ((secData.grandTotal / secData.totalFullMarks) * 100).toFixed(2)
+      : '0.00';
+  const secComment = getTranscriptComment(secHasMarks, secIsPassed, secTotalResult.overallGrade, langMode);
+  const marksheetQrPayload = buildMarksheetQrPayload({
+    school,
+    studentId: student.studentId,
+    studentName: student.nameEn || student.nameBn || 'Student',
+    roll: student.roll,
+    className: student.className,
+    section: student.section,
+    examName: exam?.nameEn || exam?.nameBn || 'Exam',
+    session: sessionDisplay === '—' ? undefined : sessionDisplay,
+    obtained: secHasMarks ? secData.grandTotal : undefined,
+    fullMarks: secData.totalFullMarks,
+    gpa: secHasMarks ? secTotalResult.totalGPA.toFixed(2) : undefined,
+    grade: secHasMarks ? secTotalResult.overallGrade : undefined,
+    status: secHasMarks ? (secIsPassed ? 'PASSED' : 'FAILED') : 'PENDING',
+  });
+
+  const renderSecondaryItemRows = (item: SecondaryTranscriptGroupItem) => {
+    if (item.kind === 'grouped') {
+      const span = item.papers.length;
+      return (
+        <React.Fragment key={item.key}>
+          {item.papers.map((paper, pIdx) => {
+            const b = paper.breakdown;
+            return (
+              <tr key={paper.sub.id} className="border-b border-black">
+                {pIdx === 0 && (
+                  <td
+                    rowSpan={span}
+                    className="py-1 px-2 border-r border-black font-bold text-left align-middle text-black bg-white"
+                  >
+                    {item.groupTitle}
+                  </td>
+                )}
+                <td className="py-1 px-2 border-r border-black text-left text-black whitespace-nowrap">
+                  {paper.displayPaperLabel}
+                </td>
+                <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+                  {b ? b.fullMarks : paper.sub.fullMarks}
+                </td>
+                <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+                  {b ? (b.hasWritten ? b.written : '-') : '-'}
+                </td>
+                <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+                  {b ? (b.hasMcq ? b.mcq : '-') : '-'}
+                </td>
+                <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+                  {b ? (b.hasPractical ? b.practical : '-') : '-'}
+                </td>
+                {pIdx === 0 && (
+                  <td
+                    rowSpan={span}
+                    className="py-1 px-1.5 border-r border-black text-center align-middle font-bold tabular-nums text-black"
+                  >
+                    {item.hasAnyMark ? item.combinedTotal : '-'}
+                  </td>
+                )}
+                {pIdx === 0 && (
+                  <td
+                    rowSpan={span}
+                    className={`py-1 px-1.5 border-r border-black text-center align-middle font-bold ${
+                      item.hasAnyMark && item.grade === 'F' ? 'text-rose-700' : 'text-black'
+                    }`}
+                  >
+                    {item.hasAnyMark ? item.grade : '-'}
+                  </td>
+                )}
+                {pIdx === 0 && (
+                  <td
+                    rowSpan={span}
+                    className={`py-1 px-1.5 border-r border-black text-center align-middle font-bold tabular-nums ${
+                      item.hasAnyMark && item.grade === 'F' ? 'text-rose-700' : 'text-black'
+                    }`}
+                  >
+                    {item.hasAnyMark ? item.gpa.toFixed(2) : '-'}
+                  </td>
+                )}
+                <td className="py-1 px-1.5 text-center tabular-nums text-black">
+                  {paper.highestVal !== undefined ? paper.highestVal : '-'}
+                </td>
+              </tr>
+            );
+          })}
+        </React.Fragment>
+      );
+    }
+
+    const p = item.paper;
+    const b = p.breakdown;
+    return (
+      <tr key={item.key} className="border-b border-black">
+        <td colSpan={2} className="py-1 px-2 border-r border-black font-bold text-left text-black">
+          {item.displaySubjectLabel}
+        </td>
+        <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+          {b ? b.fullMarks : p.sub.fullMarks}
+        </td>
+        <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+          {b ? (b.hasWritten ? b.written : '-') : '-'}
+        </td>
+        <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+          {b ? (b.hasMcq ? b.mcq : '-') : '-'}
+        </td>
+        <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+          {b ? (b.hasPractical ? b.practical : '-') : '-'}
+        </td>
+        <td className="py-1 px-1.5 border-r border-black text-center font-semibold tabular-nums text-black">
+          {b ? b.total : '-'}
+        </td>
+        <td
+          className={`py-1 px-1.5 border-r border-black text-center font-bold ${
+            item.hasAnyMark && item.grade === 'F' ? 'text-rose-700' : 'text-black'
+          }`}
+        >
+          {item.hasAnyMark ? item.grade : '-'}
+        </td>
+        <td
+          className={`py-1 px-1.5 border-r border-black text-center font-bold tabular-nums ${
+            item.hasAnyMark && item.grade === 'F' ? 'text-rose-700' : 'text-black'
+          }`}
+        >
+          {item.hasAnyMark ? item.gpa.toFixed(2) : '-'}
+        </td>
+        <td className="py-1 px-1.5 text-center tabular-nums text-black">
+          {p.highestVal !== undefined ? p.highestVal : '-'}
+        </td>
+      </tr>
+    );
+  };
 
   return (
     <div
-      className={`p-4 md:p-5 border-2 border-slate-800 rounded-xl bg-white text-[11px] text-slate-900 font-sans print:border-2 print:p-3 print:rounded-none ${
+      className={`p-4 md:p-5 bg-white text-[11px] text-slate-900 border-[3px] border-double border-black rounded-none font-serif print:border-[3px] print:border-double print:p-3 print:min-h-[277mm] print:flex print:flex-col print:break-inside-avoid ${
         isBulkPage ? 'marksheet-page-break' : ''
       }`}
     >
-      {/* Institutional Header */}
-      <div className="text-center pb-2.5 border-b-2 border-slate-800">
-        <div className="flex items-center justify-center space-x-3 mb-1">
-          <img
-            src={school.logoUrl || DEFAULT_SCHOOL_LOGO}
-            alt="School Logo"
-            className="w-12 h-12 object-contain shrink-0"
-          />
-          <div className="text-left">
-            {langMode === 'en' ? (
-              <h1 className="text-lg font-black text-slate-900 tracking-wide leading-tight">
-                {school.nameEn}
-              </h1>
-            ) : (
-              <>
-                <h1 className="text-lg font-black text-slate-900 tracking-wide leading-tight">
-                  {school.nameBn || school.nameEn}
-                </h1>
-                <h2 className="text-xs font-bold text-slate-700 tracking-wider">
-                  {school.nameEn.toUpperCase()}
-                </h2>
-              </>
-            )}
-          </div>
-        </div>
-        <p className="text-[10px] text-slate-600">
-          {addressLine} • EIIN: {school.eiin} • {texts.estLabel} {school.establishedYear}
-        </p>
-        <div className="inline-block mt-1.5 px-3 py-0.5 bg-slate-900 text-white rounded text-[10px] font-black uppercase tracking-wider">
-          {texts.examBanner}
-        </div>
+      {/* Top School Header (Reference Academic Transcript Style) */}
+      <div className="text-center mb-1.5 text-black font-sans">
+        {langMode === 'en' ? (
+          <h1 className="text-[17px] font-extrabold text-black leading-tight tracking-wide uppercase">
+            {school.nameEn || school.nameBn}
+          </h1>
+        ) : (
+          <>
+            <h1 className="text-[17px] font-extrabold text-black leading-tight">
+              {school.nameBn || school.nameEn}
+            </h1>
+            <h2 className="text-[11px] font-bold text-black leading-tight tracking-wider uppercase">
+              {school.nameEn}
+            </h2>
+          </>
+        )}
+        {addressLine && (
+          <div className="text-[11px] font-bold text-black leading-snug mt-0.5">{addressLine}</div>
+        )}
+        {metaLine && (
+          <div className="text-[10.5px] font-bold text-black leading-snug">{metaLine}</div>
+        )}
       </div>
 
-      {/* Student Bio & Photo & Grading Key Grid */}
-      <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-3 my-2.5 py-1.5 border-b border-slate-300">
-        {/* Official Student Passport Photo */}
-        <div className="shrink-0 flex flex-col items-center justify-center">
-          <div className="w-20 h-24 sm:w-22 sm:h-26 bg-white border-2 border-slate-400 rounded-md overflow-hidden shadow-xs flex flex-col items-center justify-center relative">
+      {/* 3-Column Band: Photo | Centered Logo + Title | Grading Table */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 my-1.5 mb-2.5 print:flex-row">
+        {/* Student Photo */}
+        <div className="w-full sm:w-[148px] shrink-0 flex justify-center sm:justify-start print:w-[148px] print:justify-start">
+          <div className="w-[88px] h-[106px] bg-white border border-slate-300 overflow-hidden flex items-center justify-center">
             {student.photoUrl ? (
               <img
                 src={student.photoUrl}
@@ -256,253 +307,315 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
               </div>
             )}
           </div>
-          <span className="text-[8px] text-slate-500 font-bold mt-0.5 tracking-tight">{texts.photoCaption}</span>
         </div>
 
-        {/* Student Bio Details */}
-        <div className="flex-1 grid grid-cols-2 gap-x-2.5 gap-y-1 text-[11px] leading-tight">
-          <div>
-            <span className="text-slate-500">{texts.studentNameLabel} </span>
-            <strong className="text-slate-900">
-              {langMode === 'en' ? student.nameEn || student.nameBn : student.nameBn || student.nameEn}
-            </strong>
-          </div>
-          <div>
-            <span className="text-slate-500">{texts.englishNameLabel} </span>
-            <strong className="text-slate-900">
-              {langMode === 'en' ? student.nameBn || student.nameEn : student.nameEn || student.nameBn}
-            </strong>
-          </div>
-          <div>
-            <span className="text-slate-500">{texts.studentIdLabel} </span>
-            <strong className="text-blue-700 font-mono font-bold">{student.studentId}</strong>
-          </div>
-          <div>
-            <span className="text-slate-500">{texts.rollLabel} </span>
-            <strong className="text-slate-900">{student.roll}</strong>
-          </div>
-          <div>
-            <span className="text-slate-500">{texts.classSectionLabel} </span>
-            <strong>
-              {student.className} ({student.section})
-            </strong>
-          </div>
-          <div>
-            <span className="text-slate-500">{texts.groupLabel} </span>
-            <strong className={effectiveGroup ? 'text-indigo-800 font-bold' : 'text-slate-600'}>
-              {formatGroupLabelForMarksheet(effectiveGroup, langMode)}
-            </strong>
-          </div>
-          <div>
-            <span className="text-slate-500">{texts.fatherLabel} </span>
-            <span>{formatParentDisplayName(student.fatherNameBn, student.fatherNameEn, langMode)}</span>
-          </div>
-          <div>
-            <span className="text-slate-500">{texts.motherLabel} </span>
-            <span>{formatParentDisplayName(student.motherNameBn, student.motherNameEn, langMode)}</span>
+        {/* Centered School Logo + Underlined Academic Transcript Title */}
+        <div className="flex-1 flex flex-col items-center justify-center text-center">
+          <img
+            src={school.logoUrl || DEFAULT_SCHOOL_LOGO}
+            alt="School Logo"
+            className="w-[78px] h-[78px] object-contain mb-1.5"
+          />
+          <div className="font-sans text-[14.5px] font-extrabold text-black border-b-[1.5px] border-slate-700 px-2 pb-0.5 leading-tight">
+            {hdrLabels.transcriptTitle}
           </div>
         </div>
 
-        {/* Compact NCTB Grade Reference */}
-        <div className="w-full sm:w-48 shrink-0 border border-slate-400 rounded-md overflow-hidden text-[9px] bg-white flex flex-col">
-          <div className="font-bold text-center bg-slate-100 border-b border-slate-300 py-1 px-2 text-slate-800 tracking-tight">
-            {texts.gradingTitle}
-          </div>
-          <div className="flex-1 flex flex-col tabular-nums">
-            <div className="flex-1 grid grid-cols-2 border-b border-slate-200">
-              <div className="flex items-center justify-center px-1 py-0.5 border-r border-slate-200 whitespace-nowrap">
-                80-100% : <strong className="ml-0.5">A+ (5.0)</strong>
-              </div>
-              <div className="flex items-center justify-center px-1 py-0.5 whitespace-nowrap">
-                50-59% : <strong className="ml-0.5">B (3.0)</strong>
-              </div>
-            </div>
-            <div className="flex-1 grid grid-cols-2 border-b border-slate-200 bg-slate-50/70">
-              <div className="flex items-center justify-center px-1 py-0.5 border-r border-slate-200 whitespace-nowrap">
-                70-79% : <strong className="ml-0.5">A (4.0)</strong>
-              </div>
-              <div className="flex items-center justify-center px-1 py-0.5 whitespace-nowrap">
-                40-49% : <strong className="ml-0.5">C (2.0)</strong>
-              </div>
-            </div>
-            <div className="flex-1 grid grid-cols-2 border-b border-slate-200">
-              <div className="flex items-center justify-center px-1 py-0.5 border-r border-slate-200 whitespace-nowrap">
-                60-69% : <strong className="ml-0.5">A- (3.5)</strong>
-              </div>
-              <div className="flex items-center justify-center px-1 py-0.5 whitespace-nowrap">
-                33-39% : <strong className="ml-0.5">D (1.0)</strong>
-              </div>
-            </div>
-            <div className="py-1 px-1.5 text-center bg-rose-50/80 text-rose-700 font-bold flex items-center justify-center">
-              {texts.gradingFailText}
-            </div>
-          </div>
+        {/* Classic Bordered Range | Grade | GP Table */}
+        <div className="w-full sm:w-[148px] shrink-0 flex justify-center sm:justify-end print:w-[148px] print:justify-end">
+          <table className="w-[144px] border-collapse font-sans text-[9.5px] text-black bg-white">
+            <thead>
+              <tr>
+                <th className="border border-slate-700 py-0.5 px-1.5 font-bold text-center bg-white">
+                  {hdrLabels.gradeColRange}
+                </th>
+                <th className="border border-slate-700 py-0.5 px-1.5 font-bold text-center bg-white">
+                  {hdrLabels.gradeColGrade}
+                </th>
+                <th className="border border-slate-700 py-0.5 px-1.5 font-bold text-center bg-white">
+                  {hdrLabels.gradeColGp}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="tabular-nums">
+              {TRANSCRIPT_GRADING_ROWS.map((row) => (
+                <tr key={row.range}>
+                  <td className="border border-slate-700 py-[1.5px] px-1.5 text-center leading-tight">
+                    {row.range}
+                  </td>
+                  <td className="border border-slate-700 py-[1.5px] px-1.5 text-center leading-tight">
+                    {row.grade}
+                  </td>
+                  <td className="border border-slate-700 py-[1.5px] px-1.5 text-center leading-tight">
+                    {row.gp}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Subject Marks Breakdown Table */}
-      <div className="my-2 overflow-x-auto print:overflow-visible">
-        <table className="w-full min-w-[580px] print:min-w-0 text-left border-collapse border border-slate-400 text-[11px]">
-          <thead>
-            <tr className="bg-slate-100 border-b border-slate-400 font-bold text-slate-800 text-[10px] uppercase">
-              <th className="py-1 px-2 border-r border-slate-400">{texts.colSubject}</th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
-                {texts.colFullMarks}
-              </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-16 whitespace-nowrap">
-                {texts.colHighestMarks}
-              </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
-                {texts.colWritten}
-              </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
-                {texts.colMcq}
-                {texts.colMcqSub && (
-                  <span className="block text-[8px] font-semibold text-slate-500">{texts.colMcqSub}</span>
-                )}
-              </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
-                {texts.colPractical}
-                {texts.colPracticalSub && (
-                  <span className="block text-[8px] font-semibold text-slate-500">{texts.colPracticalSub}</span>
-                )}
-              </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-14 whitespace-nowrap">
-                {texts.colTotal}
-              </th>
-              <th className="py-1 px-1.5 border-r border-slate-400 text-center w-13">{texts.colGrade}</th>
-              <th className="py-1 px-1.5 text-center w-13">{texts.colGp}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-300">
-            {rows}
-            <tr className="bg-slate-100 font-bold border-t-2 border-slate-800 text-[11px]">
-              <td colSpan={6} className="py-1.5 px-2 border-r border-slate-400 text-right">
-                {grandTotalLabel}
-              </td>
-              <td className="py-1.5 px-1.5 border-r border-slate-400 text-center text-xs font-black text-slate-900 tabular-nums">
-                {hasEnteredMarks ? (
+      {/* Student & Exam Information Grid */}
+      <table className="w-full border-collapse font-sans text-[10.8px] leading-snug text-black my-1.5 mb-2">
+        <tbody>
+          <tr>
+            <td className="w-[106px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.studentName}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td colSpan={4} className="py-[1.5px] pl-1 text-black align-top">
+              {studentDisplayName}
+            </td>
+          </tr>
+          <tr>
+            <td className="w-[106px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.fatherName}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td colSpan={4} className="py-[1.5px] pl-1 text-black align-top">
+              {fatherFormatted}
+            </td>
+          </tr>
+          <tr>
+            <td className="w-[106px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.motherName}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td colSpan={4} className="py-[1.5px] pl-1 text-black align-top">
+              {motherFormatted}
+            </td>
+          </tr>
+          <tr>
+            <td className="w-[106px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.studentId}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="w-[34%] py-[1.5px] pl-1 pr-3 text-black align-top">{student.studentId}</td>
+            <td className="w-[94px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.exam}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="py-[1.5px] pl-1 text-black align-top">{examDisplayName}</td>
+          </tr>
+          <tr>
+            <td className="w-[106px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.roll}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="w-[34%] py-[1.5px] pl-1 pr-3 text-black align-top">{student.roll}</td>
+            <td className="w-[94px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.yearSession}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="py-[1.5px] pl-1 text-black align-top">{sessionDisplay}</td>
+          </tr>
+          <tr>
+            <td className="w-[106px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.classLabel}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="w-[34%] py-[1.5px] pl-1 pr-3 text-black align-top">{student.className}</td>
+            <td className="w-[94px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.shift}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="py-[1.5px] pl-1 text-black align-top">{shiftDisplay}</td>
+          </tr>
+          <tr>
+            <td className="w-[106px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.section}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="w-[34%] py-[1.5px] pl-1 pr-3 text-black align-top">{student.section}</td>
+            <td className="w-[94px] font-bold py-[1.5px] pr-1 whitespace-nowrap align-top">
+              {hdrLabels.group}
+            </td>
+            <td className="w-3 font-bold text-center py-[1.5px] align-top">:</td>
+            <td className="py-[1.5px] pl-1 text-black align-top">{groupFormatted}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      {/* Official Academic Transcript Marks Table (All Classes; Additional Subject only for Class 9 & 10) */}
+      <div className="mt-2.5 overflow-x-auto print:overflow-visible">
+            <table className="w-full min-w-[620px] print:min-w-0 border-collapse border border-black text-[10.5px] leading-snug text-black">
+              <thead>
+                <tr className="bg-slate-100/90 font-bold text-black">
+                  <th rowSpan={2} className="py-1.5 px-2 border border-black text-center align-middle">
+                    {secLabels.subjects}
+                  </th>
+                  <th rowSpan={2} className="py-1.5 px-2 border border-black text-center align-middle">
+                    {secLabels.papers}
+                  </th>
+                  <th rowSpan={2} className="py-1.5 px-1.5 border border-black text-center align-middle w-[66px]">
+                    {secLabels.fullMarks}
+                  </th>
+                  <th colSpan={4} className="py-1 px-1.5 border border-black text-center">
+                    {secLabels.marksObtained}
+                  </th>
+                  <th rowSpan={2} className="py-1.5 px-1.5 border border-black text-center align-middle w-[52px]">
+                    {secLabels.grade}
+                  </th>
+                  <th rowSpan={2} className="py-1.5 px-1.5 border border-black text-center align-middle w-[52px]">
+                    {secLabels.gp}
+                  </th>
+                  <th rowSpan={2} className="py-1.5 px-1.5 border border-black text-center align-middle w-[74px]">
+                    {secLabels.highestMarks}
+                  </th>
+                </tr>
+                <tr className="bg-slate-100/90 font-bold text-black">
+                  <th className="py-1 px-1.5 border border-black text-center w-[46px]">{secLabels.cq}</th>
+                  <th className="py-1 px-1.5 border border-black text-center w-[46px]">{secLabels.mcq}</th>
+                  <th className="py-1 px-1.5 border border-black text-center w-[60px]">{secLabels.practical}</th>
+                  <th className="py-1 px-1.5 border border-black text-center w-[56px]">{secLabels.gTotal}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {secData.compulsoryItems.map((item) => renderSecondaryItemRows(item))}
+                {secData.additionalItems.length > 0 && (
                   <>
-                    {grandTotal} <span className="text-[9px] text-slate-500 block">({percentage}%)</span>
+                    <tr className="border-y border-black bg-slate-50/70">
+                      <td colSpan={10} className="py-1 px-2 text-left font-bold text-black">
+                        {secLabels.additionalHeading}
+                      </td>
+                    </tr>
+                    {secData.additionalItems.map((item) => renderSecondaryItemRows(item))}
                   </>
-                ) : (
-                  '—'
                 )}
-              </td>
-              <td
-                className={`py-1.5 px-1.5 border-r border-slate-400 text-center text-xs font-black ${
-                  !hasEnteredMarks ? 'text-slate-500' : isPassed ? 'text-blue-700' : 'text-rose-600'
-                }`}
-              >
-                {hasEnteredMarks ? totalResult.overallGrade : '—'}
-              </td>
-              <td
-                className={`py-1.5 px-1.5 text-center text-xs font-black tabular-nums ${
-                  !hasEnteredMarks ? 'text-slate-500' : isPassed ? 'text-blue-700' : 'text-rose-600'
-                }`}
-              >
-                {hasEnteredMarks ? totalResult.totalGPA.toFixed(2) : '—'}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {/* Overall Summary & Single-Exam Student Merit Position */}
-      <div className="my-2 p-2 bg-slate-50 rounded-lg border border-slate-300 space-y-1.5 text-[11px]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="text-slate-600">{texts.resultEvaluationLabel} </span>
-            {!hasEnteredMarks ? (
-              <strong className="text-amber-600 font-bold">{texts.statusPending}</strong>
-            ) : isPassed ? (
-              <strong className="text-emerald-700 font-bold">{texts.statusPassed}</strong>
-            ) : (
-              <strong className="text-rose-600 font-bold">{texts.statusFailed}</strong>
-            )}
-          </div>
-          <div>
-            <span className="text-slate-600">{texts.attendanceLabel} </span>
-            <strong className="tabular-nums">{(student as any).attendanceSummary?.percentage || '94'}%</strong>
-          </div>
-          <div>
-            <span className="text-slate-600">{texts.conductLabel} </span>
-            {!hasEnteredMarks ? (
-              <strong className="text-slate-600">{texts.conductPending}</strong>
-            ) : isPassed ? (
-              <strong className="text-blue-700">{texts.conductPassed}</strong>
-            ) : (
-              <strong className="text-rose-600">{texts.conductFailed}</strong>
-            )}
-          </div>
-        </div>
-
-        {/* Single-Exam Personal Merit Position Strip */}
-        <div className="pt-1.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-1.5">
-            <Trophy className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            <span className="text-slate-600 font-semibold">{texts.meritHeading}</span>
-            <strong
-              className={`font-black tabular-nums ${
-                meritResult.status === 'failed'
-                  ? 'text-rose-600'
-                  : meritResult.status === 'pending'
-                  ? 'text-amber-700 font-semibold'
-                  : 'text-slate-900'
-              }`}
-            >
-              {meritTexts.rankText}
-            </strong>
+              </tbody>
+            </table>
           </div>
 
-          <div className="text-[10.5px] text-slate-600 tabular-nums flex flex-wrap items-center gap-2">
-            {meritTexts.sectionRankText && (
-              <>
-                <span>
-                  {texts.sectionRankLabel}: <strong className="text-slate-900">{meritTexts.sectionRankText}</strong>
-                </span>
-                <span aria-hidden="true" className="text-slate-400">
-                  ·
-                </span>
-              </>
-            )}
-            <span>{meritTexts.passedSummaryText}</span>
+          {/* Class 9 & 10 Double-Framed Summary Bar */}
+          <div className="mt-2.5 overflow-x-auto print:overflow-visible">
+            <table className="w-full min-w-[620px] print:min-w-0 border-collapse border-[2px] border-black text-[10px] text-center text-black">
+              <thead>
+                <tr className="font-bold bg-white">
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.workingDays}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.present}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.absent}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.totalMarks}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.totalMarksObtained}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.percentage}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.gpa}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.letterGrade}</th>
+                  <th className="py-1 px-1.5 border border-black leading-tight">{secLabels.classPosition}</th>
+                  <th className="py-1 px-2 border border-black leading-tight min-w-[78px]">{secLabels.comments}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="font-bold text-[10.5px]">
+                  <td className="py-1.5 px-1.5 border border-black tabular-nums">
+                    {attendanceStats?.hasData ? attendanceStats.workingDays : '-'}
+                  </td>
+                  <td className="py-1.5 px-1.5 border border-black tabular-nums">
+                    {attendanceStats?.hasData ? attendanceStats.present : '-'}
+                  </td>
+                  <td className="py-1.5 px-1.5 border border-black tabular-nums">
+                    {attendanceStats?.hasData && attendanceStats.absent > 0 ? attendanceStats.absent : '-'}
+                  </td>
+                  <td className="py-1.5 px-1.5 border border-black tabular-nums">
+                    {secData.totalFullMarks > 0 ? secData.totalFullMarks : '-'}
+                  </td>
+                  <td className="py-1.5 px-1.5 border border-black tabular-nums">
+                    {secHasMarks ? secData.grandTotal.toFixed(2) : '-'}
+                  </td>
+                  <td className="py-1.5 px-1.5 border border-black tabular-nums">
+                    {secHasMarks ? `${secPercentage}%` : '-'}
+                  </td>
+                  <td
+                    className={`py-1.5 px-1.5 border border-black tabular-nums ${
+                      secHasMarks && !secIsPassed ? 'text-rose-700' : 'text-black'
+                    }`}
+                  >
+                    {secHasMarks ? secTotalResult.totalGPA.toFixed(2) : '-'}
+                  </td>
+                  <td
+                    className={`py-1.5 px-1.5 border border-black ${
+                      secHasMarks && !secIsPassed ? 'text-rose-700' : 'text-black'
+                    }`}
+                  >
+                    {secHasMarks ? secTotalResult.overallGrade : '-'}
+                  </td>
+                  <td className="py-1.5 px-1.5 border border-black tabular-nums">
+                    {secIsPassed && meritResult.classRank !== null ? meritResult.classRank : '-'}
+                  </td>
+                  <td className="py-1.5 px-2 border border-black whitespace-nowrap">{secComment}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </div>
-      </div>
 
-      {/* Remarks and Signatures */}
-      <div className="mt-6 pt-4 border-t border-slate-300 grid grid-cols-3 items-start gap-2 text-center text-[10px] text-slate-700">
-        <div>
-          <ClassTeacherSignatureDisplay
-            school={school}
-            className={student.className}
-            section={student.section}
-            staffList={staffList}
-            fallbackText=""
-            heightClass="h-9"
-            imgClassName="max-h-full max-w-[140px] object-contain mx-auto"
-            textClassName="font-serif italic font-bold text-xs text-slate-900"
-          />
-          <div className="border-t border-slate-500 pt-1 font-semibold mx-2 sm:mx-4">{texts.classTeacherSig}</div>
-        </div>
-        <div>
-          <div className="h-9 mb-0.5" />
-          <div className="border-t border-slate-500 pt-1 font-semibold mx-2 sm:mx-4">{texts.controllerSig}</div>
-        </div>
-        <div>
-          <PrincipalSignatureDisplay
-            school={school}
-            fallbackText=""
-            heightClass="h-9"
-            imgClassName="max-h-full max-w-[140px] object-contain mx-auto"
-            textClassName="font-serif italic font-bold text-xs text-slate-900"
-          />
-          <div className="border-t border-slate-500 pt-1 font-bold text-slate-900 mx-2 sm:mx-4">
-            {texts.principalSig}
+          {/* 4-Column Signatures & Computer-Generated Footer */}
+          <div className="mt-10 print:mt-auto print:pt-8 print:break-inside-avoid">
+            <div className="grid grid-cols-4 items-start gap-3 text-center text-[10.5px] text-black">
+              <div>
+                <div className="h-10 mb-0.5" />
+                <div className="border-t border-black pt-1 font-bold mx-1 sm:mx-3">
+                  {secLabels.guardianSig}
+                </div>
+              </div>
+              <div>
+                <ClassTeacherSignatureDisplay
+                  school={school}
+                  className={student.className}
+                  section={student.section}
+                  staffList={staffList}
+                  fallbackText=""
+                  heightClass="h-10"
+                  imgClassName="max-h-full max-w-[125px] object-contain mx-auto"
+                  textClassName="font-serif italic font-bold text-xs text-black"
+                />
+                <div className="border-t border-black pt-1 font-bold mx-1 sm:mx-3">
+                  {secLabels.classTeacherSig}
+                </div>
+              </div>
+              <div>
+                <div className="h-10 mb-0.5" />
+                <div className="border-t border-black pt-1 font-bold mx-1 sm:mx-3">
+                  {secLabels.coordinatorSig}
+                </div>
+              </div>
+              <div>
+                <PrincipalSignatureDisplay
+                  school={school}
+                  fallbackText=""
+                  heightClass="h-10"
+                  imgClassName="max-h-full max-w-[125px] object-contain mx-auto"
+                  textClassName="font-serif italic font-bold text-xs text-black"
+                />
+                <div className="border-t border-black pt-1 font-bold mx-1 sm:mx-3">
+                  {secLabels.principalSig}
+                </div>
+                {(langMode === 'bn' ? school.principalNameBn || school.principalNameEn : school.principalNameEn || school.principalNameBn) && (
+                  <div className="text-[8.5px] text-slate-700 leading-tight mt-0.5 truncate px-1">
+                    {langMode === 'bn'
+                      ? school.principalNameBn || school.principalNameEn
+                      : school.principalNameEn || school.principalNameBn}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-3 pt-2 border-t border-dashed border-slate-300 print:border-slate-500 flex items-center gap-2.5">
+              <DocumentQrCode payload={marksheetQrPayload} size={48} />
+              <div className="font-sans leading-tight">
+                <div className="text-[8.5px] font-extrabold uppercase tracking-wider text-slate-900 print:text-black">
+                  {langMode === 'bn' ? 'ডিজিটাল যাচাই (Scan to Verify)' : 'Scan QR to Verify'}
+                </div>
+                <div className="text-[8px] font-mono text-slate-600 print:text-black mt-0.5">
+                  ID: {student.studentId} • Roll: {student.roll} •{' '}
+                  {secHasMarks
+                    ? `GPA: ${secTotalResult.totalGPA.toFixed(2)} (${secTotalResult.overallGrade})`
+                    : 'Pending'}
+                </div>
+              </div>
+              <p className="ml-auto text-right text-[8.8px] italic text-slate-700 print:text-black">
+                {secLabels.footerNote}
+              </p>
+            </div>
           </div>
-        </div>
-      </div>
     </div>
   );
 };

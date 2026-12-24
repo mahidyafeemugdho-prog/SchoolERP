@@ -268,3 +268,346 @@ export function mergeMissingNctbSubjects(existing: Subject[]): {
 
   return { merged: list, addedCount };
 }
+
+const NCTB_LEGACY_PAPER_PAIRS: Array<{
+  firstCode: string;
+  secondCode: string;
+  enFirst: string;
+  bnFirst: string;
+  lang: 'bangla' | 'english';
+}> = [
+  { firstCode: '101', secondCode: '102', enFirst: 'Bangla 1st Paper', bnFirst: 'বাংলা ১ম পত্র', lang: 'bangla' },
+  { firstCode: '107', secondCode: '108', enFirst: 'English 1st Paper', bnFirst: 'ইংরেজি ১ম পত্র', lang: 'english' },
+  { firstCode: '061', secondCode: '067', enFirst: 'Bangla 1st Paper', bnFirst: 'বাংলা ১ম পত্র', lang: 'bangla' },
+  { firstCode: '062', secondCode: '068', enFirst: 'English 1st Paper', bnFirst: 'ইংরেজি ১ম পত্র', lang: 'english' },
+  { firstCode: '071', secondCode: '076', enFirst: 'Bangla 1st Paper', bnFirst: 'বাংলা ১ম পত্র', lang: 'bangla' },
+  { firstCode: '072', secondCode: '077', enFirst: 'English 1st Paper', bnFirst: 'ইংরেজি ১ম পত্র', lang: 'english' },
+  { firstCode: '081', secondCode: '086', enFirst: 'Bangla 1st Paper', bnFirst: 'বাংলা ১ম পত্র', lang: 'bangla' },
+  { firstCode: '082', secondCode: '087', enFirst: 'English 1st Paper', bnFirst: 'ইংরেজি ১ম পত্র', lang: 'english' },
+];
+
+function isExplicitSecondPaperFor(sub: Subject, lang: 'bangla' | 'english'): boolean {
+  const en = (sub.nameEn || '').trim().toLowerCase();
+  const bn = (sub.nameBn || '').trim();
+  const hasCombinedMarker =
+    /(1st|1)\s*(&|and|\+)\s*(2nd|2)|(১ম|1st)\s*(ও|&|\+)\s*(২য়|২য়|2nd)/i.test(`${en} ${bn}`);
+  if (hasCombinedMarker) return false;
+  if (lang === 'bangla') {
+    return (
+      /\b(bangla|bengali)\s+(2nd|ii)\b/i.test(en) ||
+      /বাংলা\s*(২য়|২য়|2nd)/i.test(bn)
+    );
+  }
+  return (
+    /\benglish\s+(2nd|ii)\b/i.test(en) ||
+    /(ইংরেজি|ইংলিশ)\s*(২য়|২য়|2nd)/i.test(bn)
+  );
+}
+
+function isBareOrCombinedFirstPaperFor(sub: Subject, lang: 'bangla' | 'english'): boolean {
+  const en = (sub.nameEn || '').trim().toLowerCase();
+  const bn = (sub.nameBn || '').trim();
+  if (lang === 'bangla') {
+    const enBareOrCombined =
+      !en ||
+      /^(bangla|bengali)$/.test(en) ||
+      /^(bangla|bengali)\s+(1st|1)\s*(&|and)\s*(2nd|2)(\s*paper)?$/i.test(en);
+    const bnCombined = /বাংলা\s*(১ম|1st)\s*(ও|&|\+)\s*(২য়|২য়|2nd)(\s*পত্র)?/i.test(bn);
+    const bnBare = /^বাংলা$/.test(bn);
+    return enBareOrCombined || bnCombined || bnBare;
+  }
+  const enBareOrCombined =
+    !en ||
+    /^english$/.test(en) ||
+    /^english\s+(1st|1)\s*(&|and)\s*(2nd|2)(\s*paper)?$/i.test(en);
+  const bnCombined = /(ইংরেজি|ইংলিশ)\s*(১ম|1st)\s*(ও|&|\+)\s*(২য়|২য়|2nd)(\s*পত্র)?/i.test(bn);
+  const bnBare = /^(ইংরেজি|ইংলিশ)$/.test(bn);
+  return enBareOrCombined || bnCombined || bnBare;
+}
+
+/**
+ * When a class already has a separate 2nd Paper subject (e.g. code 102 Bangla 2nd Paper
+ * or code 108 English 2nd Paper) AND its Paper 1 record still carries a legacy combined
+ * label like "বাংলা ১ম ও ২য় পত্র" / "Bangla 1st & 2nd" / bare "Bangla", relabels ONLY
+ * the Paper 1 display names (preserving id, code, and marks) so teachers can enter
+ * 1st Paper and 2nd Paper marks separately without confusion.
+ *
+ * Classes that intentionally have only a single combined subject (no 2nd Paper sibling)
+ * are left untouched.
+ */
+export function splitLegacyCombinedPaperSubjects(subjects: Subject[]): {
+  subjects: Subject[];
+  changed: boolean;
+} {
+  if (!Array.isArray(subjects) || subjects.length === 0) {
+    return { subjects, changed: false };
+  }
+
+  // Group indices by normalized class name
+  const byClass = new Map<string, Subject[]>();
+  for (const s of subjects) {
+    const cls = (s.className || '').trim().toLowerCase();
+    const arr = byClass.get(cls);
+    if (arr) arr.push(s);
+    else byClass.set(cls, [s]);
+  }
+
+  const renamedById = new Map<string, { nameEn: string; nameBn: string }>();
+
+  for (const classSubs of byClass.values()) {
+    for (const pair of NCTB_LEGACY_PAPER_PAIRS) {
+      // Only trust code match for SSC 102/108; Class 6-8 legacy DBs reuse 067/068/076/077/086/087 for other subjects
+      const isSscCode = pair.secondCode === '102' || pair.secondCode === '108';
+      const hasSecond = classSubs.some(
+        (s) =>
+          (isSscCode && (s.code || '').trim() === pair.secondCode) ||
+          isExplicitSecondPaperFor(s, pair.lang)
+      );
+      if (!hasSecond) continue;
+
+      for (const s of classSubs) {
+        const code = (s.code || '').trim();
+        if ((isSscCode && code === pair.secondCode) || isExplicitSecondPaperFor(s, pair.lang)) continue;
+
+        const isCodeMatch = isSscCode && code === pair.firstCode;
+        const isNameMatch = isBareOrCombinedFirstPaperFor(s, pair.lang);
+        if (!isCodeMatch && !isNameMatch) continue;
+
+        const curEn = (s.nameEn || '').trim();
+        const curBn = (s.nameBn || '').trim();
+        const needsEn =
+          !curEn ||
+          (pair.lang === 'bangla'
+            ? /^(bangla|bengali)(\s+(1st|1)\s*(&|and)\s*(2nd|2)(\s*paper)?)?$/i.test(curEn)
+            : /^english(\s+(1st|1)\s*(&|and)\s*(2nd|2)(\s*paper)?)?$/i.test(curEn));
+        const needsBn =
+          !curBn ||
+          (pair.lang === 'bangla'
+            ? /^বাংলা(\s*(১ম|1st)\s*(ও|&|\+)\s*(২য়|২য়|2nd)(\s*পত্র)?)?$/i.test(curBn)
+            : /^(ইংরেজি|ইংলিশ)(\s*(১ম|1st)\s*(ও|&|\+)\s*(২য়|২য়|2nd)(\s*পত্র)?)?$/i.test(curBn));
+
+        if (needsEn || needsBn) {
+          renamedById.set(s.id, {
+            nameEn: needsEn ? pair.enFirst : s.nameEn,
+            nameBn: needsBn ? pair.bnFirst : s.nameBn,
+          });
+        }
+      }
+    }
+  }
+
+  if (renamedById.size === 0) {
+    return { subjects, changed: false };
+  }
+
+  const next = subjects.map((s) => {
+    const patch = renamedById.get(s.id);
+    return patch ? { ...s, ...patch } : s;
+  });
+
+  return { subjects: next, changed: true };
+}
+
+interface JuniorSecondPaperSpec {
+  classMatchRe: RegExp;
+  defaultClassName: string;
+  lang: 'bangla' | 'english';
+  firstMatchRe: RegExp;
+  id: string;
+  preferredCode: string;
+  fallbackCodes: string[];
+  nameEn: string;
+  nameBn: string;
+  fullMarks: number;
+  passMarks: number;
+  writtenMarks: number;
+  mcqMarks?: number;
+}
+
+const JUNIOR_SECONDARY_SECOND_PAPER_SPECS: JuniorSecondPaperSpec[] = [
+  {
+    classMatchRe: /^(class\s*6|grade\s*6|6|ষষ্ঠ.*|৬ষ্ঠ.*)$/i,
+    defaultClassName: 'Class 6',
+    lang: 'bangla',
+    firstMatchRe: /\b(bangla|bengali)\b|বাংলা/i,
+    id: 'sub_6_ban2',
+    preferredCode: '067',
+    fallbackCodes: ['602', '612', '622', '061B'],
+    nameEn: 'Bangla 2nd Paper (Grammar & Composition)',
+    nameBn: 'বাংলা ২য় পত্র (ব্যাকরণ ও নির্মিতি)',
+    fullMarks: 50,
+    passMarks: 17,
+    writtenMarks: 35,
+    mcqMarks: 15,
+  },
+  {
+    classMatchRe: /^(class\s*6|grade\s*6|6|ষষ্ঠ.*|৬ষ্ঠ.*)$/i,
+    defaultClassName: 'Class 6',
+    lang: 'english',
+    firstMatchRe: /\benglish\b|ইংরেজি|ইংলিশ/i,
+    id: 'sub_6_eng2',
+    preferredCode: '068',
+    fallbackCodes: ['604', '614', '624', '062B'],
+    nameEn: 'English 2nd Paper (Grammar & Composition)',
+    nameBn: 'ইংরেজি ২য় পত্র',
+    fullMarks: 50,
+    passMarks: 17,
+    writtenMarks: 50,
+  },
+  {
+    classMatchRe: /^(class\s*7|grade\s*7|7|সপ্তম.*|৭ম.*)$/i,
+    defaultClassName: 'Class 7',
+    lang: 'bangla',
+    firstMatchRe: /\b(bangla|bengali)\b|বাংলা/i,
+    id: 'sub_7_ban2',
+    preferredCode: '076',
+    fallbackCodes: ['702', '712', '722', '071B'],
+    nameEn: 'Bangla 2nd Paper (Grammar & Composition)',
+    nameBn: 'বাংলা ২য় পত্র (ব্যাকরণ ও নির্মিতি)',
+    fullMarks: 50,
+    passMarks: 17,
+    writtenMarks: 35,
+    mcqMarks: 15,
+  },
+  {
+    classMatchRe: /^(class\s*7|grade\s*7|7|সপ্তম.*|৭ম.*)$/i,
+    defaultClassName: 'Class 7',
+    lang: 'english',
+    firstMatchRe: /\benglish\b|ইংরেজি|ইংলিশ/i,
+    id: 'sub_7_eng2',
+    preferredCode: '077',
+    fallbackCodes: ['704', '714', '724', '072B'],
+    nameEn: 'English 2nd Paper (Grammar & Composition)',
+    nameBn: 'ইংরেজি ২য় পত্র',
+    fullMarks: 50,
+    passMarks: 17,
+    writtenMarks: 50,
+  },
+  {
+    classMatchRe: /^(class\s*8|grade\s*8|8|অষ্টম.*|৮ম.*)$/i,
+    defaultClassName: 'Class 8',
+    lang: 'bangla',
+    firstMatchRe: /\b(bangla|bengali)\b|বাংলা/i,
+    id: 'sub_8_ban2',
+    preferredCode: '086',
+    fallbackCodes: ['802', '812', '822', '081B'],
+    nameEn: 'Bangla 2nd Paper (Grammar & Composition)',
+    nameBn: 'বাংলা ২য় পত্র (ব্যাকরণ ও নির্মিতি)',
+    fullMarks: 50,
+    passMarks: 17,
+    writtenMarks: 35,
+    mcqMarks: 15,
+  },
+  {
+    classMatchRe: /^(class\s*8|grade\s*8|8|অষ্টম.*|৮ম.*)$/i,
+    defaultClassName: 'Class 8',
+    lang: 'english',
+    firstMatchRe: /\benglish\b|ইংরেজি|ইংলিশ/i,
+    id: 'sub_8_eng2',
+    preferredCode: '087',
+    fallbackCodes: ['804', '814', '824', '082B'],
+    nameEn: 'English 2nd Paper (Grammar & Composition)',
+    nameBn: 'ইংরেজি ২য় পত্র',
+    fullMarks: 50,
+    passMarks: 17,
+    writtenMarks: 50,
+  },
+];
+
+function pickNonCollidingCode(usedCodes: Set<string>, preferred: string, fallbacks: string[]): string {
+  if (!usedCodes.has(preferred.toLowerCase())) return preferred;
+  for (const fb of fallbacks) {
+    if (!usedCodes.has(fb.toLowerCase())) return fb;
+  }
+  let suffix = 2;
+  while (usedCodes.has(`${preferred}-${suffix}`.toLowerCase())) {
+    suffix++;
+  }
+  return `${preferred}-${suffix}`;
+}
+
+function pickUniqueId(usedIds: Set<string>, preferred: string): string {
+  if (!usedIds.has(preferred)) return preferred;
+  let suffix = 2;
+  while (usedIds.has(`${preferred}_p${suffix}`)) {
+    suffix++;
+  }
+  return `${preferred}_p${suffix}`;
+}
+
+/**
+ * Ensures Class 6, Class 7, and Class 8 always have separate Bangla 2nd Paper and
+ * English 2nd Paper entries — even when legacy school catalogs already used codes
+ * 067/068/076/077/086/087 for Religion, Agriculture, or Arts & Crafts.
+ *
+ * Existing subjects are never overwritten or deleted; missing 2nd Papers are inserted
+ * right after their matching 1st Paper with a unique non-colliding code and id.
+ */
+export function ensureJuniorSecondarySecondPapers(subjects: Subject[]): {
+  subjects: Subject[];
+  addedCount: number;
+} {
+  if (!Array.isArray(subjects)) {
+    return { subjects, addedCount: 0 };
+  }
+
+  const next = [...subjects];
+  const usedIds = new Set(next.map((s) => s.id));
+  let addedCount = 0;
+
+  for (const spec of JUNIOR_SECONDARY_SECOND_PAPER_SPECS) {
+    const classEntries = next.filter((s) => spec.classMatchRe.test((s.className || '').trim()));
+    if (classEntries.length === 0) continue;
+
+    // Skip if this class already has an explicit 2nd Paper for this language (by name, NOT colliding code)
+    if (classEntries.some((s) => isExplicitSecondPaperFor(s, spec.lang))) continue;
+
+    const targetClassName = classEntries[0].className || spec.defaultClassName;
+    const usedCodes = new Set(
+      classEntries.map((s) => (s.code || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const code = pickNonCollidingCode(usedCodes, spec.preferredCode, spec.fallbackCodes);
+    const id = pickUniqueId(usedIds, spec.id);
+    usedIds.add(id);
+
+    const newSubject: Subject = {
+      id,
+      code,
+      nameEn: spec.nameEn,
+      nameBn: spec.nameBn,
+      className: targetClassName,
+      fullMarks: spec.fullMarks,
+      passMarks: spec.passMarks,
+      writtenMarks: spec.writtenMarks,
+      ...(spec.mcqMarks !== undefined ? { mcqMarks: spec.mcqMarks } : {}),
+    };
+
+    // Insert directly after the matching 1st Paper (excluding BGS for Bangla!)
+    const firstIdx = next.findIndex((s) => {
+      if (!spec.classMatchRe.test((s.className || '').trim())) return false;
+      const text = `${s.nameEn || ''} ${s.nameBn || ''}`;
+      if (spec.lang === 'bangla' && /bangladesh|বাংলাদেশ/i.test(text)) return false;
+      return spec.firstMatchRe.test(text);
+    });
+
+    if (firstIdx >= 0) {
+      next.splice(firstIdx + 1, 0, newSubject);
+    } else {
+      let lastClassIdx = -1;
+      for (let i = next.length - 1; i >= 0; i--) {
+        if (spec.classMatchRe.test((next[i].className || '').trim())) {
+          lastClassIdx = i;
+          break;
+        }
+      }
+      if (lastClassIdx >= 0) next.splice(lastClassIdx + 1, 0, newSubject);
+      else next.push(newSubject);
+    }
+
+    addedCount++;
+  }
+
+  return { subjects: next, addedCount };
+}
+
+

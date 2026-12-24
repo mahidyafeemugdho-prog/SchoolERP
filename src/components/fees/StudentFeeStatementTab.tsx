@@ -15,6 +15,12 @@ import {
   StatementStatusFilter,
   summarizeFeeStatements,
 } from '../../utils/feeStatementHelper';
+import { DocumentQrCode } from '../common/DocumentQrCode';
+import {
+  buildFeeReceiptQrPayload,
+  buildFeeStatementQrPayload,
+  buildFinanceReportQrPayload,
+} from '../../utils/qrSvgHelper';
 import {
   Search,
   Printer,
@@ -1552,12 +1558,25 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                 </div>
               </div>
 
-              <div className="pt-12 grid grid-cols-3 gap-6 text-center text-xs">
+              <div className="pt-8 grid grid-cols-[1fr_auto_1fr_1fr] items-end gap-4 text-center text-xs">
                 <div>
                   <div className="border-t border-slate-400 pt-1.5 font-semibold text-slate-700">
                     Student / Guardian Signature
                   </div>
                 </div>
+                <DocumentQrCode
+                  payload={buildFeeStatementQrPayload({
+                    school: schoolProfile,
+                    studentId: selectedStudent.studentId,
+                    studentName: selectedStudent.nameEn || selectedStudent.nameBn,
+                    className: selectedStudent.className,
+                    roll: selectedStudent.roll,
+                    paid: totalPaid,
+                    due: totalDue,
+                  })}
+                  size={54}
+                  label="Scan to Verify"
+                />
                 <div>
                   <div className="border-t border-slate-400 pt-1.5 font-semibold text-slate-700">
                     Accounts Officer
@@ -1754,12 +1773,24 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                 </tfoot>
               </table>
 
-              <div className="pt-10 grid grid-cols-2 gap-12 text-center text-xs">
+              <div className="pt-8 grid grid-cols-[1fr_auto_1fr] items-end gap-6 text-center text-xs">
                 <div>
                   <div className="border-t border-slate-400 pt-1.5 font-semibold text-slate-700">
                     Accounts Officer Signature
                   </div>
                 </div>
+                <DocumentQrCode
+                  payload={buildFinanceReportQrPayload({
+                    school: schoolProfile,
+                    docType: 'FEE-REGISTER',
+                    period: bulkScopeTitle,
+                    count: bulkSummary.studentCount,
+                    income: bulkSummary.totalPaid,
+                    total: bulkSummary.totalDue,
+                  })}
+                  size={52}
+                  label="Scan to Verify"
+                />
                 <div>
                   <PrincipalSignatureDisplay school={schoolProfile} fallbackText="" heightClass="h-10" />
                   <div className="border-t border-slate-400 pt-1.5 font-semibold text-slate-700">
@@ -2002,12 +2033,25 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-10 grid grid-cols-3 gap-6 text-center text-xs">
+                    <div className="pt-8 grid grid-cols-[1fr_auto_1fr_1fr] items-end gap-4 text-center text-xs">
                       <div>
                         <div className="border-t border-slate-400 pt-1.5 font-semibold text-slate-700">
                           Student / Guardian Signature
                         </div>
                       </div>
+                      <DocumentQrCode
+                        payload={buildFeeStatementQrPayload({
+                          school: schoolProfile,
+                          studentId: st.studentId,
+                          studentName: st.nameEn || st.nameBn,
+                          className: st.className,
+                          roll: st.roll,
+                          paid: entry.totalPaid,
+                          due: entry.totalDue,
+                        })}
+                        size={52}
+                        label="Scan to Verify"
+                      />
                       <div>
                         <div className="border-t border-slate-400 pt-1.5 font-semibold text-slate-700">
                           Accounts Officer
@@ -2082,11 +2126,29 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                   )) || <div>General Fee Deposit: {formatTaka(selectedReceiptPayment.amount)}</div>}
                 </div>
               </div>
-              <div className="pt-2 flex justify-between items-center text-sm font-bold text-emerald-800">
-                <span>Total Paid:</span>
-                <span className="font-mono tabular-nums text-base">
-                  {formatTaka(selectedReceiptPayment.amount)}
-                </span>
+              <div className="pt-2 flex justify-between items-center gap-3">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase text-slate-500">Total Paid</div>
+                  <div className="font-mono tabular-nums text-base font-extrabold text-emerald-800">
+                    {formatTaka(selectedReceiptPayment.amount)}
+                  </div>
+                </div>
+                <DocumentQrCode
+                  payload={buildFeeReceiptQrPayload({
+                    school: schoolProfile,
+                    receiptNo: selectedReceiptPayment.receiptNo,
+                    studentId: selectedReceiptPayment.studentId,
+                    studentName: selectedReceiptPayment.studentName,
+                    className: selectedReceiptPayment.className,
+                    roll: selectedReceiptPayment.roll,
+                    amount: selectedReceiptPayment.amount,
+                    date: selectedReceiptPayment.paidDate,
+                    method: selectedReceiptPayment.paymentMethod,
+                    trxId: selectedReceiptPayment.transactionId,
+                  })}
+                  size={52}
+                  label="Verify"
+                />
               </div>
             </div>
 

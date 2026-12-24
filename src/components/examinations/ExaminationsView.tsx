@@ -42,6 +42,11 @@ import {
   buildMarksheetsPrintableHtml,
 } from '../../utils/marksheetLocale';
 import { OfficialMarksheetSheet } from './OfficialMarksheetSheet';
+import { SubjectWiseResultsView } from './SubjectWiseResultsView';
+import {
+  buildStudentAttendanceStatsMap,
+  computeCombinedPaperGpaItems,
+} from '../../utils/secondaryTranscriptHelper';
 import { DigitInput } from '../common/DigitInput';
 import { CommunicationDispatchModal, QuickCommButtons } from '../common/CommunicationDispatchModal';
 import { buildExamResultMessage, CommunicationRecipient } from '../../utils/communicationHelper';
@@ -91,6 +96,7 @@ import {
   ShieldCheck,
   RotateCcw,
   PenTool,
+  BarChart3,
 } from 'lucide-react';
 import {
   AdmitCardTemplate,
@@ -132,7 +138,8 @@ export type ExamSubTab =
   | 'marks_entry'
   | 'report_cards'
   | 'tabulation'
-  | 'merit_list';
+  | 'merit_list'
+  | 'subject_results';
 
 interface ExaminationsViewProps {
   initialSubTab?: ExamSubTab;
@@ -146,7 +153,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
   const resolveAuthorizedExamTab = (requested?: ExamSubTab): ExamSubTab => {
     if (!requested) return 'exam_routine';
     if (activeRole === 'teacher' && requested === 'admit_cards') return 'exam_routine';
-    if (activeRole === 'student' && (requested === 'marks_entry' || requested === 'tabulation' || requested === 'merit_list' || requested === 'seat_plan')) {
+    if (
+      activeRole === 'student' &&
+      (requested === 'marks_entry' ||
+        requested === 'tabulation' ||
+        requested === 'merit_list' ||
+        requested === 'subject_results' ||
+        requested === 'seat_plan')
+    ) {
       return 'exam_routine';
     }
     return requested;
@@ -510,6 +524,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
       if (
         activeTab === 'tabulation' ||
         activeTab === 'merit_list' ||
+        activeTab === 'subject_results' ||
         activeTab === 'marks_entry' ||
         activeTab === 'seat_plan'
       ) {
@@ -634,18 +649,17 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
     if (!meritEntry) {
       const relevantSubs = getSubjectsForStudent(std, classSubjects, academicClasses);
-      const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
       relevantSubs.forEach((sub) => {
         const m = getStudentMarkForSubject(std.id, sub.id);
         if (m) {
           totalObtained += m.total;
           fullMarks += sub.fullMarks;
-          gpaItems.push({
-            gpa: m.gpa,
-            isFail: m.grade === 'F',
-            isOptional: isStudentOptionalSubject(std, sub),
-          });
         }
+      });
+      const gpaItems = computeCombinedPaperGpaItems({
+        subjects: relevantSubs,
+        getMark: (subId) => getStudentMarkForSubject(std.id, subId),
+        isOptional: (sub) => isStudentOptionalSubject(std, sub),
       });
       const res = calculateExamResultFromSubjects(gpaItems);
       gpa = res.totalGPA;
@@ -1201,6 +1215,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             active: activeTab === 'merit_list',
             onClick: () => setActiveTab('merit_list'),
           },
+          {
+            id: 'subject_results',
+            label: language === 'bn' ? 'বিষয় ভিত্তিক ফলাফল' : 'Subject Results',
+            icon: BarChart3,
+            color: 'indigo' as const,
+            active: activeTab === 'subject_results',
+            onClick: () => setActiveTab('subject_results'),
+          },
         ]
       : []),
   ];
@@ -1286,27 +1308,29 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
             </select>
           </div>
 
-          {/* Class Selector - Synced with Academic Structure */}
-          <div className="flex items-center space-x-2">
-            <label className="font-semibold text-slate-700">Class:</label>
-            <select
-              value={selectedClass}
-              onChange={(e) => {
-                setSelectedClass(e.target.value);
-                const sub = subjects.find((s) => s.className === e.target.value);
-                if (sub) setSelectedSubjectId(sub.id);
-                const std = students.find((s) => s.className === e.target.value && s.status === 'active');
-                if (std) setSelectedAdmitCardStudentId(std.id);
-              }}
-              className="px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-blue-800"
-            >
-              {activeClassInfos.map((cls) => (
-                <option key={cls.id} value={cls.name}>
-                  {formatClassOptionLabel(cls, language)}
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Class Selector - Synced with Academic Structure (hidden on Subject Results which has Whole School + Class scope) */}
+          {activeTab !== 'subject_results' && (
+            <div className="flex items-center space-x-2">
+              <label className="font-semibold text-slate-700">Class:</label>
+              <select
+                value={selectedClass}
+                onChange={(e) => {
+                  setSelectedClass(e.target.value);
+                  const sub = subjects.find((s) => s.className === e.target.value);
+                  if (sub) setSelectedSubjectId(sub.id);
+                  const std = students.find((s) => s.className === e.target.value && s.status === 'active');
+                  if (std) setSelectedAdmitCardStudentId(std.id);
+                }}
+                className="px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white font-semibold text-blue-800"
+              >
+                {activeClassInfos.map((cls) => (
+                  <option key={cls.id} value={cls.name}>
+                    {formatClassOptionLabel(cls, language)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Subject Selector (if in marks entry mode) */}
           {activeTab === 'marks_entry' && (
@@ -3046,17 +3070,11 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           <div className="divide-y divide-slate-100">
             {filteredReportCardStudents.map((std) => {
               const relevantSubs = getSubjectsForStudent(std, classSubjects, academicClasses);
-              const gpaItems = relevantSubs
-                .map((sub) => {
-                  const m = getStudentMarkForSubject(std.id, sub.id);
-                  if (!m) return null;
-                  return {
-                    gpa: m.gpa,
-                    isFail: m.grade === 'F',
-                    isOptional: isStudentOptionalSubject(std, sub),
-                  };
-                })
-                .filter((x): x is { gpa: number; isFail: boolean; isOptional: boolean } => Boolean(x));
+              const gpaItems = computeCombinedPaperGpaItems({
+                subjects: relevantSubs,
+                getMark: (subId) => getStudentMarkForSubject(std.id, subId),
+                isOptional: (sub) => isStudentOptionalSubject(std, sub),
+              });
               const gpaResult = calculateExamResultFromSubjects(gpaItems);
 
               return (
@@ -3182,11 +3200,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               <tbody className="divide-y divide-slate-100">
                 {classStudents.map((std) => {
                   let totalObtained = 0;
-                  const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
                   const isNineOrTen = classHasGroups(std.className, academicClasses);
-                  const allowedSubIds = new Set(
-                    getSubjectsForStudent(std, classSubjects, academicClasses).map((s) => s.id)
-                  );
+                  const studentSubjects = getSubjectsForStudent(std, classSubjects, academicClasses);
+                  const allowedSubIds = new Set(studentSubjects.map((s) => s.id));
+                  const gpaItems = computeCombinedPaperGpaItems({
+                    subjects: studentSubjects,
+                    getMark: (subId) => getStudentMarkForSubject(std.id, subId),
+                    isOptional: (sub) => isStudentOptionalSubject(std, sub),
+                  });
 
                   return (
                     <tr key={std.id} className="hover:bg-slate-50/60">
@@ -3204,11 +3225,6 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         const m = isStudentSubject ? getStudentMarkForSubject(std.id, sub.id) : undefined;
                         if (isStudentSubject && m) {
                           totalObtained += m.total;
-                          gpaItems.push({
-                            gpa: m.gpa,
-                            isFail: m.grade === 'F',
-                            isOptional: isOpt,
-                          });
                         }
 
                         return (
@@ -3323,7 +3339,6 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           if (!isCombinedMode) {
             let totalObtained = 0;
             let fullMarks = 0;
-            const gpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
             let subjectsWithMarksCount = 0;
 
             relevantSubs.forEach((sub) => {
@@ -3332,14 +3347,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 fullMarks += sub.fullMarks;
                 subjectsWithMarksCount++;
                 totalObtained += m.total;
-                gpaItems.push({
-                  gpa: m.gpa,
-                  isFail: m.grade === 'F',
-                  isOptional: isStudentOptionalSubject(std, sub),
-                });
               }
             });
 
+            const gpaItems = computeCombinedPaperGpaItems({
+              subjects: relevantSubs,
+              getMark: (subId) => getStudentMarkForSubject(std.id, subId),
+              isOptional: (sub) => isStudentOptionalSubject(std, sub),
+            });
             const res = calculateExamResultFromSubjects(gpaItems);
             const hasFail = res.hasCompulsoryFail;
             const failedCount = res.failedCompulsoryCount;
@@ -3364,7 +3379,6 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
           const examBreakdowns: ExamGPABreakdown[] = effectiveExams.map((ex) => {
             let exObtained = 0;
             let exFull = 0;
-            const exGpaItems: { gpa: number; isFail: boolean; isOptional: boolean }[] = [];
             let exSubWithMarks = 0;
 
             relevantSubs.forEach((sub) => {
@@ -3373,14 +3387,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 exFull += sub.fullMarks;
                 exSubWithMarks++;
                 exObtained += m.total;
-                exGpaItems.push({
-                  gpa: m.gpa,
-                  isFail: m.grade === 'F',
-                  isOptional: isStudentOptionalSubject(std, sub),
-                });
               }
             });
 
+            const exGpaItems = computeCombinedPaperGpaItems({
+              subjects: relevantSubs,
+              getMark: (subId) => getMarkForExam(ex.id, std.id, subId),
+              isOptional: (sub) => isStudentOptionalSubject(std, sub),
+            });
             const exRes = calculateExamResultFromSubjects(exGpaItems);
             const exHasFail = exRes.hasCompulsoryFail;
             const weight = useCustomExamWeights
@@ -5244,6 +5258,26 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
         );
       })()}
 
+      {/* TAB: SUBJECT-WISE RESULTS & ANALYTICS (Whole School & Class-wise) */}
+      {activeTab === 'subject_results' && (
+        <SubjectWiseResultsView
+          exam={currentExam}
+          school={school}
+          students={students}
+          subjects={subjects}
+          marks={allMarks}
+          academicClasses={academicClasses}
+          activeClassInfos={activeClassInfos}
+          getSubjectsForStudent={(std, subs) => getSubjectsForStudent(std, subs, academicClasses)}
+          onOpenMarksheet={(std) => {
+            setSelectedClass(std.className);
+            setTranscriptStudent(std);
+            setMarksheetBulkMode(false);
+            setShowTranscriptModal(true);
+          }}
+        />
+      )}
+
       {/* Official Academic Transcript / Marksheet Modal (Single + Whole-Class Bulk + Bilingual/English) */}
       {showTranscriptModal && transcriptStudent && (() => {
         const bulkStudentsPool =
@@ -5279,6 +5313,12 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
         const studentsToRender = marksheetBulkMode && activeRole !== 'student' ? bulkStudentsPool : [transcriptStudent];
 
+        const attendanceStatsMap = buildStudentAttendanceStatsMap(
+          StorageService.getAttendance(),
+          studentsToRender.map((s) => s.id),
+          currentExam?.session || school.currentSession
+        );
+
         const handleDownloadMarksheetsHtml = () => {
           const htmlDoc = buildMarksheetsPrintableHtml({
             studentsToRender,
@@ -5296,6 +5336,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               ? `${transcriptStudent.className} - All Marksheets`
               : `${transcriptStudent.nameEn} - Marksheet`,
             academicClasses,
+            attendanceStatsMap,
           });
 
           const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8;' });
@@ -5679,6 +5720,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         meritResult={meritRes}
                         isBulkPage={marksheetBulkMode && idx < studentsToRender.length - 1}
                         academicClasses={academicClasses}
+                        attendanceStats={attendanceStatsMap?.[std.id]}
                       />
                     </React.Fragment>
                   );

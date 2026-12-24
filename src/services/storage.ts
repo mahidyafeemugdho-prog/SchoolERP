@@ -116,9 +116,13 @@ import {
   generateNextSchoolEmployeeId,
   isMatchingScopedId,
 } from '../utils/schoolIdFormatter';
-import { compareStudentsByClassAndRoll } from '../utils/studentSort';
+import { compareStudentsByClassAndRoll, resolveDuplicateActiveRolls } from '../utils/studentSort';
 import { mergeHomeworkSubmissions } from '../utils/homeworkPortal';
-import { mergeMissingNctbSubjects } from '../utils/nctbSubjects';
+import {
+  mergeMissingNctbSubjects,
+  splitLegacyCombinedPaperSubjects,
+  ensureJuniorSecondarySecondPapers,
+} from '../utils/nctbSubjects';
 import {
   collectClassFeeColumnDues,
   getCustomFeeColumns,
@@ -614,7 +618,8 @@ export const StorageService = {
 
   // Subjects
   getSubjects(): Subject[] {
-    const current = getStored<Subject[]>(STORAGE_KEYS.SUBJECTS, initialSubjects);
+    let current = getStored<Subject[]>(STORAGE_KEYS.SUBJECTS, initialSubjects);
+    let mutated = false;
     if (typeof window !== 'undefined') {
       const tenantId = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY) || 'local';
       const mergeFlagKey = `school_erp_nctb_1_10_merged_v1_${tenantId}`;
@@ -622,11 +627,24 @@ export const StorageService = {
         const { merged, addedCount } = mergeMissingNctbSubjects(current);
         safeSetLocalStorage(mergeFlagKey, 'done');
         if (addedCount > 0) {
-          setStored(STORAGE_KEYS.SUBJECTS, merged);
-          CloudSyncService.pushSliceToCloud('academics', true);
-          return merged;
+          current = merged;
+          mutated = true;
         }
       }
+    }
+    const splitRes = splitLegacyCombinedPaperSubjects(current);
+    if (splitRes.changed) {
+      current = splitRes.subjects;
+      mutated = true;
+    }
+    const juniorRes = ensureJuniorSecondarySecondPapers(current);
+    if (juniorRes.addedCount > 0) {
+      current = juniorRes.subjects;
+      mutated = true;
+    }
+    if (mutated && typeof window !== 'undefined') {
+      setStored(STORAGE_KEYS.SUBJECTS, current);
+      CloudSyncService.pushSliceToCloud('academics', true);
     }
     return current;
   },
@@ -640,14 +658,16 @@ export const StorageService = {
   loadAllNctbSubjects(): { subjects: Subject[]; addedCount: number } {
     const current = getStored<Subject[]>(STORAGE_KEYS.SUBJECTS, initialSubjects);
     const { merged, addedCount } = mergeMissingNctbSubjects(current);
+    const juniorRes = ensureJuniorSecondarySecondPapers(merged);
+    const totalAdded = addedCount + juniorRes.addedCount;
     if (typeof window !== 'undefined') {
       const tenantId = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY) || 'local';
       safeSetLocalStorage(`school_erp_nctb_1_10_merged_v1_${tenantId}`, 'done');
     }
-    if (addedCount > 0) {
-      this.saveSubjects(merged);
+    if (totalAdded > 0) {
+      this.saveSubjects(juniorRes.subjects);
     }
-    return { subjects: merged, addedCount };
+    return { subjects: juniorRes.subjects, addedCount: totalAdded };
   },
   updateSubject(subject: Subject): void {
     const current = this.getSubjects();
@@ -735,10 +755,15 @@ export const StorageService = {
         ...(clean.authUid ? {} : { password: clean.password || '1234' }),
       };
     });
-    if (sanitizedAny && typeof window !== 'undefined') {
-      safeSetLocalStorage(STORAGE_KEYS.STUDENTS, slimStudentsForLocalStorage(normalized));
+    const deduped = resolveDuplicateActiveRolls(normalized);
+    const finalStudents = deduped.changed ? deduped.students : normalized;
+    if ((sanitizedAny || deduped.changed) && typeof window !== 'undefined') {
+      safeSetLocalStorage(STORAGE_KEYS.STUDENTS, slimStudentsForLocalStorage(finalStudents));
+      if (deduped.changed) {
+        CloudSyncService.pushSliceToCloud('students', true);
+      }
     }
-    return normalized.sort(compareStudentsByClassAndRoll);
+    return finalStudents.sort(compareStudentsByClassAndRoll);
   },
   updateStudentPassword(studentId: string, newPassword: string): boolean {
     const students = this.getStudents();
