@@ -16,6 +16,7 @@ import {
   testConnection,
 } from '../services/firebase';
 import { StorageService } from '../services/storage';
+import { initialSchoolProfile } from '../data/initialData';
 import { onAuthStateChanged, User, IdTokenResult } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import {
@@ -33,7 +34,7 @@ import {
   isSessionRestoreExpectedOnMount,
   shouldRestoreSessionOnLoad,
 } from '../utils/sessionNavigation';
-import { CloudSyncService, SliceType } from '../services/cloudSync';
+import { CloudSyncService, SAAS_ACTIVE_SCHOOL_KEY, SliceType } from '../services/cloudSync';
 import {
   SaaSApi,
   SaaSComputedSubscription,
@@ -450,8 +451,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           Boolean(me.principal.isMasterAdmin)
         );
 
-        // Ensure IndexedDB mirror (including unsynced students & cached photos) is hydrated before cloud pull
-        await hydrateLargeStorageKeysFromIndexedDB().catch(() => []);
+        // Ensure IndexedDB mirror is ONLY hydrated if it belongs to this exact authenticated school
+        if (me.principal.schoolId) {
+          await hydrateLargeStorageKeysFromIndexedDB(me.principal.schoolId).catch(() => []);
+        }
 
         // Pull essential bootstrap slices (including students & notices) before mounting UI; pull remaining slices in background
         if (me.principal.schoolId) {
@@ -471,14 +474,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
       if (me.principal.schoolId && me.school) {
-        const currentProfile = StorageService.getSchoolProfile();
+        const rawCurrentProfile = StorageService.getSchoolProfile();
+        const isForeignProfile =
+          Boolean(rawCurrentProfile.id) &&
+          rawCurrentProfile.id !== 'school_main' &&
+          rawCurrentProfile.id !== me.principal.schoolId;
+        const baseProfile = isForeignProfile
+          ? { ...initialSchoolProfile, id: me.principal.schoolId }
+          : { ...rawCurrentProfile, id: me.principal.schoolId };
         const { profile: hydratedProfile, changed } = hydrateSchoolProfileFromSaaSSchool(
-          currentProfile,
+          baseProfile,
           me.school
         );
-        if (changed) {
+        const stampedChanged = changed || isForeignProfile || rawCurrentProfile.id !== me.principal.schoolId;
+        if (stampedChanged) {
           const canPersistProfileToCloud =
             me.accessAllowed &&
+            !isForeignProfile &&
             (resolvedRole === 'super_admin' ||
               resolvedRole === 'admin' ||
               Boolean(me.principal.isMasterAdmin));
@@ -602,7 +614,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!expectsSessionRestore) {
       CloudSyncService.suspendTenantSession();
     }
-    void hydrateLargeStorageKeysFromIndexedDB().catch(() => {});
 
     testConnection().then((connected) => {
       if (isMounted) setIsFirebaseConnected(connected);
@@ -744,13 +755,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleCloudSynced = () => {
       setSystemAccessControl(StorageService.getSystemAccessControl());
     };
+    const handleStorageCrossTab = (evt: StorageEvent) => {
+      if (evt.key === SAAS_ACTIVE_SCHOOL_KEY) {
+        const myLockedSchool = CloudSyncService.getActiveSaaSSchoolId();
+        const nextSchool = evt.newValue ? evt.newValue.trim() : null;
+        if (myLockedSchool && nextSchool && nextSchool !== myLockedSchool) {
+          // Another browser tab switched to a different school — immediately suspend this tab's sync & sign out cleanly
+          CloudSyncService.suspendTenantSession();
+          setRedirectAuthError(
+            'অন্য একটি ব্রাউজার ট্যাবে ভিন্ন স্কুল লগইন করা হয়েছে। তথ্য সুরক্ষার জন্য এই ট্যাবটি লগআউট করা হয়েছে — অনুগ্রহ করে পুনরায় লগইন করুন।'
+          );
+          hasExplicitLoginThisLoadRef.current = false;
+          setIsAuthenticated(false);
+          setLoggedInUser(null);
+          setSaasSession(null);
+          void logoutUser().catch(() => {});
+        }
+      }
+    };
     window.addEventListener('school_cloud_data_synced', handleCloudSynced);
+    window.addEventListener('storage', handleStorageCrossTab);
 
     return () => {
       isMounted = false;
       clearTimeout(initSafetyTimer);
       if (unsubscribe) unsubscribe();
       window.removeEventListener('school_cloud_data_synced', handleCloudSynced);
+      window.removeEventListener('storage', handleStorageCrossTab);
     };
   }, [hydrateFromSaasMe]);
 
@@ -1053,8 +1084,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearSavedNavigationState();
     if (CloudSyncService.shouldPreserveLocalCacheOnLogout()) {
       CloudSyncService.suspendTenantSession();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('school_tenant_switched', { detail: { schoolId: null } }));
+      }
     } else {
       CloudSyncService.clearTenantSession();
+      await CloudSyncService.clearLocalTenantCacheAsync().catch(() => {});
     }
     clearSessionDismissedNotices();
     clearSessionPasswordVerifier();

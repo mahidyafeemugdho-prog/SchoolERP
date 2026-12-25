@@ -6,6 +6,7 @@
 const IDB_DB_NAME = 'smartschool_erp_idb_v1';
 const IDB_STORE_NAME = 'kv';
 const IDB_STUDENT_MEDIA_KEY = '__student_media_map__';
+const IDB_OWNER_SCHOOL_KEY = '__cache_owner_school_id__';
 const IDB_MIRROR_KEYS = new Set<string>([
   'school_erp_students',
   'school_erp_enquiries',
@@ -139,42 +140,91 @@ function idbGetMirror(key: string): Promise<string | null> {
   );
 }
 
-function idbRemoveMirror(key: string): void {
-  if (typeof indexedDB === 'undefined') return;
-  idbWriteChain = idbWriteChain
-    .then(() =>
-      openMirrorDb().then(
-        (db) =>
-          new Promise<void>((resolve) => {
-            if (!db) {
-              resolve();
-              return;
-            }
-            try {
-              const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
-              tx.objectStore(IDB_STORE_NAME).delete(key);
-              tx.oncomplete = () => {
-                try {
-                  db.close();
-                } catch {}
-                resolve();
-              };
-              tx.onerror = () => {
-                try {
-                  db.close();
-                } catch {}
-                resolve();
-              };
-            } catch {
+function idbRemoveMirror(key: string): Promise<void> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve();
+  const task = idbWriteChain.then(() =>
+    openMirrorDb().then(
+      (db) =>
+        new Promise<void>((resolve) => {
+          if (!db) {
+            resolve();
+            return;
+          }
+          try {
+            const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+            tx.objectStore(IDB_STORE_NAME).delete(key);
+            tx.oncomplete = () => {
               try {
                 db.close();
               } catch {}
               resolve();
-            }
-          })
-      )
+            };
+            tx.onerror = () => {
+              try {
+                db.close();
+              } catch {}
+              resolve();
+            };
+          } catch {
+            try {
+              db.close();
+            } catch {}
+            resolve();
+          }
+        })
     )
-    .catch(() => {});
+  );
+  idbWriteChain = task.catch(() => {});
+  return task;
+}
+
+export async function getIndexedDbOwnerSchool(): Promise<string | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  try {
+    await idbWriteChain.catch(() => {});
+    const val = await idbGetMirror(IDB_OWNER_SCHOOL_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setIndexedDbOwnerSchool(schoolId: string | null): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const clean = schoolId && schoolId.trim() ? schoolId.trim() : null;
+  if (clean) {
+    await idbSetMirror(IDB_OWNER_SCHOOL_KEY, clean);
+  } else {
+    await idbRemoveMirror(IDB_OWNER_SCHOOL_KEY);
+  }
+}
+
+export async function hasAnyIndexedDbTenantMirror(): Promise<boolean> {
+  if (typeof indexedDB === 'undefined') return false;
+  try {
+    await idbWriteChain.catch(() => {});
+    for (const key of IDB_MIRROR_KEYS) {
+      const val = await idbGetMirror(key);
+      if (val && val !== '[]' && val !== '{}') return true;
+    }
+    const media = await idbGetMirror(IDB_STUDENT_MEDIA_KEY);
+    if (media && media !== '{}') return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearTenantIndexedDbMirrors(): Promise<void> {
+  studentMediaMemoryCache.clear();
+  memoryFallbackMap.clear();
+  if (typeof indexedDB === 'undefined') return;
+  const keysToClear = [...Array.from(IDB_MIRROR_KEYS), IDB_STUDENT_MEDIA_KEY, IDB_OWNER_SCHOOL_KEY];
+  await Promise.all(keysToClear.map((k) => idbRemoveMirror(k)));
+}
+
+export function resetStorageMemoryFallback(): void {
+  memoryFallbackMap.clear();
 }
 
 const ADMISSION_DOC_KEYS = [
@@ -435,12 +485,34 @@ export function slimStudentsForLocalStorage(students: any[], forceOffload: boole
  * Restores large mirrored datasets (such as 100+ students) and cached photos from IndexedDB
  * if browser localStorage/sessionStorage overflowed or lagged across tab reloads.
  */
-export async function hydrateLargeStorageKeysFromIndexedDB(): Promise<string[]> {
+export async function hydrateLargeStorageKeysFromIndexedDB(
+  expectedSchoolId?: string | null
+): Promise<string[]> {
   if (typeof indexedDB === 'undefined') return [];
+  const normalizedExpected = expectedSchoolId ? expectedSchoolId.trim() : null;
+  if (!normalizedExpected) {
+    // Never hydrate unowned/cross-school IndexedDB mirrors before authentication verifies the schoolId
+    return [];
+  }
   if (activeHydrationPromise) return activeHydrationPromise;
 
   activeHydrationPromise = (async () => {
     const restored: string[] = [];
+
+    // Strict tenant isolation guard: verify IndexedDB owner AND localStorage owner match expectedSchoolId
+    const [idbOwner, hasMirrors] = await Promise.all([
+      getIndexedDbOwnerSchool(),
+      hasAnyIndexedDbTenantMirror(),
+    ]);
+    const localOwner = safeGetLocalStorage('school_erp_active_saas_school_id');
+    const idbMismatch = idbOwner !== null && idbOwner !== normalizedExpected;
+    const localMismatch = localOwner !== null && localOwner !== normalizedExpected;
+    const unownedLegacyMirrors = idbOwner === null && hasMirrors && localOwner !== normalizedExpected;
+
+    if (idbMismatch || localMismatch || unownedLegacyMirrors) {
+      await clearTenantIndexedDbMirrors();
+      return [];
+    }
 
     // 1. Hydrate student media cache into memory first
     try {
@@ -461,7 +533,7 @@ export async function hydrateLargeStorageKeysFromIndexedDB(): Promise<string[]> 
     let hasUnsyncedStudents = false;
     try {
       const unsyncedRaw = safeGetLocalStorage('school_erp_unsynced_slices');
-      if (unsyncedRaw && unsyncedRaw.includes('"students"')) {
+      if (unsyncedRaw && unsyncedRaw.includes('"students"') && unsyncedRaw.includes(normalizedExpected)) {
         hasUnsyncedStudents = true;
       }
     } catch {}

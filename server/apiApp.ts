@@ -114,8 +114,6 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   const app = express();
   app.disable('x-powered-by');
   const dataDir = resolveWritableDataDir(options.dataDir);
-  const schoolProfileFile = path.join(dataDir, 'school-profile.json');
-  const mfsSettingsFile = path.join(dataDir, 'mfs-settings.json');
 
   // Normalize Netlify Function prefix (`/.netlify/functions/api/...` -> `/api/...`)
   app.use((req, _res, next) => {
@@ -158,14 +156,66 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
   // Mount Web Push endpoints for background incoming call alerts
   registerPushRoutes(app, saasMw);
 
-  // API: School Profile (Syncs across all devices & domains)
-  app.get('/api/school-profile', (_req: Request, res: Response) => {
+  const TENANT_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+  const tenantsBaseDir = path.resolve(dataDir, 'tenants');
+
+  const resolveRequestSchoolId = (req: AuthenticatedRequest): { schoolId: string | null; error?: string } => {
+    const principal = req.principal;
+    if (!principal) return { schoolId: null, error: 'Unauthorized' };
+    const isMaster = Boolean(principal.isMasterAdmin || principal.schoolRole === 'master_admin');
+    const requested = sanitizeText(
+      (req.body && typeof req.body === 'object' ? req.body.schoolId : undefined) ??
+        (typeof req.query?.schoolId === 'string' ? req.query.schoolId : undefined),
+      128
+    );
+    if (isMaster) {
+      const target = requested || principal.schoolId || 'PLATFORM';
+      return TENANT_ID_REGEX.test(target)
+        ? { schoolId: target }
+        : { schoolId: null, error: 'Invalid schoolId.' };
+    }
+    const own = sanitizeText(principal.schoolId, 128);
+    if (!own || !TENANT_ID_REGEX.test(own)) {
+      return { schoolId: null, error: 'No school tenant assigned to this account.' };
+    }
+    if (requested && requested !== own) {
+      return { schoolId: null, error: 'Cross-school access denied.' };
+    }
+    return { schoolId: own };
+  };
+
+  const resolveTenantMetaFile = (schoolId: string, filename: 'school-profile.json' | 'mfs-settings.json'): string | null => {
+    if (!TENANT_ID_REGEX.test(schoolId)) return null;
+    const tenantDir = path.resolve(tenantsBaseDir, schoolId);
+    if (!tenantDir.startsWith(tenantsBaseDir + path.sep)) return null;
     try {
-      if (fs.existsSync(schoolProfileFile)) {
-        const data = JSON.parse(fs.readFileSync(schoolProfileFile, 'utf-8'));
-        return res.json({ success: true, profile: data });
+      if (!fs.existsSync(tenantDir)) {
+        fs.mkdirSync(tenantDir, { recursive: true });
       }
-      return res.json({ success: true, profile: null });
+    } catch {
+      return null;
+    }
+    const targetFile = path.resolve(tenantDir, filename);
+    if (!targetFile.startsWith(tenantDir + path.sep)) return null;
+    return targetFile;
+  };
+
+  // API: School Profile (Strictly isolated per authenticated schoolId)
+  app.get('/api/school-profile', saasMw.requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const resolved = resolveRequestSchoolId(req);
+      if (!resolved.schoolId) {
+        return res.status(resolved.error === 'Cross-school access denied.' ? 403 : 400).json({
+          success: false,
+          error: resolved.error || 'Invalid tenant context.',
+        });
+      }
+      const targetFile = resolveTenantMetaFile(resolved.schoolId, 'school-profile.json');
+      if (targetFile && fs.existsSync(targetFile)) {
+        const data = JSON.parse(fs.readFileSync(targetFile, 'utf-8'));
+        return res.json({ success: true, schoolId: resolved.schoolId, profile: data });
+      }
+      return res.json({ success: true, schoolId: resolved.schoolId, profile: null });
     } catch (err) {
       console.error('Failed to read school profile:', err);
       return res.status(500).json({ success: false, error: 'Failed to load school profile.' });
@@ -176,13 +226,26 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     '/api/school-profile',
     saasMw.requireAuth,
     saasMw.requireRole(['super_admin', 'admin', 'master_admin']),
-    (req: Request, res: Response) => {
+    (req: AuthenticatedRequest, res: Response) => {
       try {
         if (!isPlainRecord(req.body)) {
           return res.status(400).json({ success: false, error: 'Invalid profile data' });
         }
+        const resolved = resolveRequestSchoolId(req);
+        if (!resolved.schoolId) {
+          return res.status(resolved.error === 'Cross-school access denied.' ? 403 : 400).json({
+            success: false,
+            error: resolved.error || 'Invalid tenant context.',
+          });
+        }
+        const targetFile = resolveTenantMetaFile(resolved.schoolId, 'school-profile.json');
+        if (!targetFile) {
+          return res.status(500).json({ success: false, error: 'Unable to resolve school storage.' });
+        }
         const raw = req.body;
         const sanitizedProfile = {
+          id: resolved.schoolId,
+          schoolId: resolved.schoolId,
           nameEn: sanitizeText(raw.nameEn, 200),
           nameBn: sanitizeText(raw.nameBn, 200),
           eiin: sanitizeText(raw.eiin, 40),
@@ -201,8 +264,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           classTeacherName: sanitizeText(raw.classTeacherName, 150),
           classTeacherSignatureUrl: sanitizeOptionalMediaUrl(raw.classTeacherSignatureUrl),
         };
-        fs.writeFileSync(schoolProfileFile, JSON.stringify(sanitizedProfile, null, 2), 'utf-8');
-        return res.json({ success: true, profile: sanitizedProfile });
+        fs.writeFileSync(targetFile, JSON.stringify(sanitizedProfile, null, 2), 'utf-8');
+        return res.json({ success: true, schoolId: resolved.schoolId, profile: sanitizedProfile });
       } catch (err) {
         console.error('Failed to save school profile:', err);
         return res.status(500).json({ success: false, error: 'Failed to save school profile.' });
@@ -210,26 +273,35 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     }
   );
 
-  // API: MFS Payment Settings (bKash, Nagad & Rocket number and type)
-  app.get('/api/mfs-settings', (_req: Request, res: Response) => {
+  // API: MFS Payment Settings (Strictly isolated per authenticated schoolId)
+  app.get('/api/mfs-settings', saasMw.requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
+      const resolved = resolveRequestSchoolId(req);
+      if (!resolved.schoolId) {
+        return res.status(resolved.error === 'Cross-school access denied.' ? 403 : 400).json({
+          success: false,
+          error: resolved.error || 'Invalid tenant context.',
+        });
+      }
       const defaultMfs = {
-        bkashNumber: '01711234567',
+        bkashNumber: '',
         bkashType: 'Personal',
-        nagadNumber: '01911234567',
+        nagadNumber: '',
         nagadType: 'Personal',
-        rocketNumber: '01811234567',
+        rocketNumber: '',
         rocketType: 'Personal',
         instructionsBn:
           'বিকাশ, নগদ অথবা রকেট নম্বরে সেন্ড মানি বা পেমেন্ট করে নিচের ফর্মে TrxID ও প্রেরকের নম্বর দিন।',
         instructionsEn:
           'Send money to our bKash, Nagad, or Rocket number, then submit your TrxID and phone number.',
       };
-      if (fs.existsSync(mfsSettingsFile)) {
-        const data = JSON.parse(fs.readFileSync(mfsSettingsFile, 'utf-8'));
+      const targetFile = resolveTenantMetaFile(resolved.schoolId, 'mfs-settings.json');
+      if (targetFile && fs.existsSync(targetFile)) {
+        const data = JSON.parse(fs.readFileSync(targetFile, 'utf-8'));
         if (isPlainRecord(data)) {
           return res.json({
             success: true,
+            schoolId: resolved.schoolId,
             settings: {
               bkashNumber: sanitizeText(data.bkashNumber, 30) || defaultMfs.bkashNumber,
               bkashType: sanitizeText(data.bkashType, 30) || defaultMfs.bkashType,
@@ -243,7 +315,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           });
         }
       }
-      return res.json({ success: true, settings: defaultMfs });
+      return res.json({ success: true, schoolId: resolved.schoolId, settings: defaultMfs });
     } catch (err) {
       console.error('Failed to read MFS settings:', err);
       return res.status(500).json({ success: false, error: 'Failed to load MFS settings.' });
@@ -254,10 +326,21 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
     '/api/mfs-settings',
     saasMw.requireAuth,
     saasMw.requireRole(['super_admin', 'admin', 'accountant', 'master_admin']),
-    (req: Request, res: Response) => {
+    (req: AuthenticatedRequest, res: Response) => {
       try {
         if (!isPlainRecord(req.body)) {
           return res.status(400).json({ success: false, error: 'Invalid MFS settings' });
+        }
+        const resolved = resolveRequestSchoolId(req);
+        if (!resolved.schoolId) {
+          return res.status(resolved.error === 'Cross-school access denied.' ? 403 : 400).json({
+            success: false,
+            error: resolved.error || 'Invalid tenant context.',
+          });
+        }
+        const targetFile = resolveTenantMetaFile(resolved.schoolId, 'mfs-settings.json');
+        if (!targetFile) {
+          return res.status(500).json({ success: false, error: 'Unable to resolve school storage.' });
         }
         const allowedTypes = new Set(['Personal', 'Merchant', 'Agent']);
         const sanitizeType = (val: unknown) => {
@@ -265,6 +348,7 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           return allowedTypes.has(clean) ? clean : 'Personal';
         };
         const sanitizedSettings = {
+          schoolId: resolved.schoolId,
           bkashNumber: sanitizeText(req.body.bkashNumber, 30),
           bkashType: sanitizeType(req.body.bkashType),
           nagadNumber: sanitizeText(req.body.nagadNumber, 30),
@@ -274,8 +358,8 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
           instructionsBn: sanitizeText(req.body.instructionsBn, 600),
           instructionsEn: sanitizeText(req.body.instructionsEn, 600),
         };
-        fs.writeFileSync(mfsSettingsFile, JSON.stringify(sanitizedSettings, null, 2), 'utf-8');
-        return res.json({ success: true, settings: sanitizedSettings });
+        fs.writeFileSync(targetFile, JSON.stringify(sanitizedSettings, null, 2), 'utf-8');
+        return res.json({ success: true, schoolId: resolved.schoolId, settings: sanitizedSettings });
       } catch (err) {
         console.error('Failed to save MFS settings:', err);
         return res.status(500).json({ success: false, error: 'Failed to save MFS settings.' });

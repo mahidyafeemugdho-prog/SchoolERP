@@ -14,6 +14,11 @@ import {
   getCachedStudentMediaEntry,
   setStudentMediaEntry,
   clearStudentMediaCache,
+  getIndexedDbOwnerSchool,
+  setIndexedDbOwnerSchool,
+  hasAnyIndexedDbTenantMirror,
+  clearTenantIndexedDbMirrors,
+  resetStorageMemoryFallback,
 } from '../utils/storageHelper';
 import {
   PURGEABLE_DATA_KEYS,
@@ -687,6 +692,43 @@ async function hydrateMissingStudentMediaFromCloud(
   }
 }
 
+function getCachedProfileSchoolId(): string | null {
+  try {
+    const raw = safeGetLocalStorage('school_erp_profile');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const id = typeof parsed?.id === 'string' ? parsed.id.trim() : '';
+    if (!id || id === 'school_main') return null;
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+function hasAnyCachedTenantData(): boolean {
+  return SYNCED_STORAGE_KEYS.some((k) => {
+    const val = safeGetLocalStorage(k);
+    return val !== null && val !== '' && val !== '[]' && val !== '{}';
+  });
+}
+
+function isForeignSchoolProfile(profile: any, expectedSchoolId: string | null): boolean {
+  if (!expectedSchoolId || !profile || typeof profile !== 'object') return false;
+  const id = typeof profile.id === 'string' ? profile.id.trim() : '';
+  return Boolean(id && id !== 'school_main' && id !== expectedSchoolId);
+}
+
+function hasCrossTabTenantMismatch(expectedSchoolId: string): boolean {
+  const localOwner = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
+  return Boolean(localOwner && localOwner !== expectedSchoolId);
+}
+
+function emitTenantSwitched(schoolId: string | null): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('school_tenant_switched', { detail: { schoolId } }));
+  }
+}
+
 function clearLocalTenantCache() {
   const prevSchoolId = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
   if (prevSchoolId) {
@@ -699,7 +741,13 @@ function clearLocalTenantCache() {
   safeRemoveLocalStorage(LAST_SYNC_KEY);
   safeRemoveLocalStorage(UNSYNCED_SLICES_KEY);
   safeRemoveLocalStorage(LOCAL_STUDENTS_META_KEY);
+  resetStorageMemoryFallback();
   clearStudentMediaCache();
+}
+
+async function clearLocalTenantCacheAsync() {
+  clearLocalTenantCache();
+  await clearTenantIndexedDbMirrors().catch(() => {});
 }
 
 async function writeSliceDocWithChunking(
@@ -1057,10 +1105,19 @@ async function resolveSliceDocData(
 }
 
 export const CloudSyncService = {
+  getActiveSaaSSchoolId(): string | null {
+    return activeSaaSSchoolId;
+  },
+
+  async clearLocalTenantCacheAsync(): Promise<void> {
+    await clearLocalTenantCacheAsync();
+    emitTenantSwitched(null);
+  },
+
   /**
    * Configures the active SaaS school tenant from server-verified token claims.
-   * Automatically clears previous school's cached data from localStorage when switching tenants
-   * to prevent cross-school data leakage on shared browsers.
+   * Automatically clears previous school's cached data from localStorage AND IndexedDB
+   * whenever switching tenants or detecting any mismatched/unowned cache.
    */
   async setActiveSaaSTenant(
     schoolId: string | null,
@@ -1082,11 +1139,22 @@ export const CloudSyncService = {
 
     const prevSchoolId = safeGetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
     const normalizedNew = schoolId ? schoolId.trim() : null;
+    const cachedProfileSchoolId = getCachedProfileSchoolId();
+    const idbOwner =
+      typeof indexedDB !== 'undefined' ? await getIndexedDbOwnerSchool().catch(() => null) : null;
+    const hasIdbMirrors =
+      typeof indexedDB !== 'undefined' ? await hasAnyIndexedDbTenantMirror().catch(() => false) : false;
 
-    if (prevSchoolId && normalizedNew && prevSchoolId !== normalizedNew) {
-      clearLocalTenantCache();
-    } else if (!normalizedNew && prevSchoolId) {
-      clearLocalTenantCache();
+    const shouldWipeCache =
+      !normalizedNew ||
+      (prevSchoolId && prevSchoolId !== normalizedNew) ||
+      (cachedProfileSchoolId && cachedProfileSchoolId !== normalizedNew) ||
+      (idbOwner !== null && idbOwner !== normalizedNew) ||
+      (!prevSchoolId && (hasAnyCachedTenantData() || hasIdbMirrors));
+
+    if (shouldWipeCache) {
+      await clearLocalTenantCacheAsync();
+      emitTenantSwitched(normalizedNew);
     }
 
     activeSaaSSchoolId = normalizedNew;
@@ -1094,8 +1162,14 @@ export const CloudSyncService = {
 
     if (normalizedNew) {
       safeSetLocalStorage(SAAS_ACTIVE_SCHOOL_KEY, normalizedNew);
+      if (typeof indexedDB !== 'undefined') {
+        void setIndexedDbOwnerSchool(normalizedNew).catch(() => {});
+      }
     } else {
       safeRemoveLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
+      if (typeof indexedDB !== 'undefined') {
+        void setIndexedDbOwnerSchool(null).catch(() => {});
+      }
     }
 
     hasCompletedInitialPull = false;
@@ -1232,6 +1306,8 @@ export const CloudSyncService = {
     pendingDemoCleanupPush = false;
     safeRemoveLocalStorage(SAAS_ACTIVE_SCHOOL_KEY);
     clearLocalTenantCache();
+    void clearTenantIndexedDbMirrors().catch(() => {});
+    emitTenantSwitched(null);
     notifyStatus({
       isSyncing: false,
       error: null,
@@ -1267,6 +1343,14 @@ export const CloudSyncService = {
   ): boolean {
     applyingDepth++;
     try {
+      // Strict tenant isolation: never apply cloud data tagged for a different school
+      const incomingSchoolId = typeof data?.schoolId === 'string' ? data.schoolId.trim() : '';
+      if (incomingSchoolId && activeSaaSSchoolId && incomingSchoolId !== activeSaaSSchoolId) {
+        console.warn(
+          `[CloudSync] Blocked cross-tenant snapshot (${incomingSchoolId} !== ${activeSaaSSchoolId})`
+        );
+        return false;
+      }
       let changed = false;
       let profileUpdated = false;
       let credsUpdated = false;
@@ -1355,6 +1439,15 @@ export const CloudSyncService = {
             if (sanitized.changed) {
               strippedAnyDemo = true;
             }
+          }
+          if (
+            key === 'school_erp_profile' &&
+            isForeignSchoolProfile(finalValue, activeSaaSSchoolId)
+          ) {
+            console.warn(
+              `[CloudSync] Blocked foreign school_erp_profile write (${finalValue?.id} !== ${activeSaaSSchoolId})`
+            );
+            continue;
           }
           const stringified = typeof finalValue === 'string' ? finalValue : JSON.stringify(finalValue);
           const current = safeGetLocalStorage(key);
@@ -1616,8 +1709,26 @@ export const CloudSyncService = {
       }
 
       const schoolId = activeSaaSSchoolId;
+      if (hasCrossTabTenantMismatch(schoolId)) {
+        const msg = 'Another school was opened in a different browser tab. Sync paused to protect data isolation.';
+        console.warn(`[CloudSync] ${msg}`);
+        notifyStatus({ isSyncing: false, error: msg });
+        resolveTracked(false);
+        return false;
+      }
       let sliceData = this.getSlicePayload(keys);
       if (Object.keys(sliceData).length === 0) {
+        return false;
+      }
+      if (
+        sliceName === 'profile' &&
+        isForeignSchoolProfile(sliceData.school_erp_profile, schoolId)
+      ) {
+        console.warn(
+          `[CloudSync] Blocked cross-tenant profile push (${sliceData.school_erp_profile?.id} !== ${schoolId})`
+        );
+        notifyStatus({ isSyncing: false, error: 'Blocked cross-school profile upload.' });
+        resolveTracked(false);
         return false;
       }
 
@@ -1780,6 +1891,12 @@ export const CloudSyncService = {
     }
 
     const schoolId = activeSaaSSchoolId;
+    if (hasCrossTabTenantMismatch(schoolId)) {
+      const msg = 'Another school was opened in a different browser tab. Sync paused to protect data isolation.';
+      console.warn(`[CloudSync] ${msg}`);
+      notifyStatus({ isSyncing: false, error: msg });
+      return false;
+    }
     notifyStatus({ isSyncing: true, error: null, tenantId: schoolId });
     try {
       const timestamp = new Date().toISOString();
@@ -1791,6 +1908,15 @@ export const CloudSyncService = {
         sliceEntries.map(async ([sliceName, keys]) => {
           let sliceData = this.getSlicePayload(keys);
           if (Object.keys(sliceData).length === 0) {
+            return;
+          }
+          if (
+            sliceName === 'profile' &&
+            isForeignSchoolProfile(sliceData.school_erp_profile, schoolId)
+          ) {
+            console.warn(
+              `[CloudSync] Blocked cross-tenant profile push in pushLocalToCloud (${sliceData.school_erp_profile?.id} !== ${schoolId})`
+            );
             return;
           }
           const rawSignature = computeSliceSignature(sliceData);

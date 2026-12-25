@@ -740,6 +740,55 @@ describe('CloudSyncService safety against empty-cache overwrites', () => {
     expect(JSON.parse(mockLocalMap['school_erp_students'] || '[]')).toHaveLength(124);
     expect(mockState.firestoreDocs.get('schools/SCH010/slices/students').school_erp_students).toHaveLength(124);
   });
+
+  it('wipes leftover Raju Cadet Academy cache when Demo school logs in even without prevSchoolId marker', async () => {
+    // Simulate stale legacy browser cache with no active tenant key
+    mockLocalMap['school_erp_profile'] = JSON.stringify({ id: 'SCH_RAJU', nameBn: 'রাজু ক্যাডেট একাডেমি', nameEn: 'Raju Cadet Academy' });
+    mockLocalMap['school_erp_students'] = JSON.stringify([{ id: 'raju_1', nameBn: 'রাজু শিক্ষার্থী' }]);
+    mockLocalMap['school_erp_invoices'] = JSON.stringify([{ id: 'inv_raju_1', amount: 1500 }]);
+
+    mockState.firestoreDocs.set('schools/SCH_DEMO/slices/profile', {
+      schoolId: 'SCH_DEMO',
+      school_erp_profile: { id: 'SCH_DEMO', nameBn: 'ডেমো স্কুল', nameEn: 'Demo School' },
+      updatedAt: '2026-12-25T10:00:00.000Z',
+    });
+
+    await CloudSyncService.setActiveSaaSTenant('SCH_DEMO', true);
+
+    expect(JSON.parse(mockLocalMap['school_erp_profile'] || '{}').id).toBe('SCH_DEMO');
+    expect(JSON.parse(mockLocalMap['school_erp_profile'] || '{}').nameEn).toBe('Demo School');
+    expect(mockLocalMap['school_erp_students']).toBeUndefined();
+    expect(mockLocalMap['school_erp_invoices']).toBeUndefined();
+  });
+
+  it('blocks foreign school profile pushes and aborts writes when another tab switches the shared active tenant key', async () => {
+    mockState.firestoreDocs.set('schools/SCH_DEMO/slices/profile', {
+      schoolId: 'SCH_DEMO',
+      school_erp_profile: { id: 'SCH_DEMO', nameEn: 'Demo School' },
+      updatedAt: '2026-12-25T10:00:00.000Z',
+    });
+    await CloudSyncService.setActiveSaaSTenant('SCH_DEMO', true);
+    mockState.setDocSpy.mockClear();
+
+    // Case 1: Foreign profile object written locally must NOT be pushed into Demo School's Firestore
+    mockLocalMap['school_erp_profile'] = JSON.stringify({
+      id: 'SCH_RAJU',
+      nameEn: 'Raju Cadet Academy',
+    });
+    const pushedForeign = await CloudSyncService.pushSliceToCloud('profile', true);
+    expect(pushedForeign).toBe(false);
+    expect(mockState.setDocSpy).not.toHaveBeenCalled();
+
+    // Case 2: Another tab overwrites school_erp_active_saas_school_id -> current tab must abort pushes
+    mockLocalMap['school_erp_profile'] = JSON.stringify({
+      id: 'SCH_DEMO',
+      nameEn: 'Updated Demo School',
+    });
+    mockLocalMap['school_erp_active_saas_school_id'] = 'SCH_RAJU';
+    const pushedCrossTab = await CloudSyncService.pushSliceToCloud('profile', true);
+    expect(pushedCrossTab).toBe(false);
+    expect(mockState.setDocSpy).not.toHaveBeenCalled();
+  });
 });
 
 

@@ -247,4 +247,78 @@ describe('API & Tenant Security Hardening', () => {
     expect(aiApprovedRes.body.submission.teacherMarks).toBe(8);
     expect(aiApprovedRes.body.submission.aiEvaluation.requiresTeacherReview).toBe(false);
   });
+
+  it('strictly isolates GET/POST /api/school-profile and /api/mfs-settings per authenticated schoolId', async () => {
+    // Unauthenticated GET must be blocked
+    expect((await request(app).get('/api/school-profile')).status).toBe(401);
+    expect((await request(app).get('/api/mfs-settings')).status).toBe(401);
+
+    // Create a second independent school (Demo School)
+    const demoCreateRes = await request(app)
+      .post('/api/saas/master/schools')
+      .set('Authorization', `Bearer ${masterToken}`)
+      .send({
+        schoolName: 'Demo School',
+        schoolCode: 'DEMO01',
+        address: 'Dhaka',
+        contactNumber: '01722000222',
+        email: 'info@demo.edu.bd',
+        principalName: 'Demo Principal',
+        adminName: 'Demo Admin',
+        adminEmail: 'demo@demo.edu.bd',
+        adminPassword: 'Password@123',
+        initialPlan: 'monthly',
+        startDate: new Date().toISOString(),
+        activateImmediately: true,
+      });
+    expect(demoCreateRes.status).toBe(201);
+    const demoSchoolId = demoCreateRes.body.school.schoolId as string;
+    const demoAdminToken = auth.issueTestTokenForEmail('demo@demo.edu.bd');
+
+    // School A (DMHS) writes its own profile and MFS settings
+    const saveAProfile = await request(app)
+      .post('/api/school-profile')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ nameEn: 'Raju Cadet Academy' });
+    expect(saveAProfile.status).toBe(200);
+    const schoolAIdResolved = saveAProfile.body.schoolId as string;
+
+    const saveAMfs = await request(app)
+      .post('/api/mfs-settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ bkashNumber: '01799990001', bkashType: 'Merchant' });
+    expect(saveAMfs.status).toBe(200);
+
+    // Demo School MUST NOT receive School A's profile or MFS settings
+    const demoGetProfile = await request(app)
+      .get('/api/school-profile')
+      .set('Authorization', `Bearer ${demoAdminToken}`);
+    expect(demoGetProfile.status).toBe(200);
+    expect(demoGetProfile.body.schoolId).toBe(demoSchoolId);
+    expect(demoGetProfile.body.profile).toBeNull();
+
+    const demoGetMfs = await request(app)
+      .get('/api/mfs-settings')
+      .set('Authorization', `Bearer ${demoAdminToken}`);
+    expect(demoGetMfs.status).toBe(200);
+    expect(demoGetMfs.body.settings.bkashNumber).toBe('');
+
+    // Cross-school query/body spoofing MUST return 403
+    const crossRead = await request(app)
+      .get(`/api/school-profile?schoolId=${schoolAIdResolved}`)
+      .set('Authorization', `Bearer ${demoAdminToken}`);
+    expect(crossRead.status).toBe(403);
+
+    const crossWrite = await request(app)
+      .post('/api/mfs-settings')
+      .set('Authorization', `Bearer ${demoAdminToken}`)
+      .send({ schoolId: schoolAIdResolved, bkashNumber: '01800000000' });
+    expect(crossWrite.status).toBe(403);
+
+    // School A's data remains completely untouched
+    const schoolAGetProfile = await request(app)
+      .get('/api/school-profile')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(schoolAGetProfile.body.profile.nameEn).toBe('Raju Cadet Academy');
+  });
 });

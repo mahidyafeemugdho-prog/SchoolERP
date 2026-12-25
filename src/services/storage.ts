@@ -311,6 +311,15 @@ export const StorageService = {
   // School
   getSchoolProfile(): SchoolProfile {
     const profile = getStored<SchoolProfile>(STORAGE_KEYS.SCHOOL, initialSchoolProfile);
+    const activeTenantId = CloudSyncService.getActiveSaaSSchoolId();
+    if (
+      activeTenantId &&
+      profile.id &&
+      profile.id !== 'school_main' &&
+      profile.id !== activeTenantId
+    ) {
+      return { ...initialSchoolProfile, id: activeTenantId };
+    }
     if (
       profile.nameEn?.toLowerCase().includes('intercity model school') ||
       profile.nameBn?.includes('ইন্টারসিটি মডেল স্কুল') ||
