@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "SmartSchoolBD — School ERP",
+  "short_name": "SmartSchool",
+  "description": "Multi-tenant school management ERP with real-time voice/video calls, notices, attendance, fees, and examinations.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#059669",
+  "background_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

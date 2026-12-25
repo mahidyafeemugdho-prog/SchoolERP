@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createSaasRouter } from './saas/router';
+import { registerPushRoutes } from './pushService';
 import { AuthenticatedRequest, createSaaSMiddleware } from './saas/middleware';
 import { AuthProviderInterface, DatabaseProviderInterface } from './saas/types';
 import {
@@ -153,6 +154,9 @@ export function createApiApp(options: CreateApiAppOptions = {}): express.Express
       getHealthDiagnostics: getFirebaseAdminDiagnostics,
     })
   );
+
+  // Mount Web Push endpoints for background incoming call alerts
+  registerPushRoutes(app, saasMw);
 
   // API: School Profile (Syncs across all devices & domains)
   app.get('/api/school-profile', (_req: Request, res: Response) => {

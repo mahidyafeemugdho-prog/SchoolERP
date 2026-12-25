@@ -23,6 +23,8 @@ import {
   X,
   AlertCircle,
   Mic,
+  BellRing,
+  BellOff,
 } from 'lucide-react';
 import {
   InlineVoiceBroadcastPlayer,
@@ -153,7 +155,16 @@ function getAudienceLabelBn(audience: CommBroadcastAudience, targetClasses?: str
 export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMode = false }) => {
   const { activeRole, currentUser, saasSession, firebaseUser } = useAuth();
   const { schoolProfile } = useSchool();
-  const { viewer, senderKey, startCall, callPhase } = useCall();
+  const {
+    viewer,
+    senderKey,
+    startCall,
+    callPhase,
+    notificationPermission,
+    pushSubscriptionActive,
+    pushServerConfigured,
+    requestCallNotifications,
+  } = useCall();
 
   const isMasterAdmin = viewer.isMasterAdmin || activeRole === 'master_admin';
   const isAdmin = isSchoolAdminRole(activeRole);
@@ -775,6 +786,56 @@ export const CommunicationView: React.FC<CommunicationViewProps> = ({ compactMod
             <Info className="w-3.5 h-3.5" />
             <span>ব্যবহারের নিয়ম</span>
           </button>
+        </div>
+      )}
+
+      {/* Background Call Notification Permission Bar */}
+      {notificationPermission !== 'unsupported' && (
+        <div
+          className={`rounded-2xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+            notificationPermission === 'granted'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : notificationPermission === 'denied'
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {notificationPermission === 'granted' ? (
+              <BellRing className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <BellOff className="w-4 h-4 text-amber-600 shrink-0" />
+            )}
+            <span className="font-semibold leading-snug">
+              {notificationPermission === 'granted'
+                ? pushSubscriptionActive
+                  ? 'ব্যাকগ্রাউন্ড কল নোটিফিকেশন ও পুশ চালু আছে — আপনি YouTube/Facebook-এ থাকলেও কল এলে নোটিফিকেশন পাবেন।'
+                  : pushServerConfigured
+                  ? 'কল নোটিফিকেশন চালু আছে। ডিভাইস পুশ সিঙ্ক হচ্ছে...'
+                  : 'ব্রাউজার কল নোটিফিকেশন চালু আছে — ট্যাব ব্যাকগ্রাউন্ডে থাকলেও কল এলে রিং নোটিফিকেশন আসবে।'
+                : notificationPermission === 'denied'
+                ? 'ব্রাউজারে নোটিফিকেশন ব্লক করা আছে। অন্য অ্যাপে থাকা অবস্থায় কল পেতে ব্রাউজার সেটিংস থেকে Notification Allow করুন।'
+                : 'YouTube, Facebook বা অন্য অ্যাপে থাকা অবস্থায় কল অ্যালার্ট পেতে নোটিফিকেশন চালু করুন।'}
+            </span>
+          </div>
+          {notificationPermission === 'default' && (
+            <button
+              type="button"
+              onClick={() => {
+                void requestCallNotifications().then((res) => {
+                  if (res.permission === 'granted') {
+                    showToast('✓ কল নোটিফিকেশন সফলভাবে চালু হয়েছে!', 'success');
+                  } else if (res.permission === 'denied') {
+                    showToast('নোটিফিকেশন পারমিশন ব্লক করা হয়েছে।', 'error');
+                  }
+                });
+              }}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-2xs transition-colors cursor-pointer"
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              <span>কল নোটিফিকেশন চালু করুন</span>
+            </button>
+          )}
         </div>
       )}
 

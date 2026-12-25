@@ -65,12 +65,24 @@ import {
   formatCallDuration,
   getAttendanceAlertDedupKey,
   getPrimarySenderKey,
+  getViewerKeys,
   isSchoolAdminRole,
   isStaffRole,
   isTodayAttendanceDate,
   shouldAutoPlayAttendanceAlert,
   shouldAutoPlayVoiceBroadcast,
 } from '../utils/communicationServiceHelpers';
+import {
+  CallNotificationPermission,
+  closeLocalCallNotification,
+  enableCallPushNotifications,
+  getNotificationPermissionState,
+  registerCallServiceWorker,
+  sendCallCancelPush,
+  sendCallPushAlert,
+  showLocalCallNotification,
+  syncPushSubscriptionIfGranted,
+} from '../services/pushNotificationService';
 
 type CallPhase = 'idle' | 'calling' | 'ringing_in' | 'connecting' | 'connected' | 'ended';
 
@@ -86,6 +98,14 @@ interface CallContextValue {
   rejectIncomingCall: () => Promise<void>;
   endActiveCall: () => Promise<void>;
   clearCallError: () => void;
+  notificationPermission: CallNotificationPermission;
+  pushSubscriptionActive: boolean;
+  pushServerConfigured: boolean;
+  requestCallNotifications: () => Promise<{
+    permission: CallNotificationPermission;
+    subscribed: boolean;
+    configured: boolean;
+  }>;
 }
 
 const CallContext = createContext<CallContextValue | undefined>(undefined);
@@ -422,6 +442,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [voiceAudioUrl, setVoiceAudioUrl] = useState<string | null>(null);
   const [voiceDurationSec, setVoiceDurationSec] = useState<number>(0);
   const [voiceCallError, setVoiceCallError] = useState<string | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState<CallNotificationPermission>(
+    () => getNotificationPermissionState()
+  );
+  const [pushSubscriptionActive, setPushSubscriptionActive] = useState<boolean>(false);
+  const [pushServerConfigured, setPushServerConfigured] = useState<boolean>(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -433,6 +458,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const callUnsubRef = useRef<(() => void) | null>(null);
   const iceUnsubRef = useRef<(() => void) | null>(null);
   const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bgNotifIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const activeNotifCallIdRef = useRef<string | null>(null);
+  const callPhaseRef = useRef<CallPhase>('idle');
+  const pendingDeepLinkActionRef = useRef<{ callId: string; action: string } | null>(null);
   const callStartMsRef = useRef<number | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const ringtoneRef = useRef(createRingtoneController());
@@ -448,6 +477,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const attendanceAlertQueueRef = useRef<CommBroadcastRecord[]>([]);
   const activeVoiceCallRef = useRef<CommBroadcastRecord | null>(null);
   const voiceCallQueueRef = useRef<CommBroadcastRecord[]>([]);
+
+  useEffect(() => {
+    callPhaseRef.current = callPhase;
+  }, [callPhase]);
 
   useEffect(() => {
     activeAttendanceAlertRef.current = activeAttendanceAlert;
@@ -489,6 +522,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     ringtoneRef.current.stop();
     stopAttendanceVoice();
+    if (bgNotifIntervalRef.current) {
+      clearInterval(bgNotifIntervalRef.current);
+      bgNotifIntervalRef.current = null;
+    }
+    if (activeNotifCallIdRef.current) {
+      void closeLocalCallNotification(activeNotifCallIdRef.current);
+      activeNotifCallIdRef.current = null;
+    }
   }, []);
 
   const startSchoolCallRingPrompt = useCallback(() => {
@@ -902,7 +943,99 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsub();
   }, [isAuthenticated, firebaseUser?.uid, viewer]);
 
-  // Subscribe globally to incoming ringing calls
+  // Register Call Service Worker globally and auto-sync Web Push subscription on login
+  useEffect(() => {
+    void registerCallServiceWorker();
+    setNotificationPermission(getNotificationPermissionState());
+    if (!isAuthenticated || !firebaseUser?.uid) {
+      setPushSubscriptionActive(false);
+      return;
+    }
+    const keys = getViewerKeys(viewer);
+    void syncPushSubscriptionIfGranted({
+      schoolId: viewer.schoolId || PLATFORM_SCHOOL_ID,
+      role: viewer.role,
+      senderKeys: keys,
+    }).then((res) => {
+      setPushSubscriptionActive(res.subscribed);
+      setPushServerConfigured(res.configured);
+      setNotificationPermission(getNotificationPermissionState());
+    });
+  }, [isAuthenticated, firebaseUser?.uid, viewer]);
+
+  // Capture ?incomingCall=...&callAction=... deep link when opened from an OS notification tap
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const callId = params.get('incomingCall');
+      const action = params.get('callAction') || 'open';
+      if (callId) {
+        pendingDeepLinkActionRef.current = { callId, action };
+        params.delete('incomingCall');
+        params.delete('callAction');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, []);
+
+  const requestCallNotifications = useCallback(async () => {
+    const res = await enableCallPushNotifications({
+      schoolId: viewer.schoolId || PLATFORM_SCHOOL_ID,
+      role: viewer.role,
+      senderKeys: getViewerKeys(viewer),
+    });
+    setNotificationPermission(res.permission);
+    setPushSubscriptionActive(res.subscribed);
+    setPushServerConfigured(res.configured);
+    return res;
+  }, [viewer]);
+
+  // Helper to show repeating OS notifications while incoming call is ringing (for YouTube/Facebook/background tabs)
+  const triggerBackgroundCallNotification = useCallback(
+    (call: CommCallRecord, isSchoolCallingGuardian: boolean) => {
+      if (getNotificationPermissionState() !== 'granted') return;
+      const callerTitle = isSchoolCallingGuardian
+        ? SCHOOL_INCOMING_CALL_TITLE_BN
+        : call.callerName || 'স্কুল';
+      const payload = {
+        callId: call.id,
+        callType: call.callType,
+        callerName: callerTitle,
+        schoolName: call.schoolName,
+        title:
+          call.callType === 'video'
+            ? `ইনকামিং ভিডিও কল — ${callerTitle}`
+            : `ইনকামিং ভয়েস কল — ${callerTitle}`,
+        body: `${call.schoolName || 'SmartSchoolBD'} থেকে কল আসছে। রিসিভ করতে ট্যাপ করুন।`,
+      };
+
+      activeNotifCallIdRef.current = call.id;
+      void showLocalCallNotification(payload);
+      if (bgNotifIntervalRef.current) {
+        clearInterval(bgNotifIntervalRef.current);
+      }
+      bgNotifIntervalRef.current = setInterval(() => {
+        if (callPhaseRef.current !== 'ringing_in' || activeNotifCallIdRef.current !== call.id) {
+          if (bgNotifIntervalRef.current) {
+            clearInterval(bgNotifIntervalRef.current);
+            bgNotifIntervalRef.current = null;
+          }
+          return;
+        }
+        if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
+          void showLocalCallNotification(payload);
+        }
+      }, 10000);
+    },
+    []
+  );
+
+  // Subscribe globally to incoming ringing calls (stable subscription — never tears down mid-ring)
   useEffect(() => {
     if (!isAuthenticated || !firebaseUser?.uid) {
       setIncomingCall(null);
@@ -913,28 +1046,40 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsub = subscribeIncomingRingingCalls({
       viewer,
       onCalls: (calls) => {
-        // Don't interrupt an active call with a second ring overlay
-        if (callPhase !== 'idle' && callPhase !== 'ringing_in') {
+        // Don't interrupt an active connected/outgoing call with a second ring overlay
+        if (callPhaseRef.current !== 'idle' && callPhaseRef.current !== 'ringing_in') {
           return;
         }
         const next = calls.find((c) => !dismissedCallIdsRef.current.has(c.id)) || null;
         if (next) {
+          const isNewRing = activeNotifCallIdRef.current !== next.id;
           const isSchoolCallingGuardian =
             (viewer.role === 'guardian' || viewer.role === 'student') &&
             isStaffRole(next.callerRole);
           setIncomingCall(next);
           setActiveCall(next);
           setCallPhase('ringing_in');
+          callPhaseRef.current = 'ringing_in';
           if (isSchoolCallingGuardian) {
             startSchoolCallRingPrompt();
           } else {
             ringtoneRef.current.start();
           }
-        } else if (callPhase === 'ringing_in') {
+          if (
+            isNewRing &&
+            (typeof document === 'undefined' || document.hidden || !document.hasFocus())
+          ) {
+            triggerBackgroundCallNotification(next, isSchoolCallingGuardian);
+          } else if (isNewRing) {
+            // Track ID even in foreground so switching away mid-ring still notifies immediately
+            activeNotifCallIdRef.current = next.id;
+          }
+        } else if (callPhaseRef.current === 'ringing_in') {
           stopSchoolCallRingPrompt();
           setIncomingCall(null);
           setActiveCall(null);
           setCallPhase('idle');
+          callPhaseRef.current = 'idle';
         }
       },
     });
@@ -942,7 +1087,37 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       unsub();
     };
-  }, [isAuthenticated, firebaseUser?.uid, viewer, callPhase, startSchoolCallRingPrompt, stopSchoolCallRingPrompt]);
+  }, [
+    isAuthenticated,
+    firebaseUser?.uid,
+    viewer,
+    startSchoolCallRingPrompt,
+    stopSchoolCallRingPrompt,
+    triggerBackgroundCallNotification,
+  ]);
+
+  // If the user switches to Facebook/YouTube/another app while a call is already ringing, pop an OS notification
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (callPhaseRef.current !== 'ringing_in' || !incomingCall) return;
+      if (document.hidden || !document.hasFocus()) {
+        const isSchoolCallingGuardian =
+          (viewer.role === 'guardian' || viewer.role === 'student') &&
+          isStaffRole(incomingCall.callerRole);
+        triggerBackgroundCallNotification(incomingCall, isSchoolCallingGuardian);
+      } else {
+        void closeLocalCallNotification(incomingCall.id);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleVisibility);
+    window.addEventListener('focus', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleVisibility);
+      window.removeEventListener('focus', handleVisibility);
+    };
+  }, [incomingCall, viewer.role, triggerBackgroundCallNotification]);
 
   const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
     const queue = [...pendingIceRef.current];
@@ -1069,12 +1244,24 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         createdCallId = callDoc.id;
 
+        // Fire high-urgency Web Push so callee gets alerted even inside YouTube/Facebook or background
+        void sendCallPushAlert({
+          callId: callDoc.id,
+          schoolId: resolvedSchoolId,
+          calleeUid: target.uid,
+          calleeKey: target.key,
+          callType,
+          callerName: callDoc.callerName,
+          schoolName: resolvedSchoolName,
+        });
+
         for (const c of bufferedCallerIce) {
           void addCallIceCandidate(callDoc.id, 'caller', c, firebaseUser.uid);
         }
 
         setActiveCall(callDoc);
         setCallPhase('calling');
+        callPhaseRef.current = 'calling';
         attachStreamsToMedia();
 
         // Listen for answer / reject / end
@@ -1117,9 +1304,16 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             status: 'missed',
             endedAt: new Date().toISOString(),
           });
+          void sendCallCancelPush({
+            callId: callDoc.id,
+            schoolId: resolvedSchoolId,
+            calleeUid: target.uid,
+            calleeKey: target.key,
+          });
           setCallError(`${target.name} কল রিসিভ করেননি। অফলাইনে থাকলে "সিম কল" দিয়ে চেষ্টা করুন।`);
           cleanupMediaAndSignaling();
           setCallPhase('idle');
+          callPhaseRef.current = 'idle';
           setActiveCall(null);
         }, 45000);
       } catch (err: any) {
@@ -1247,6 +1441,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCallPhase('idle');
     if (call) {
       dismissedCallIdsRef.current.add(call.id);
+      if (isUnansweredCaller) {
+        void sendCallCancelPush({
+          callId: call.id,
+          schoolId: call.schoolId,
+          calleeUid: call.calleeUid,
+          calleeKey: call.calleeKey,
+        });
+      }
       await updateCallSignalDoc(call.id, {
         status: isUnansweredCaller ? 'missed' : 'ended',
         durationSeconds,
@@ -1254,6 +1456,51 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
   }, [activeCall, callPhase, cleanupMediaAndSignaling]);
+
+  // Listen to Accept / Decline / Open actions from Service Worker OS call notifications
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data || {};
+      if (data.type !== 'INCOMING_CALL_ACTION') return;
+      const action = String(data.action || 'open');
+      const targetCallId = String(data.callId || '');
+      if (action === 'accept') {
+        if (incomingCall && (!targetCallId || incomingCall.id === targetCallId)) {
+          void acceptIncomingCall();
+        } else if (targetCallId) {
+          pendingDeepLinkActionRef.current = { callId: targetCallId, action: 'accept' };
+        }
+      } else if (action === 'decline') {
+        if (incomingCall && (!targetCallId || incomingCall.id === targetCallId)) {
+          void rejectIncomingCall();
+        } else if (targetCallId) {
+          dismissedCallIdsRef.current.add(targetCallId);
+          void closeLocalCallNotification(targetCallId);
+          void updateCallSignalDoc(targetCallId, {
+            status: 'rejected',
+            endedAt: new Date().toISOString(),
+          });
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [incomingCall, acceptIncomingCall, rejectIncomingCall]);
+
+  // Auto-execute queued deep link action once the ringing call doc arrives
+  useEffect(() => {
+    const pending = pendingDeepLinkActionRef.current;
+    if (!pending || !incomingCall || incomingCall.id !== pending.callId) return;
+    pendingDeepLinkActionRef.current = null;
+    if (pending.action === 'accept') {
+      void acceptIncomingCall();
+    } else if (pending.action === 'decline') {
+      void rejectIncomingCall();
+    }
+  }, [incomingCall, acceptIncomingCall, rejectIncomingCall]);
 
   const toggleMute = () => {
     const next = !isMuted;
@@ -1284,6 +1531,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       rejectIncomingCall,
       endActiveCall,
       clearCallError: () => setCallError(null),
+      notificationPermission,
+      pushSubscriptionActive,
+      pushServerConfigured,
+      requestCallNotifications,
     }),
     [
       viewer,
@@ -1296,6 +1547,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       acceptIncomingCall,
       rejectIncomingCall,
       endActiveCall,
+      notificationPermission,
+      pushSubscriptionActive,
+      pushServerConfigured,
+      requestCallNotifications,
     ]
   );
 

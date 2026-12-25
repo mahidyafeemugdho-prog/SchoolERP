@@ -1464,3 +1464,23 @@ export function isFirebaseAdminConfigured(): boolean {
   const { hasCredentials } = getAdminApp();
   return hasCredentials;
 }
+
+export function getAdminFirestoreOrNull(): Firestore | null {
+  try {
+    const { app, config } = getAdminApp();
+    if (!app) return null;
+    const dbId = config.firestoreDatabaseId || '(default)';
+    const db = dbId && dbId !== '(default)' ? getFirestore(app, dbId) : getFirestore(app);
+    if (!configuredFirestoreInstances.has(db)) {
+      configuredFirestoreInstances.add(db);
+      try {
+        db.settings({ ignoreUndefinedProperties: true });
+      } catch {
+        // Ignore if already configured
+      }
+    }
+    return db;
+  } catch {
+    return null;
+  }
+}
