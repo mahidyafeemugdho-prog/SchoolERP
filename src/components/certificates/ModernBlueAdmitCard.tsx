@@ -295,8 +295,8 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
 
   return (
     <div
-      className={`modern-blue-admit relative w-full mx-auto bg-white overflow-hidden rounded-[14px] border-2 border-[#084D9C] shadow-md print:shadow-none select-none flex flex-col justify-between ${
-        compact ? 'max-h-[133mm]' : 'max-w-[960px] print:max-w-none'
+      className={`modern-blue-admit relative w-full mx-auto bg-white overflow-hidden rounded-[12px] border-2 border-[#084D9C] shadow-md print:shadow-none select-none flex flex-col justify-between max-w-[840px] sm:aspect-[210/148] print:max-w-none print:aspect-auto print:rounded-[6px] ${
+        compact ? 'print:h-[139mm] print:max-h-[139mm]' : 'print:h-[196mm] print:max-h-[196mm]'
       }`}
       style={{
         fontFamily: bodyFont,
@@ -311,7 +311,7 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
       <svg
         viewBox="0 0 1000 185"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute top-0 left-0 w-full h-[31%] z-0"
+        className="pointer-events-none absolute top-0 left-0 w-full h-[25%] z-0"
         aria-hidden="true"
       >
         {/* Top-left sky & ice blue swoosh */}
@@ -329,14 +329,14 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
 
       {/* BOTTOM DECORATIVE FLOWING WAVES */}
       <svg
-        viewBox="0 0 1000 105"
+        viewBox="0 0 1000 76"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute bottom-0 left-0 w-full h-[17%] z-0"
+        className="pointer-events-none absolute bottom-0 left-0 w-full h-[8.5%] z-0"
         aria-hidden="true"
       >
-        <path d="M0,38 Q260,82 520,56 T1000,44 L1000,105 L0,105 Z" fill="#9ED4FA" opacity="0.65" />
-        <path d="M0,48 Q260,88 530,60 T1000,50 L1000,105 L0,105 Z" fill="#0088E8" />
-        <path d="M0,66 Q260,96 540,70 T1000,64 L1000,105 L0,105 Z" fill="#002664" />
+        <path d="M0,20 Q260,52 520,32 T1000,24 L1000,76 L0,76 Z" fill="#9ED4FA" opacity="0.7" />
+        <path d="M0,30 Q260,58 530,38 T1000,30 L1000,76 L0,76 Z" fill="#0088E8" />
+        <path d="M0,44 Q260,68 540,48 T1000,44 L1000,76 L0,76 Z" fill="#002664" />
       </svg>
 
       {/* Copy label badge when printing Student Copy / Office Copy */}
@@ -348,15 +348,19 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
 
       {/* MAIN INNER CONTENT */}
       <div
-        className={`relative z-10 flex flex-col justify-between ${
-          compact ? 'px-5 pt-2.5 pb-1.5 gap-1.5' : 'px-7 sm:px-9 pt-4 pb-2.5 gap-2.5'
+        className={`relative z-10 flex-1 flex flex-col justify-between min-h-0 ${
+          compact
+            ? 'px-4 pt-2.5 pb-[34px] sm:pb-[8.2%] gap-1.5 print:px-4 print:pt-2 print:pb-[10.2mm] print:gap-[1.5mm]'
+            : 'px-5 sm:px-7 pt-3 pb-[38px] sm:pb-[8.5%] gap-2 print:px-6 print:pt-3 print:pb-[13mm] print:gap-[2.5mm]'
         }`}
       >
         {/* 1. HEADER: LOGO + DIVIDER + SCHOOL NAME / ADDRESS / MOTTO */}
-        <div className={`flex items-center justify-center ${compact ? 'gap-3' : 'gap-4 sm:gap-5'}`}>
+        <div className="shrink-0 flex items-center justify-center gap-3 sm:gap-4">
           <div
             className={`shrink-0 flex items-center justify-center rounded-full bg-white/90 p-0.5 ${
-              compact ? 'w-[58px] h-[58px]' : 'w-[84px] h-[84px] sm:w-[94px] sm:h-[94px]'
+              compact
+                ? 'w-[54px] h-[54px] sm:w-[60px] sm:h-[60px] print:w-[14mm] print:h-[14mm]'
+                : 'w-[64px] h-[64px] sm:w-[76px] sm:h-[76px] print:w-[20mm] print:h-[20mm]'
             }`}
           >
             <img
@@ -368,14 +372,16 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
 
           <div
             className={`shrink-0 w-[2.5px] bg-[#002664] rounded-full ${
-              compact ? 'h-12' : 'h-[70px] sm:h-[78px]'
+              compact ? 'h-11 print:h-[11mm]' : 'h-14 sm:h-[64px] print:h-[16mm]'
             }`}
           />
 
           <div className="min-w-0 text-center max-w-[74%]">
             <h1
-              className={`font-black text-[#002664] leading-[1.08] tracking-tight ${
-                compact ? 'text-xl sm:text-2xl' : 'text-[28px] sm:text-[38px]'
+              className={`font-black text-[#002664] leading-[1.06] tracking-tight ${
+                compact
+                  ? 'text-[19px] sm:text-[24px] print:text-[17pt]'
+                  : 'text-[22px] sm:text-[31px] print:text-[24pt]'
               }`}
               style={{ fontFamily: displayFont }}
             >
@@ -383,28 +389,30 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
             </h1>
             <p
               className={`font-bold text-[#052357] leading-snug ${
-                compact ? 'text-[11px] mt-0.5' : 'text-sm sm:text-[17px] mt-0.5'
+                compact
+                  ? 'text-[10.5px] sm:text-[12px] print:text-[8.5pt]'
+                  : 'text-xs sm:text-[14.5px] mt-0.5 print:text-[11.5pt]'
               }`}
             >
               {schoolAddress}
             </p>
-            <div className={`flex items-center justify-center gap-2.5 ${compact ? 'mt-0.5' : 'mt-1'}`}>
-              <span className="h-[1.5px] flex-1 max-w-[110px] bg-[#002664]/75 rounded-full" />
+            <div className="flex items-center justify-center gap-2 mt-0.5">
+              <span className="h-[1.5px] flex-1 max-w-[90px] bg-[#002664]/75 rounded-full" />
               <span
                 className={`text-[#0066CC] whitespace-nowrap leading-none ${
                   compact
                     ? isBn
-                      ? 'text-[11px] font-bold'
-                      : 'text-[14px]'
+                      ? 'text-[10.5px] font-bold print:text-[8pt]'
+                      : 'text-[13px] print:text-[10pt]'
                     : isBn
-                      ? 'text-sm sm:text-base font-bold'
-                      : 'text-lg sm:text-[22px]'
+                      ? 'text-xs sm:text-sm font-bold print:text-[11pt]'
+                      : 'text-[15px] sm:text-[19px] print:text-[14pt]'
                 }`}
                 style={{ fontFamily: scriptFont }}
               >
                 {mottoText}
               </span>
-              <span className="h-[1.5px] flex-1 max-w-[110px] bg-[#002664]/75 rounded-full" />
+              <span className="h-[1.5px] flex-1 max-w-[90px] bg-[#002664]/75 rounded-full" />
             </div>
           </div>
         </div>
@@ -455,17 +463,17 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
 
         {/* 3. MIDDLE 3-COLUMN BODY: PHOTO | INFO CARD | QR + INSTRUCTIONS */}
         <div
-          className={`grid items-stretch ${
+          className={`flex-1 min-h-0 grid items-center ${
             compact
-              ? 'grid-cols-[106px_minmax(0,1fr)_170px] gap-2.5'
-              : 'grid-cols-[136px_minmax(0,1fr)_225px] sm:grid-cols-[164px_minmax(0,1fr)_258px] gap-3.5'
+              ? 'grid-cols-[96px_minmax(0,1fr)_172px] sm:grid-cols-[112px_minmax(0,1fr)_200px] gap-2.5 print:grid-cols-[27mm_minmax(0,1fr)_52mm] print:gap-[2.5mm]'
+              : 'grid-cols-[106px_minmax(0,1fr)_190px] sm:grid-cols-[140px_minmax(0,1fr)_235px] gap-3 print:grid-cols-[36mm_minmax(0,1fr)_64mm] print:gap-[4mm]'
           }`}
         >
           {/* Left: Student Photo Card */}
-          <div className="flex flex-col">
+          <div className="flex flex-col items-center justify-center">
             <div
-              className={`w-full rounded-[12px] border-[2.5px] border-[#0874C8] bg-[#14A3F5] p-[2px] overflow-hidden flex items-center justify-center shadow-2xs ${
-                compact ? 'h-[126px]' : 'h-[182px] sm:h-[202px]'
+              className={`w-full rounded-[12px] border-[2.5px] border-[#0874C8] bg-[#14A3F5] p-[2px] overflow-hidden flex items-center justify-center shadow-2xs aspect-[3/3.65] ${
+                compact ? 'max-h-[146px] print:max-h-[34mm]' : 'max-h-[186px] print:max-h-[46mm]'
               }`}
             >
               {student.photoUrl ? (
@@ -595,17 +603,17 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
 
         {/* 4. SIGNATURE & EXAM CENTER / REPORTING TIME STRIP */}
         <div
-          className={`flex items-end justify-between ${
-            compact ? 'mt-0.5 mb-3 gap-2' : 'mt-1 mb-6 sm:mb-7 gap-4'
+          className={`shrink-0 flex items-end justify-between ${
+            compact ? 'gap-2.5 pt-1 print:gap-[4mm]' : 'gap-4 pt-1.5 print:gap-[6mm]'
           }`}
         >
           {/* Left: Controller of Examinations */}
-          <div className={`text-center shrink-0 ${compact ? 'w-[145px]' : 'w-[195px] sm:w-[215px]'}`}>
-            <div className={compact ? 'h-6' : 'h-9'} />
+          <div className={`text-center shrink-0 ${compact ? 'w-[145px] print:w-[38mm]' : 'w-[175px] sm:w-[205px] print:w-[54mm]'}`}>
+            <div className={compact ? 'h-6 print:h-[7mm]' : 'h-8 print:h-[10mm]'} />
             <div className="border-t-[2px] border-[#002664] pt-0.5">
               <span
-                className={`font-extrabold text-[#002664] block leading-tight ${
-                  compact ? 'text-[9.5px]' : 'text-[12.5px] sm:text-[13.5px]'
+                className={`font-extrabold text-[#002664] block leading-tight truncate ${
+                  compact ? 'text-[9.5px] print:text-[7.5pt]' : 'text-[11px] sm:text-[12.5px] print:text-[9.5pt]'
                 }`}
               >
                 {labels.controller}
@@ -616,20 +624,20 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
           {/* Center: Exam Center & Reporting Time Navy Pill */}
           <div className="flex-1 flex justify-center min-w-0">
             <div
-              className={`bg-[#002664] text-white rounded-[12px] text-center shadow-sm max-w-full ${
-                compact ? 'px-3.5 py-1' : 'px-6 sm:px-8 py-1.5 sm:py-2'
+              className={`bg-[#002664] text-white rounded-[10px] text-center shadow-sm max-w-full ${
+                compact ? 'px-3.5 py-1 print:px-3 print:py-[1.2mm]' : 'px-5 sm:px-7 py-1.5 print:px-6 print:py-[2mm]'
               }`}
             >
               <div
                 className={`font-extrabold text-white truncate ${
-                  compact ? 'text-[10px]' : 'text-[13.5px] sm:text-[15.5px]'
+                  compact ? 'text-[9.5px] sm:text-[10.5px] print:text-[7.8pt]' : 'text-[11.5px] sm:text-[13.5px] print:text-[10.5pt]'
                 }`}
               >
                 {labels.examCenter} : {examCenterDisplay}
               </div>
               <div
                 className={`font-extrabold text-[#FFE033] tabular-nums ${
-                  compact ? 'text-[10px]' : 'text-[13.5px] sm:text-[15.5px] mt-0.5'
+                  compact ? 'text-[9.5px] sm:text-[10.5px] print:text-[7.8pt]' : 'text-[11.5px] sm:text-[13.5px] print:text-[10.5pt]'
                 }`}
               >
                 {labels.reportingTime} : {reportingTimeDisplay}
@@ -638,17 +646,17 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
           </div>
 
           {/* Right: Principal */}
-          <div className={`text-center shrink-0 ${compact ? 'w-[145px]' : 'w-[195px] sm:w-[215px]'}`}>
+          <div className={`text-center shrink-0 ${compact ? 'w-[145px] print:w-[38mm]' : 'w-[175px] sm:w-[205px] print:w-[54mm]'}`}>
             <PrincipalSignatureDisplay
               school={school}
               fallbackText=""
-              heightClass={compact ? 'h-6' : 'h-9'}
-              imgClassName="max-h-full max-w-[145px] object-contain mx-auto"
+              heightClass={compact ? 'h-6 print:h-[7mm]' : 'h-8 print:h-[10mm]'}
+              imgClassName="max-h-full max-w-[140px] object-contain mx-auto"
             />
             <div className="border-t-[2px] border-[#002664] pt-0.5">
               <span
-                className={`font-extrabold text-[#002664] block leading-tight ${
-                  compact ? 'text-[9.5px]' : 'text-[12.5px] sm:text-[13.5px]'
+                className={`font-extrabold text-[#002664] block leading-tight truncate ${
+                  compact ? 'text-[9.5px] print:text-[7.5pt]' : 'text-[11px] sm:text-[12.5px] print:text-[9.5pt]'
                 }`}
               >
                 {labels.principal}
@@ -661,25 +669,25 @@ export const ModernBlueAdmitCard: React.FC<ModernBlueAdmitCardProps> = ({
       {/* 5. FOOTER WISHES TEXT OVER BOTTOM NAVY WAVE */}
       <div
         className={`absolute bottom-0 left-0 right-0 z-20 flex items-center justify-center gap-3 px-8 ${
-          compact ? 'h-[26px]' : 'h-[36px] sm:h-[40px]'
+          compact ? 'h-[24px] sm:h-[26px] print:h-[6.5mm]' : 'h-[28px] sm:h-[32px] print:h-[9mm]'
         }`}
       >
-        <span className="h-[1.5px] flex-1 max-w-[230px] bg-white/85 rounded-full" />
+        <span className="h-[1.5px] flex-1 max-w-[200px] bg-white/85 rounded-full" />
         <span
           className={`text-white whitespace-nowrap leading-none ${
             compact
               ? isBn
-                ? 'text-[11px] font-bold'
-                : 'text-[14px]'
+                ? 'text-[10.5px] font-bold print:text-[8.5pt]'
+                : 'text-[13px] print:text-[11pt]'
               : isBn
-                ? 'text-[15px] sm:text-[17px] font-bold'
-                : 'text-[19px] sm:text-[23px]'
+                ? 'text-[13px] sm:text-[15px] font-bold print:text-[12pt]'
+                : 'text-[16px] sm:text-[20px] print:text-[16pt]'
           }`}
           style={{ fontFamily: scriptFont }}
         >
           {labels.bestWishes}
         </span>
-        <span className="h-[1.5px] flex-1 max-w-[230px] bg-white/85 rounded-full" />
+        <span className="h-[1.5px] flex-1 max-w-[200px] bg-white/85 rounded-full" />
       </div>
     </div>
   );

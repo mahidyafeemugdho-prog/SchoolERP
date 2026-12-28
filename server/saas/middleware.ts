@@ -74,11 +74,18 @@ export function createSaaSMiddleware(
               error: 'Your user account has been disabled by your administrator.',
             });
           }
-          // Enforce server-authoritative schoolId & role from claims or persisted record
+          // Enforce server-authoritative schoolId & role; reject conflicting token claim vs persisted record
+          if (principal.schoolId && userRecord.schoolId && principal.schoolId !== userRecord.schoolId) {
+            return res.status(403).json({
+              success: false,
+              code: 'TENANT_CLAIM_MISMATCH',
+              error: 'Your school assignment has changed. Please sign out and sign in again.',
+            });
+          }
           if (!principal.schoolId && userRecord.schoolId) {
             principal.schoolId = userRecord.schoolId;
           }
-          if (!principal.schoolRole && userRecord.schoolRole) {
+          if (userRecord.schoolRole) {
             principal.schoolRole = userRecord.schoolRole;
           }
           if (userRecord.linkedStaffId) {

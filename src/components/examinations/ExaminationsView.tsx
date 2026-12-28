@@ -2143,9 +2143,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               </div>
             </div>
 
-            {/* Template 3 & 4 Language & Customization Bar */}
-            {(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && (
-              <div className="mt-3 bg-blue-50/70 border border-blue-200 rounded-xl p-2.5 space-y-2 text-xs">
+            {/* Card Language Bar (All Templates) & Customization Bar (Templates 3 & 4) */}
+            <div className="mt-3 bg-blue-50/70 border border-blue-200 rounded-xl p-2.5 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-[#002664]">
@@ -2181,21 +2180,24 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                       </button>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowModernAdmitEditor((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold text-xs transition-colors ${
-                      showModernAdmitEditor
-                        ? 'bg-[#002664] text-white border-[#002664]'
-                        : 'bg-white text-[#002664] border-blue-300 hover:bg-blue-100/60'
-                    }`}
-                  >
-                    <PenTool className="w-3.5 h-3.5" />
-                    <span>{language === 'bn' ? 'কেন্দ্র / সময় / স্লোগান পরিবর্তন' : 'Customize Center / Time'}</span>
-                  </button>
+                  {(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && (
+                    <button
+                      type="button"
+                      onClick={() => setShowModernAdmitEditor((v) => !v)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold text-xs transition-colors ${
+                        showModernAdmitEditor
+                          ? 'bg-[#002664] text-white border-[#002664]'
+                          : 'bg-white text-[#002664] border-blue-300 hover:bg-blue-100/60'
+                      }`}
+                    >
+                      <PenTool className="w-3.5 h-3.5" />
+                      <span>{language === 'bn' ? 'কেন্দ্র / সময় / স্লোগান পরিবর্তন' : 'Customize Center / Time'}</span>
+                    </button>
+                  )}
                 </div>
 
-                {showModernAdmitEditor && (
+                {showModernAdmitEditor &&
+                  (admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-blue-200">
                     <div>
                       <label className="block text-[10px] font-bold text-[#002664] mb-0.5">
@@ -2257,7 +2259,6 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   </div>
                 )}
               </div>
-            )}
 
             {/* Layout, Half-A4, Density & Instructions Toolbar */}
             <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
@@ -2388,49 +2389,59 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 <span className="text-slate-700 font-medium text-[11px]">
                   {admitTemplateVariant === 'modern_routine' ? (
                     language === 'bn'
-                      ? `টেমপ্লেট ৪ (মডার্ন ব্লু-গোল্ড রুটিনসহ প্রবেশপত্র) সক্রিয় — স্বয়ংক্রিয় পরীক্ষার রুটিন, নির্দেশনা ও QR-সহ বাংলা/English/উভয় ভাষায় প্রিন্ট করুন!`
-                      : `Template 4 (Modern Blue-Gold with Exam Routine) is active — print in Bangla, English, or Bilingual with live exam schedule!`
+                      ? `টেমপ্লেট ৪ (A5 ল্যান্ডস্কেপ • 210×148 mm) সক্রিয় — ১৬টি বিষয়ের রুটিন, নির্দেশনা, QR ও শিক্ষার্থী/শ্রেণি শিক্ষক/প্রধান শিক্ষকের স্বাক্ষরসহ প্রিন্ট করুন!`
+                      : `Template 4 (A5 Landscape • 210×148 mm) active — fits 16 routine subjects with Student, Class Teacher & Headmaster/Principal signatures!`
                   ) : admitTemplateVariant === 'modern_blue' ? (
                     language === 'bn'
-                      ? `টেমপ্লেট ৩ (মডার্ন ব্লু ডিজাইন) সক্রিয় — বাংলা, English বা উভয় ভাষায় A4 ল্যান্ডস্কেপ অথবা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
-                      : `Template 3 (Modern Blue Design) is active — print in Bangla, English, or Bilingual (A4 Landscape or 2 Cards/Page)!`
+                      ? `টেমপ্লেট ৩ (মডার্ন ব্লু • 210×148 mm) সক্রিয় — বাংলা, English বা উভয় ভাষায় A5 (210×148 mm), A4 ল্যান্ডস্কেপ অথবা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
+                      : `Template 3 (Modern Blue • 210×148 mm) active — print in Bangla, English, or Bilingual (A5 210×148 mm, A4 Landscape, or 2/Page)!`
                   ) : admitTemplateVariant === 'no_routine' ? (
                     language === 'bn'
-                      ? `রুটিন ছাড়া প্রবেশপত্র টেমপ্লেট সক্রিয় রয়েছে — পিতা-মাতার নাম, রোল, ছবি, কেন্দ্র ও নির্দেশনাসহ A4 বা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
-                      : `Clean Admit Card (without exam routine) is active — supports A4, Half A4, 2 Cards/Page, bulk print, and custom rules!`
-                  ) : admitCardRoutines.length <= 7 ? (
-                    language === 'bn'
-                      ? `এই শ্রেণিতে মোট ${admitCardRoutines.length}টি বিষয় রয়েছে। পেপার সাশ্রয় করতে 'হাফ A4' অথবা '১ পাতায় ২টি (পেপার সেভার)' বেছে নিতে পারেন!`
-                      : `This class has ${admitCardRoutines.length} subjects. Consider using 'Half A4' or '2 Cards / A4' to save paper!`
+                      ? `টেমপ্লেট ২ (রুটিন ছাড়া • 210×148 mm) সক্রিয় — পিতা-মাতার নাম, রোল, ছবি, কেন্দ্র ও নির্দেশনাসহ A5 বা ১ পাতায় ২টি করে প্রিন্ট করা যাবে!`
+                      : `Template 2 (Clean No-Routine • 210×148 mm) active — supports A5 210×148 mm, A4 Landscape, 2 Cards/Page, and bulk print!`
                   ) : (
                     language === 'bn'
-                      ? `এই শ্রেণিতে মোট ${admitCardRoutines.length}টি বিষয় রয়েছে। এটি কোনো অবস্থাতেই A4 সাইজের বাইরে যাবে না—নিখুঁত ১ পেজে ফিট রাখার জন্য অপ্টিমাইজ করা হয়েছে!`
-                      : `This class has ${admitCardRoutines.length} subjects. It is strictly optimized to never exceed 1 single A4 sheet!`
+                      ? `টেমপ্লেট ১ (পূর্ণাঙ্গ রুটিনসহ • 210×148 mm) সক্রিয় — এই শ্রেণির মোট ${admitCardRoutines.length}টি বিষয় স্পষ্টভাবে A5 (210×148 mm) অথবা ১ পাতায় ২টি করে ফিট থাকবে!`
+                      : `Template 1 (Full Routine • 210×148 mm) active — all ${admitCardRoutines.length} subjects fit clearly on A5 (210×148 mm) or 2 Cards/Page!`
                   )}
                 </span>
               </div>
               <span className="text-[11px] text-slate-500 font-mono hidden sm:inline">
-                A4 Max: 280mm
+                {admitFormat === 'two_per_page'
+                  ? 'A4 Portrait · 2×(210×148mm)'
+                  : admitFormat === 'half_a4'
+                    ? 'A5 · 210×148 mm'
+                    : 'A4 Landscape (210×148 ratio)'}
               </span>
             </div>
           </div>
 
           {/* Canvas */}
           <div className="flex justify-center bg-slate-100 p-4 md:p-8 rounded-2xl border border-slate-200 print:bg-white print:p-0 print:border-none">
-            {(admitTemplateVariant === 'modern_blue' || admitTemplateVariant === 'modern_routine') && (
-              <style>{`
-                @media print {
-                  @page {
-                    size: ${admitFormat === 'a4_full' ? 'A4 landscape' : 'A4 portrait'};
-                    margin: ${admitFormat === 'a4_full' ? '6mm' : '6mm'};
-                  }
-                  body {
-                    -webkit-print-color-adjust: exact !important;
-                    print-color-adjust: exact !important;
-                  }
+            <style>{`
+              @media print {
+                @page {
+                  size: ${
+                    admitFormat === 'half_a4'
+                      ? '210mm 148mm'
+                      : admitFormat === 'two_per_page'
+                        ? 'A4 portrait'
+                        : 'A4 landscape'
+                  };
+                  margin: ${
+                    admitFormat === 'half_a4'
+                      ? '3.5mm'
+                      : admitFormat === 'two_per_page'
+                        ? '4mm'
+                        : '5mm'
+                  };
                 }
-              `}</style>
-            )}
+                body {
+                  -webkit-print-color-adjust: exact !important;
+                  print-color-adjust: exact !important;
+                }
+              }
+            `}</style>
             {admitCardStudent ? (
               <div className="w-full">
                 {!showPrintAllAdmitCards ? (
@@ -2461,6 +2472,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         modernAdmitLang={modernAdmitLang}
                         modernAdmitOptions={modernAdmitOptions}
                         academicClasses={academicClasses}
+                        staffList={staffList}
                       />
                     );
                   })()
@@ -2498,6 +2510,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               modernAdmitLang={modernAdmitLang}
                               modernAdmitOptions={modernAdmitOptions}
                               academicClasses={academicClasses}
+                              staffList={staffList}
                             />
                           </div>
                         );
@@ -2521,6 +2534,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                               modernAdmitLang={modernAdmitLang}
                               modernAdmitOptions={modernAdmitOptions}
                               academicClasses={academicClasses}
+                              staffList={staffList}
                             />
                           </div>
                         );

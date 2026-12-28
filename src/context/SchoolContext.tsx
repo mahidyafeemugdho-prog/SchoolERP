@@ -35,7 +35,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         candidate &&
         lockedSchoolId &&
         candidate.id &&
-        candidate.id !== 'school_main' &&
         candidate.id !== lockedSchoolId
       ) {
         return;
@@ -55,7 +54,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         const lockedSchoolId = CloudSyncService.getActiveSaaSSchoolId();
         const storedOwner = localStorage.getItem('school_erp_active_saas_school_id');
-        if (lockedSchoolId && storedOwner && storedOwner !== lockedSchoolId) {
+        if (lockedSchoolId && storedOwner !== lockedSchoolId) {
           return;
         }
         try {

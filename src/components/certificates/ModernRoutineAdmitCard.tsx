@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClassInfo, Exam, ExamScheduleItem, SchoolProfile, Student } from '../../types';
+import { ClassInfo, Exam, ExamScheduleItem, SchoolProfile, Staff, Student } from '../../types';
 import { DEFAULT_SCHOOL_LOGO } from '../../data/schoolLogo';
 import { formatGroupName } from '../../utils/i18n';
 import { resolveEffectiveStudentGroup } from '../../utils/academicClasses';
@@ -10,6 +10,7 @@ import {
   toPureEnglishDigits,
 } from '../../utils/bnEnTransliteration';
 import { PrincipalSignatureDisplay } from '../common/PrincipalSignatureDisplay';
+import { ClassTeacherSignatureDisplay } from '../common/ClassTeacherSignatureDisplay';
 import { DocumentQrCode } from '../common/DocumentQrCode';
 import { buildAdmitCardQrPayload } from '../../utils/qrSvgHelper';
 import {
@@ -29,6 +30,7 @@ interface ModernRoutineAdmitCardProps {
   admitLang?: ModernAdmitLanguage;
   customOptions?: ModernAdmitCustomOptions;
   academicClasses?: ClassInfo[];
+  staffList?: Staff[];
 }
 
 const CLASS_TO_BN: Record<string, string> = {
@@ -127,13 +129,15 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
   admitLang = 'bilingual',
   customOptions,
   academicClasses,
+  staffList,
 }) => {
   const isBn = admitLang === 'bn';
   const isEn = admitLang === 'en';
   const effectiveGroup = resolveEffectiveStudentGroup(student, academicClasses);
   const sessionRaw = student.session || school.currentSession || '2026';
   const subjectCount = routines.length;
-  const isDenseRoutine = compact || subjectCount >= 10;
+  const isVeryDense = subjectCount >= 17;
+  const isDense = subjectCount >= 12;
 
   const schoolName = isBn
     ? resolvePureBangla(school.nameBn, school.nameEn)
@@ -220,8 +224,9 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
           'অপরিহার্য শিক্ষা সামগ্রী সঙ্গে আনুন।',
           'মোবাইল ফোন ব্যবহার করা যাবে না।',
         ],
-        controller: customOptions?.controllerTitle?.trim() || 'পরীক্ষা নিয়ন্ত্রক',
-        principal: 'অধ্যক্ষ / প্রধান শিক্ষক',
+        studentSig: 'শিক্ষার্থীর স্বাক্ষর',
+        classTeacherSig: 'শ্রেণি শিক্ষকের স্বাক্ষর',
+        principalSig: 'প্রধান শিক্ষক / অধ্যক্ষের স্বাক্ষর',
         examCenter: 'পরীক্ষার কেন্দ্র',
         reportingTime: 'উপস্থিতির সময়',
         bestWishes: 'তোমার পরীক্ষার জন্য রইল শুভকামনা!',
@@ -251,8 +256,9 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
             'Bring only necessary stationery.',
             'Mobile phones are strictly prohibited.',
           ],
-          controller: customOptions?.controllerTitle?.trim() || 'Controller of Examinations',
-          principal: 'Principal',
+          studentSig: "Student's Signature",
+          classTeacherSig: "Class Teacher's Signature",
+          principalSig: "Principal / Headmaster's Signature",
           examCenter: 'Exam Center',
           reportingTime: 'Reporting Time',
           bestWishes: 'Best Wishes for Your Exam!',
@@ -260,13 +266,13 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
         }
       : {
           bannerTitle: 'Student Admit Card • প্রবেশপত্র',
-          name: 'শিক্ষার্থীর নাম / Name',
+          name: 'নাম / Name',
           classLabel: 'শ্রেণি / Class',
-          roll: 'রোল নং / Roll',
-          studentId: 'আইডি / Student ID',
-          section: 'বিভাগ / Section',
-          father: 'পিতার নাম / Father',
-          mother: 'মাতার নাম / Mother',
+          roll: 'রোল / Roll',
+          studentId: 'আইডি / ID',
+          section: 'বিভাগ / Group',
+          father: 'পিতা / Father',
+          mother: 'মাতা / Mother',
           verifyOnline: 'Verify Online',
           routineHeader: 'পরীক্ষার রুটিন (Exam Routine)',
           colSl: 'ক্রমিক',
@@ -281,8 +287,9 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
             'অপরিহার্য শিক্ষা সামগ্রী সঙ্গে আনুন।',
             'মোবাইল ফোন ব্যবহার করা যাবে না।',
           ],
-          controller: customOptions?.controllerTitle?.trim() || 'Controller of Examinations',
-          principal: 'Principal',
+          studentSig: 'শিক্ষার্থীর স্বাক্ষর / Student',
+          classTeacherSig: 'শ্রেণি শিক্ষক / Class Teacher',
+          principalSig: 'প্রধান শিক্ষক / Principal',
           examCenter: 'Exam Center',
           reportingTime: 'Reporting Time',
           bestWishes: 'Best Wishes for Your Exam!',
@@ -321,10 +328,25 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
     ? "'Noto Serif Bengali', 'Hind Siliguri', serif"
     : "'Satisfy', 'Playfair Display', cursive";
 
+  // Sized to fit all 16 subjects cleanly on 210x148 mm (A5 Landscape)
+  const routineRowTextClass = isVeryDense
+    ? 'text-[7.2px] sm:text-[7.8px] leading-[1.1] print:text-[6.5px] print:leading-[1.08]'
+    : isDense
+      ? 'text-[7.8px] sm:text-[8.6px] leading-[1.14] print:text-[7.1px] print:leading-[1.12]'
+      : 'text-[9px] sm:text-[10px] leading-[1.2] print:text-[8.2px] print:leading-[1.16]';
+
+  const routineCellPadClass = isVeryDense
+    ? 'py-[1px] px-1.5 print:py-[0.5px] print:px-1'
+    : isDense
+      ? 'py-[1.5px] px-1.5 print:py-[0.8px] print:px-[1.5px]'
+      : 'py-[2.5px] px-2 print:py-[1.8px] print:px-1.5';
+
   return (
     <div
-      className={`modern-routine-admit relative w-full mx-auto bg-white overflow-hidden rounded-[14px] border-2 border-[#084D9C] shadow-md print:shadow-none flex flex-col justify-between ${
-        compact ? 'max-h-[133mm]' : 'max-w-[980px] print:max-w-none'
+      className={`modern-routine-admit relative w-full mx-auto bg-white overflow-hidden rounded-[12px] border-2 border-[#084D9C] shadow-md print:shadow-none flex flex-col justify-between max-w-[840px] sm:aspect-[210/148] print:max-w-none print:aspect-auto print:rounded-[6px] ${
+        compact
+          ? 'print:h-[139mm] print:max-h-[139mm]'
+          : 'print:h-[196mm] print:max-h-[196mm]'
       }`}
       style={{
         fontFamily: bodyFont,
@@ -337,253 +359,234 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
     >
       {/* TOP BLUE + GOLD FLOWING WAVES */}
       <svg
-        viewBox="0 0 1000 165"
+        viewBox="0 0 1000 135"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute top-0 left-0 w-full h-[23%] z-0"
+        className="pointer-events-none absolute top-0 left-0 w-full h-[18%] z-0"
         aria-hidden="true"
       >
-        {/* Top-left gold + sky + navy ribbons */}
-        <path d="M0,96 C95,108 175,118 245,126 L0,145 Z" fill="#F7C61D" />
-        <path d="M0,112 C90,118 170,126 240,136 L0,160 Z" fill="#0088E8" />
-        <path d="M0,130 C95,128 180,134 250,146 L0,165 Z" fill="#00225E" opacity="0.2" />
-        {/* Top-right sweeping gold + sky + royal navy ribbons */}
-        <path d="M930,0 C885,55 820,92 710,116 L1000,116 L1000,0 Z" fill="#F7C61D" />
-        <path d="M968,0 C915,64 845,102 725,125 L1000,125 L1000,0 Z" fill="#0088E8" />
-        <path d="M1000,32 C940,86 862,118 730,136 L1000,140 Z" fill="#00225E" />
-        <path d="M1000,66 C942,102 865,124 732,140 L1000,148 Z" fill="#8CCFF8" />
-        <path d="M0,148 Q500,115 1000,144 L1000,165 L0,165 Z" fill="#F1F8FE" opacity="0.7" />
+        <path d="M0,76 C95,88 175,96 245,104 L0,118 Z" fill="#F7C61D" />
+        <path d="M0,90 C90,96 170,104 240,112 L0,128 Z" fill="#0088E8" />
+        <path d="M0,106 C95,106 180,110 250,120 L0,135 Z" fill="#00225E" opacity="0.18" />
+        <path d="M930,0 C885,46 820,76 710,96 L1000,96 L1000,0 Z" fill="#F7C61D" />
+        <path d="M968,0 C915,54 845,84 725,104 L1000,104 L1000,0 Z" fill="#0088E8" />
+        <path d="M1000,26 C940,70 862,98 730,114 L1000,118 Z" fill="#00225E" />
+        <path d="M1000,54 C942,84 865,102 732,118 L1000,124 Z" fill="#8CCFF8" />
+        <path d="M0,120 Q500,96 1000,118 L1000,135 L0,135 Z" fill="#F1F8FE" opacity="0.7" />
       </svg>
 
       {/* BOTTOM GOLDEN + SKY + NAVY FLOWING WAVES */}
       <svg
-        viewBox="0 0 1000 92"
+        viewBox="0 0 1000 66"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute bottom-0 left-0 w-full h-[12%] z-0"
+        className="pointer-events-none absolute bottom-0 left-0 w-full h-[7.2%] z-0"
         aria-hidden="true"
       >
-        <path d="M0,26 Q190,62 490,46 T1000,26 L1000,92 L0,92 Z" fill="#F7C61D" />
-        <path d="M0,38 Q220,72 500,52 T1000,38 L1000,92 L0,92 Z" fill="#0088E8" />
-        <path d="M0,54 Q260,82 520,62 T1000,54 L1000,92 L0,92 Z" fill="#00225E" />
+        <path d="M0,16 Q190,42 490,28 T1000,16 L1000,66 L0,66 Z" fill="#F7C61D" />
+        <path d="M0,25 Q220,48 500,34 T1000,25 L1000,66 L0,66 Z" fill="#0088E8" />
+        <path d="M0,36 Q260,56 520,42 T1000,36 L1000,66 L0,66 Z" fill="#00225E" />
       </svg>
 
       {/* Copy label badge when printing Student Copy / Office Copy */}
       {copyLabel && (
-        <div className="absolute right-3 top-2 z-30 px-2.5 py-0.5 rounded-full bg-white/95 border border-[#00225E] text-[#00225E] text-[9px] font-extrabold uppercase tracking-wider shadow-2xs">
+        <div className="absolute right-2.5 top-1.5 z-30 px-2 py-0.5 rounded-full bg-white/95 border border-[#00225E] text-[#00225E] text-[8px] font-extrabold uppercase tracking-wider shadow-2xs">
           {copyLabel}
         </div>
       )}
 
-      {/* MAIN INNER CONTENT */}
+      {/* MAIN INNER CONTENT — A5 LANDSCAPE (210 × 148 mm) */}
       <div
-        className={`relative z-10 flex flex-col ${
-          compact ? 'px-4 pt-2 pb-1 gap-1' : 'px-6 sm:px-8 pt-3 pb-2 gap-2'
+        className={`relative z-10 flex-1 flex flex-col justify-between min-h-0 ${
+          compact
+            ? 'px-3.5 pt-2 pb-[30px] sm:pb-[6.6%] gap-1 print:px-3.5 print:pt-1.5 print:pb-[8.2mm] print:gap-[1mm]'
+            : 'px-4 sm:px-5 pt-2 pb-[32px] sm:pb-[6.8%] gap-1.5 print:px-4.5 print:pt-2 print:pb-[9.5mm] print:gap-[1.5mm]'
         }`}
       >
-        {/* 1. HEADER: LOGO + DIVIDER + SCHOOL NAME / MOTTO / ADDRESS */}
-        <div className={`flex items-center justify-center ${compact ? 'gap-2.5' : 'gap-4'}`}>
-          <div
-            className={`shrink-0 flex items-center justify-center rounded-full bg-white/95 p-0.5 ${
-              compact ? 'w-[50px] h-[50px]' : 'w-[76px] h-[76px] sm:w-[86px] sm:h-[86px]'
-            }`}
-          >
-            <img
-              src={school.logoUrl || DEFAULT_SCHOOL_LOGO}
-              alt="School Logo"
-              className="w-full h-full object-contain rounded-full"
-            />
-          </div>
-
-          <div
-            className={`shrink-0 w-[2.5px] bg-[#00225E] rounded-full ${
-              compact ? 'h-10' : 'h-[62px] sm:h-[70px]'
-            }`}
-          />
-
-          <div className="min-w-0 text-center max-w-[74%]">
-            <h1
-              className={`font-black text-[#00225E] leading-[1.06] tracking-tight ${
-                compact ? 'text-lg sm:text-xl' : 'text-[26px] sm:text-[34px]'
-              }`}
-              style={{ fontFamily: displayFont }}
-            >
-              {schoolName}
-            </h1>
-            <div className={`flex items-center justify-center gap-2 ${compact ? 'mt-0.5' : 'mt-0.5'}`}>
-              <span className="h-[1.5px] flex-1 max-w-[95px] bg-[#00225E]/70 rounded-full" />
-              <span
-                className={`text-[#004EA8] whitespace-nowrap leading-none font-bold ${
-                  compact ? 'text-[9.5px]' : isBn ? 'text-xs sm:text-sm' : 'text-sm sm:text-[17px] italic'
-                }`}
-                style={{ fontFamily: displayFont }}
-              >
-                {mottoText}
-              </span>
-              <span className="h-[1.5px] flex-1 max-w-[95px] bg-[#00225E]/70 rounded-full" />
-            </div>
-            <p
-              className={`font-extrabold text-[#062152] leading-snug ${
-                compact ? 'text-[9.5px]' : 'text-xs sm:text-[14.5px] mt-0.5'
-              }`}
-            >
-              {schoolAddress}
-            </p>
-          </div>
-        </div>
-
-        {/* 2. CENTER NAVY PILL BANNER WITH GRADUATION CAP & GOLD SUBTITLE */}
-        <div className="flex justify-center -mt-0.5">
-          <div
-            className={`inline-flex items-center justify-center bg-[#00225E] text-white rounded-full shadow-sm border-2 border-white ${
-              compact ? 'px-5 py-0.5 gap-2 min-w-[58%]' : 'px-8 py-1.5 gap-3.5 min-w-[62%]'
-            }`}
-          >
-            {/* Graduation Cap SVG */}
-            <svg
-              viewBox="0 0 48 36"
-              fill="none"
-              className={compact ? 'w-7 h-5 shrink-0' : 'w-11 h-8 shrink-0'}
-              aria-hidden="true"
-            >
-              <path d="M24 3L2 13L24 23L46 13L24 3Z" fill="#FFFFFF" />
-              <path
-                d="M11 18.5V27.5C11 30 16.8 33 24 33C31.2 33 37 30 37 27.5V18.5L24 24.5L11 18.5Z"
-                fill="#FFFFFF"
-              />
-              <path d="M41 15V26" stroke="#FFE033" strokeWidth="2.8" strokeLinecap="round" />
-              <circle cx="41" cy="27.5" r="2.2" fill="#FFE033" />
-            </svg>
-
-            <div className="text-center leading-tight">
-              <div
-                className={`font-bold text-white tracking-tight ${
-                  compact ? 'text-base sm:text-lg' : 'text-xl sm:text-[27px]'
-                }`}
-                style={{ fontFamily: displayFont }}
-              >
-                {labels.bannerTitle}
-              </div>
-              <div className="flex items-center justify-center gap-2 mt-0.5">
-                <span className="h-[2px] w-7 sm:w-10 bg-[#FFE033] rounded-full" />
-                <span
-                  className={`font-extrabold text-[#FFE033] tracking-wide whitespace-nowrap ${
-                    compact ? 'text-[9px]' : 'text-[11.5px] sm:text-[14px]'
-                  }`}
-                >
-                  {examNameDisplay} – {sessionDisplay}
-                </span>
-                <span className="h-[2px] w-7 sm:w-10 bg-[#FFE033] rounded-full" />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. TOP ROW: STUDENT PHOTO | STRIPED INFO BOX | QR + VERIFY ONLINE */}
-        <div
-          className={`grid items-stretch ${
-            compact
-              ? 'grid-cols-[88px_minmax(0,1fr)_96px] gap-2'
-              : 'grid-cols-[120px_minmax(0,1fr)_136px] sm:grid-cols-[142px_minmax(0,1fr)_154px] gap-3'
-          }`}
-        >
-          {/* Student Photo */}
-          <div
-            className={`w-full rounded-[12px] border-[2px] border-[#0874C8] bg-[#14A3F5] p-[2px] overflow-hidden flex items-center justify-center shadow-2xs ${
-              compact ? 'h-[108px]' : 'h-[154px] sm:h-[168px]'
-            }`}
-          >
-            {student.photoUrl ? (
-              <img
-                src={student.photoUrl}
-                alt={student.nameEn || student.nameBn}
-                className="w-full h-full object-cover rounded-[9px]"
-              />
-            ) : (
-              <div className="w-full h-full rounded-[9px] bg-gradient-to-b from-[#1AA9FA] to-[#0D8CE0] flex flex-col items-center justify-center text-white">
-                <svg viewBox="0 0 64 64" className={compact ? 'w-11 h-11' : 'w-16 h-16'} fill="none">
-                  <circle cx="32" cy="23" r="12" fill="rgba(255,255,255,0.92)" />
-                  <path d="M11 56c2.5-11 11-17 21-17s18.5 6 21 17" fill="rgba(255,255,255,0.92)" />
-                </svg>
-                <span className="text-[9px] font-bold uppercase tracking-wider text-white/90">
-                  {labels.photoLabel}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Center Striped Student Info Box */}
-          <div className="rounded-[12px] border-[2px] border-[#0874C8] bg-white overflow-hidden flex flex-col justify-center shadow-2xs">
-            {infoRows.map((row, idx) => (
-              <div
-                key={idx}
-                className={`grid items-baseline ${
-                  idx % 2 === 0 ? 'bg-[#EBF6FD]' : 'bg-white'
-                } ${
-                  compact
-                    ? 'grid-cols-[84px_8px_minmax(0,1fr)] px-2 py-[1.5px] text-[9.5px] leading-[1.22]'
-                    : admitLang === 'bilingual'
-                      ? 'grid-cols-[148px_12px_minmax(0,1fr)] px-3.5 py-[2.5px] text-[12px] sm:text-[13.5px] leading-[1.25]'
-                      : 'grid-cols-[126px_12px_minmax(0,1fr)] sm:grid-cols-[142px_12px_minmax(0,1fr)] px-4 py-[2.5px] text-[12.5px] sm:text-[14px] leading-[1.25]'
-                }`}
-              >
-                <span className="font-extrabold text-[#00225E] truncate">{row.label}</span>
-                <span className="font-extrabold text-[#00225E] text-center">:</span>
-                <span
-                  className={`font-bold text-[#07152D] truncate ${
-                    row.isTabular ? 'tabular-nums' : ''
-                  }`}
-                >
-                  {row.value || '—'}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          {/* Right QR + Verify Online Pill */}
-          <div className="flex flex-col items-center justify-between gap-1">
-            <div className="w-full flex-1 rounded-[12px] border-[2px] border-[#0874C8] bg-white p-1.5 flex items-center justify-center shadow-2xs">
-              <DocumentQrCode payload={admitQrPayload} size={compact ? 68 : 112} />
-            </div>
+        {/* TOP GROUP: Header + Pill Banner + Student Identity Row */}
+        <div className="shrink-0 flex flex-col gap-1 print:gap-[1mm]">
+          {/* 1. HEADER: LOGO + DIVIDER + SCHOOL NAME / MOTTO / ADDRESS */}
+          <div className="flex items-center justify-center gap-3">
             <div
-              className={`w-full inline-flex items-center justify-center gap-1 rounded-full bg-[#00225E] text-white font-extrabold shadow-2xs ${
-                compact ? 'py-0.5 text-[8px]' : 'py-1 text-[10.5px] sm:text-[11.5px]'
+              className={`shrink-0 flex items-center justify-center rounded-full bg-white/95 p-0.5 border border-[#084D9C]/20 shadow-2xs ${
+                compact
+                  ? 'w-[44px] h-[44px] sm:w-[48px] sm:h-[48px] print:w-[11mm] print:h-[11mm]'
+                  : 'w-[48px] h-[48px] sm:w-[56px] sm:h-[56px] print:w-[14mm] print:h-[14mm]'
               }`}
             >
-              <svg viewBox="0 0 16 16" className={compact ? 'w-2.5 h-2.5 shrink-0' : 'w-3.5 h-3.5 shrink-0'}>
-                <circle cx="8" cy="8" r="7.5" fill="#FFFFFF" />
+              <img
+                src={school.logoUrl || DEFAULT_SCHOOL_LOGO}
+                alt="School Logo"
+                className="w-full h-full object-contain rounded-full"
+              />
+            </div>
+
+            <div
+              className={`shrink-0 w-[2px] bg-[#00225E] rounded-full ${
+                compact ? 'h-8 sm:h-9 print:h-[8.5mm]' : 'h-10 sm:h-11 print:h-[11mm]'
+              }`}
+            />
+
+            <div className="min-w-0 text-center max-w-[78%]">
+              <h1
+                className={`font-black text-[#00225E] leading-[1.05] tracking-tight ${
+                  compact
+                    ? 'text-[16px] sm:text-[20px] print:text-[14pt]'
+                    : 'text-[18px] sm:text-[24px] print:text-[18pt]'
+                }`}
+                style={{ fontFamily: displayFont }}
+              >
+                {schoolName}
+              </h1>
+              <div className="flex items-center justify-center gap-1.5 mt-0.5">
+                <span className="h-[1px] flex-1 max-w-[70px] bg-[#00225E]/65 rounded-full" />
+                <span
+                  className={`text-[#004EA8] whitespace-nowrap leading-none font-bold ${
+                    isBn
+                      ? 'text-[9.5px] sm:text-[10.5px] print:text-[7.5pt]'
+                      : 'text-[10.5px] sm:text-[12px] italic print:text-[8.5pt]'
+                  }`}
+                  style={{ fontFamily: displayFont }}
+                >
+                  {mottoText}
+                </span>
+                <span className="h-[1px] flex-1 max-w-[70px] bg-[#00225E]/65 rounded-full" />
+              </div>
+              <p
+                className={`font-extrabold text-[#062152] leading-tight mt-0.5 ${
+                  compact
+                    ? 'text-[9px] sm:text-[10px] print:text-[7.2pt]'
+                    : 'text-[9.5px] sm:text-[11px] print:text-[8.5pt]'
+                }`}
+              >
+                {schoolAddress}
+              </p>
+            </div>
+          </div>
+
+          {/* 2. CENTER NAVY PILL BANNER */}
+          <div className="flex justify-center">
+            <div className="inline-flex items-center justify-center bg-[#00225E] text-white rounded-full shadow-sm border-[1.5px] border-white px-5 sm:px-7 py-0.5 sm:py-1 gap-2 min-w-[54%] print:px-6 print:py-[1mm]">
+              <svg viewBox="0 0 48 36" fill="none" className="w-6 h-4.5 sm:w-7 sm:h-5 shrink-0 print:w-[6mm] print:h-[4.5mm]" aria-hidden="true">
+                <path d="M24 3L2 13L24 23L46 13L24 3Z" fill="#FFFFFF" />
                 <path
-                  d="M4.5 8.2l2.3 2.3 4.7-4.8"
-                  stroke="#00225E"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
+                  d="M11 18.5V27.5C11 30 16.8 33 24 33C31.2 33 37 30 37 27.5V18.5L24 24.5L11 18.5Z"
+                  fill="#FFFFFF"
                 />
+                <path d="M41 15V26" stroke="#FFE033" strokeWidth="2.8" strokeLinecap="round" />
+                <circle cx="41" cy="27.5" r="2.2" fill="#FFE033" />
               </svg>
-              <span className="truncate">{labels.verifyOnline}</span>
+
+              <div className="text-center leading-tight min-w-0">
+                <div
+                  className={`font-bold text-white tracking-tight truncate ${
+                    compact
+                      ? 'text-[13.5px] sm:text-[15.5px] print:text-[11.5pt]'
+                      : 'text-[14.5px] sm:text-[18px] print:text-[14pt]'
+                  }`}
+                  style={{ fontFamily: displayFont }}
+                >
+                  {labels.bannerTitle}
+                </div>
+                <div className="flex items-center justify-center gap-1.5">
+                  <span className="h-[1.5px] w-5 sm:w-7 bg-[#FFE033] rounded-full shrink-0" />
+                  <span
+                    className={`font-extrabold text-[#FFE033] tracking-wide truncate ${
+                      compact
+                        ? 'text-[8.5px] sm:text-[9.5px] print:text-[7pt]'
+                        : 'text-[9px] sm:text-[10.5px] print:text-[8.5pt]'
+                    }`}
+                  >
+                    {examNameDisplay} – {sessionDisplay}
+                  </span>
+                  <span className="h-[1.5px] w-5 sm:w-7 bg-[#FFE033] rounded-full shrink-0" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. TOP ROW: STUDENT PHOTO | STRIPED INFO BOX | QR + VERIFY ONLINE */}
+          <div className="grid items-stretch grid-cols-[74px_minmax(0,1fr)_82px] sm:grid-cols-[84px_minmax(0,1fr)_88px] gap-2 print:grid-cols-[19mm_minmax(0,1fr)_20mm] print:gap-[2mm]">
+            {/* Student Photo */}
+            <div className="w-full rounded-[9px] border-[1.8px] border-[#0874C8] bg-[#14A3F5] p-[1.5px] overflow-hidden flex items-center justify-center shadow-2xs self-center aspect-[3/3.45] max-h-[104px] print:max-h-[22.5mm]">
+              {student.photoUrl ? (
+                <img
+                  src={student.photoUrl}
+                  alt={student.nameEn || student.nameBn}
+                  className="w-full h-full object-cover rounded-[7px]"
+                />
+              ) : (
+                <div className="w-full h-full rounded-[7px] bg-gradient-to-b from-[#1AA9FA] to-[#0D8CE0] flex flex-col items-center justify-center text-white">
+                  <svg viewBox="0 0 64 64" className="w-9 h-9 sm:w-10 sm:h-10" fill="none">
+                    <circle cx="32" cy="23" r="12" fill="rgba(255,255,255,0.92)" />
+                    <path d="M11 56c2.5-11 11-17 21-17s18.5 6 21 17" fill="rgba(255,255,255,0.92)" />
+                  </svg>
+                  <span className="text-[7px] font-bold uppercase tracking-wider text-white/90">
+                    {labels.photoLabel}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Center Striped Student Info Box (2 compact columns on sm+ / print for crisp 210x148mm height!) */}
+            <div className="rounded-[9px] border-[1.8px] border-[#0874C8] bg-white overflow-hidden flex flex-col justify-center shadow-2xs">
+              {infoRows.map((row, idx) => (
+                <div
+                  key={idx}
+                  className={`grid items-baseline ${
+                    idx % 2 === 0 ? 'bg-[#EBF6FD]' : 'bg-white'
+                  } ${
+                    admitLang === 'bilingual'
+                      ? 'grid-cols-[96px_8px_minmax(0,1fr)] px-2.5 py-[1px] text-[8.5px] sm:text-[9.5px] leading-[1.18] print:text-[7pt] print:leading-[1.15]'
+                      : 'grid-cols-[84px_8px_minmax(0,1fr)] sm:grid-cols-[105px_10px_minmax(0,1fr)] px-2.5 py-[1px] text-[8.8px] sm:text-[10px] leading-[1.18] print:text-[7.2pt] print:leading-[1.15]'
+                  }`}
+                >
+                  <span className="font-extrabold text-[#00225E] truncate">{row.label}</span>
+                  <span className="font-extrabold text-[#00225E] text-center">:</span>
+                  <span
+                    className={`font-bold text-[#07152D] truncate ${
+                      row.isTabular ? 'tabular-nums' : ''
+                    }`}
+                  >
+                    {row.value || '—'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Right QR + Verify Online Pill */}
+            <div className="flex flex-col items-center justify-center gap-0.5">
+              <div className="w-full aspect-square max-h-[78px] print:max-h-[17.5mm] rounded-[9px] border-[1.8px] border-[#0874C8] bg-white p-1 flex items-center justify-center shadow-2xs">
+                <DocumentQrCode payload={admitQrPayload} size={compact ? 56 : 64} />
+              </div>
+              <div className="w-full inline-flex items-center justify-center gap-1 rounded-full bg-[#00225E] text-white font-extrabold shadow-2xs py-[1.5px] text-[7px] sm:text-[7.8px] print:text-[6pt]">
+                <svg viewBox="0 0 16 16" className="w-2.5 h-2.5 shrink-0">
+                  <circle cx="8" cy="8" r="7.5" fill="#FFFFFF" />
+                  <path
+                    d="M4.5 8.2l2.3 2.3 4.7-4.8"
+                    stroke="#00225E"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    fill="none"
+                  />
+                </svg>
+                <span className="truncate">{labels.verifyOnline}</span>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* 4. MIDDLE ROW: EXAM ROUTINE TABLE (LEFT) + IMPORTANT INSTRUCTIONS (RIGHT) */}
+        {/* 4. MIDDLE ROW: 16-SUBJECT EXAM ROUTINE (LEFT) + INSTRUCTIONS & CENTER (RIGHT) */}
         <div
-          className={`grid items-stretch ${
+          className={`flex-1 min-h-0 grid items-stretch ${
             showInstructions
-              ? compact
-                ? 'grid-cols-[minmax(0,1fr)_165px] gap-2'
-                : 'grid-cols-[minmax(0,1fr)_225px] sm:grid-cols-[minmax(0,1fr)_262px] gap-3'
+              ? 'grid-cols-1 sm:grid-cols-[minmax(0,1fr)_188px] print:grid-cols-[minmax(0,1fr)_49mm] gap-2 print:gap-[2mm]'
               : 'grid-cols-1'
           }`}
         >
-          {/* Left: Exam Routine Table */}
-          <div className="rounded-[12px] border-[2px] border-[#0874C8] bg-white overflow-hidden shadow-2xs flex flex-col">
-            {/* Dark Navy Header Bar */}
-            <div
-              className={`bg-[#00225E] text-white flex items-center justify-center gap-2 font-extrabold ${
-                compact ? 'py-0.5 text-[11px]' : 'py-1.5 text-[15px] sm:text-[17px]'
-              }`}
-            >
-              {/* Open Book SVG Icon */}
-              <svg viewBox="0 0 28 22" fill="none" className={compact ? 'w-4 h-3.5' : 'w-6 h-4.5'} aria-hidden="true">
+          {/* Left: Full 16-Subject Exam Routine Table */}
+          <div className="rounded-[9px] border-[1.8px] border-[#084D9C] bg-white overflow-hidden shadow-2xs flex flex-col">
+            <div className="bg-[#00225E] text-white flex items-center justify-center gap-1.5 font-extrabold py-[2.5px] text-[10.5px] sm:text-[11.5px] print:py-[0.8mm] print:text-[8.5pt] shrink-0">
+              <svg viewBox="0 0 28 22" fill="none" className="w-4 h-3 shrink-0" aria-hidden="true">
                 <path
                   d="M14 5C11 2.5 6.5 2 2 3V18.5C6.5 17.5 11 18 14 20.5C17 18 21.5 17.5 26 18.5V3C21.5 2 17 2.5 14 5Z"
                   fill="#FFFFFF"
@@ -593,23 +596,19 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
               <span>{labels.routineHeader}</span>
             </div>
 
-            <table className="w-full border-collapse text-left">
+            <table className="w-full border-collapse text-left table-fixed flex-1">
               <thead>
-                <tr
-                  className={`bg-[#C8ECFD] text-[#00225E] font-extrabold border-b border-[#0874C8] ${
-                    compact ? 'text-[8.5px]' : 'text-[11px] sm:text-[12.5px]'
-                  }`}
-                >
-                  <th className={`border-r border-[#0874C8]/60 text-center ${compact ? 'py-0.5 px-1 w-9' : 'py-1 px-1.5 w-12'}`}>
+                <tr className="bg-[#C8ECFD] text-[#00225E] font-extrabold border-b border-[#0874C8] text-[8px] sm:text-[8.8px] print:text-[6.8pt]">
+                  <th className="border-r border-[#0874C8]/60 text-center py-[1.5px] px-1 w-[8%] print:py-[0.6mm]">
                     {labels.colSl}
                   </th>
-                  <th className={`border-r border-[#0874C8]/60 ${compact ? 'py-0.5 px-1.5' : 'py-1 px-2.5'}`}>
+                  <th className="border-r border-[#0874C8]/60 py-[1.5px] px-1.5 w-[44%] print:py-[0.6mm]">
                     {labels.colSubject}
                   </th>
-                  <th className={`border-r border-[#0874C8]/60 text-center ${compact ? 'py-0.5 px-1 w-20' : 'py-1 px-2 w-28'}`}>
+                  <th className="border-r border-[#0874C8]/60 text-center py-[1.5px] px-1 w-[20%] print:py-[0.6mm]">
                     {labels.colDate}
                   </th>
-                  <th className={`text-center ${compact ? 'py-0.5 px-1 w-24' : 'py-1 px-2 w-36'}`}>
+                  <th className="text-center py-[1.5px] px-1 w-[28%] print:py-[0.6mm]">
                     {labels.colTime}
                   </th>
                 </tr>
@@ -631,39 +630,27 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
                     return (
                       <tr
                         key={r.id || idx}
-                        className={`border-b border-[#0874C8]/40 last:border-b-0 ${
+                        className={`border-b border-[#0874C8]/30 last:border-b-0 ${
                           idx % 2 === 1 ? 'bg-[#F1F9FE]' : 'bg-white'
-                        } ${
-                          isDenseRoutine
-                            ? 'text-[8.5px] sm:text-[9.5px] leading-[1.15]'
-                            : 'text-[10.5px] sm:text-[12px] leading-[1.22]'
-                        }`}
+                        } ${routineRowTextClass}`}
                       >
                         <td
-                          className={`border-r border-[#0874C8]/50 text-center font-extrabold text-[#00225E] tabular-nums ${
-                            isDenseRoutine ? 'py-[1.5px] px-1' : 'py-[3px] px-1.5'
-                          }`}
+                          className={`border-r border-[#0874C8]/40 text-center font-extrabold text-[#00225E] tabular-nums ${routineCellPadClass}`}
                         >
                           {sl}
                         </td>
                         <td
-                          className={`border-r border-[#0874C8]/50 font-bold text-[#07152D] ${
-                            isDenseRoutine ? 'py-[1.5px] px-1.5' : 'py-[3px] px-2.5'
-                          }`}
+                          className={`border-r border-[#0874C8]/40 font-bold text-[#07152D] truncate ${routineCellPadClass}`}
                         >
                           {subName}
                         </td>
                         <td
-                          className={`border-r border-[#0874C8]/50 text-center font-bold text-[#07152D] tabular-nums whitespace-nowrap ${
-                            isDenseRoutine ? 'py-[1.5px] px-1' : 'py-[3px] px-2'
-                          }`}
+                          className={`border-r border-[#0874C8]/40 text-center font-bold text-[#07152D] tabular-nums whitespace-nowrap ${routineCellPadClass}`}
                         >
                           {dateTxt}
                         </td>
                         <td
-                          className={`text-center font-bold text-[#07152D] tabular-nums whitespace-nowrap ${
-                            isDenseRoutine ? 'py-[1.5px] px-1' : 'py-[3px] px-2'
-                          }`}
+                          className={`text-center font-bold text-[#07152D] tabular-nums whitespace-nowrap ${routineCellPadClass}`}
                         >
                           {timeTxt}
                         </td>
@@ -674,7 +661,7 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
                   <tr>
                     <td
                       colSpan={4}
-                      className="py-5 px-3 text-center text-slate-500 font-semibold italic text-xs bg-amber-50/40"
+                      className="py-5 px-3 text-center text-slate-500 font-semibold italic text-[10px] bg-amber-50/40"
                     >
                       {labels.noRoutine}
                     </td>
@@ -684,121 +671,106 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
             </table>
           </div>
 
-          {/* Right: Important Instructions Card (Warm Cream Tint + Yellow Header Text + Numbered Badges) */}
+          {/* Right Column: Important Instructions + Exam Center & Reporting Time Pill */}
           {showInstructions && (
-            <div className="rounded-[12px] border-[2px] border-[#0874C8] bg-[#FFF9EC] overflow-hidden shadow-2xs flex flex-col">
-              <div
-                className={`bg-[#00225E] flex items-center justify-center gap-1.5 font-extrabold ${
-                  compact ? 'px-2 py-0.5 text-[9.5px]' : 'px-3 py-1.5 text-[13px] sm:text-[14.5px]'
-                }`}
-              >
-                <span
-                  className={`inline-flex items-center justify-center rounded-full bg-white text-[#00225E] font-black shrink-0 ${
-                    compact ? 'w-3.5 h-3.5 text-[9px]' : 'w-5 h-5 text-[13px]'
-                  }`}
-                >
-                  !
-                </span>
-                <span className="text-[#FFE033] truncate">{labels.instructionsTitle}</span>
+            <div className="flex flex-col gap-1.5 print:gap-[1.5mm] min-h-0">
+              <div className="flex-1 rounded-[9px] border-[1.8px] border-[#0874C8] bg-[#FFF9EC] overflow-hidden shadow-2xs flex flex-col">
+                <div className="bg-[#00225E] flex items-center justify-center gap-1 font-extrabold px-2 py-[2.5px] text-[9.5px] sm:text-[10.5px] print:py-[0.8mm] print:text-[7.5pt] shrink-0">
+                  <span className="inline-flex items-center justify-center rounded-full bg-white text-[#00225E] font-black shrink-0 w-3.5 h-3.5 text-[9px]">
+                    !
+                  </span>
+                  <span className="text-[#FFE033] truncate">{labels.instructionsTitle}</span>
+                </div>
+
+                <ol className="flex-1 flex flex-col justify-evenly p-2 sm:p-2.5 gap-1 text-[8px] sm:text-[9px] leading-[1.22] font-bold text-[#07152D] print:p-[1.6mm] print:text-[6.8pt] print:leading-[1.2]">
+                  {labels.instructions.map((rule, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <span className="inline-flex items-center justify-center rounded-full bg-[#00225E] text-white font-extrabold shrink-0 tabular-nums w-3.5 h-3.5 text-[7px] mt-[1px]">
+                        {isBn ? toPureBanglaDigits(i + 1) : i + 1}
+                      </span>
+                      <span>{rule}</span>
+                    </li>
+                  ))}
+                </ol>
               </div>
 
-              <ol
-                className={`flex-1 flex flex-col justify-center ${
-                  compact
-                    ? 'p-2 space-y-1 text-[8px] leading-[1.2]'
-                    : 'p-3 sm:p-3.5 space-y-2.5 text-[11px] sm:text-[12.5px] leading-[1.3]'
-                } font-bold text-[#07152D]`}
-              >
-                {labels.instructions.map((rule, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <span
-                      className={`inline-flex items-center justify-center rounded-full bg-[#00225E] text-white font-extrabold shrink-0 tabular-nums ${
-                        compact ? 'w-3.5 h-3.5 text-[7.5px] mt-0.5' : 'w-5 h-5 text-[10.5px] mt-0.5'
-                      }`}
-                    >
-                      {isBn ? toPureBanglaDigits(i + 1) : i + 1}
-                    </span>
-                    <span>{rule}</span>
-                  </li>
-                ))}
-              </ol>
+              {/* Exam Center & Reporting Time Navy Card */}
+              <div className="shrink-0 bg-[#00225E] text-white rounded-[9px] px-2.5 py-1.5 print:px-[2mm] print:py-[1.2mm] flex items-center gap-1.5 shadow-2xs">
+                <svg viewBox="0 0 24 30" fill="none" className="w-4 h-5 shrink-0 print:w-[3.6mm] print:h-[4.5mm]" aria-hidden="true">
+                  <path
+                    d="M12 1C6.2 1 1.5 5.6 1.5 11.4C1.5 19.2 12 29 12 29C12 29 22.5 19.2 22.5 11.4C22.5 5.6 17.8 1 12 1Z"
+                    fill="#FFFFFF"
+                  />
+                  <circle cx="12" cy="11.2" r="4.2" fill="#00225E" />
+                </svg>
+                <div className="min-w-0 leading-tight">
+                  <div className="font-extrabold text-white text-[8px] sm:text-[9px] truncate print:text-[6.4pt]">
+                    {labels.examCenter}: {examCenterDisplay}
+                  </div>
+                  <div className="font-extrabold text-[#FFE033] text-[8px] sm:text-[9px] tabular-nums truncate print:text-[6.4pt]">
+                    {labels.reportingTime}: {reportingTimeDisplay}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>
 
-        {/* 5. SIGNATURES & LOCATION-PIN EXAM CENTER PILL */}
-        <div
-          className={`flex items-end justify-between ${
-            compact ? 'mt-0.5 mb-3 gap-2' : 'mt-1 mb-6 sm:mb-7 gap-4'
-          }`}
-        >
-          {/* Left: Controller of Examinations */}
-          <div className={`text-center shrink-0 ${compact ? 'w-[140px]' : 'w-[190px] sm:w-[215px]'}`}>
-            <div className={compact ? 'h-5' : 'h-8'} />
-            <div className="border-t-[2px] border-[#00225E] pt-0.5">
-              <span
-                className={`font-extrabold text-[#00225E] block leading-tight ${
-                  compact ? 'text-[9px]' : 'text-[12px] sm:text-[13px]'
-                }`}
-              >
-                {labels.controller}
+        {/* Fallback Exam Center bar when instructions are turned off */}
+        {!showInstructions && (
+          <div className="shrink-0 flex justify-center">
+            <div className="bg-[#00225E] text-white rounded-full inline-flex items-center gap-2 px-4 py-0.5 text-[9px] print:text-[7pt] shadow-2xs max-w-full">
+              <span className="font-extrabold truncate">{labels.examCenter}: {examCenterDisplay}</span>
+              <span className="text-[#FFE033]/70">|</span>
+              <span className="font-extrabold text-[#FFE033] tabular-nums whitespace-nowrap">
+                {labels.reportingTime}: {reportingTimeDisplay}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* 5. THREE SIGNATURES ROW: STUDENT | CLASS TEACHER | HEADMASTER / PRINCIPAL */}
+        <div className="shrink-0 grid grid-cols-3 items-end gap-5 sm:gap-8 pt-0.5 print:gap-[8mm] print:pt-[0.5mm]">
+          {/* Left: Student's Signature */}
+          <div className="text-center min-w-0">
+            <div className={compact ? 'h-5 sm:h-6 print:h-[6mm]' : 'h-6 sm:h-7 print:h-[8mm]'} />
+            <div className="border-t-[1.6px] border-[#00225E] pt-0.5">
+              <span className="font-extrabold text-[#00225E] block leading-tight truncate text-[8px] sm:text-[9.5px] print:text-[7pt]">
+                {labels.studentSig}
               </span>
             </div>
           </div>
 
-          {/* Center: Exam Center & Reporting Time Navy Pill with Map Pin */}
-          <div className="flex-1 flex justify-center min-w-0">
-            <div
-              className={`bg-[#00225E] text-white rounded-[12px] flex items-center gap-2.5 shadow-sm max-w-full ${
-                compact ? 'px-3 py-1' : 'px-5 sm:px-7 py-1.5 sm:py-2'
-              }`}
-            >
-              <svg
-                viewBox="0 0 24 30"
-                fill="none"
-                className={compact ? 'w-4 h-5 shrink-0' : 'w-6 h-7 shrink-0'}
-                aria-hidden="true"
-              >
-                <path
-                  d="M12 1C6.2 1 1.5 5.6 1.5 11.4C1.5 19.2 12 29 12 29C12 29 22.5 19.2 22.5 11.4C22.5 5.6 17.8 1 12 1Z"
-                  fill="#FFFFFF"
-                />
-                <circle cx="12" cy="11.2" r="4.2" fill="#00225E" />
-              </svg>
-              <div className="text-center min-w-0">
-                <div
-                  className={`font-extrabold text-white truncate ${
-                    compact ? 'text-[9.5px]' : 'text-[12.5px] sm:text-[14px]'
-                  }`}
-                >
-                  {labels.examCenter} : {examCenterDisplay}
-                </div>
-                <div
-                  className={`font-extrabold text-[#FFE033] tabular-nums ${
-                    compact ? 'text-[9.5px]' : 'text-[12.5px] sm:text-[14px]'
-                  }`}
-                >
-                  {labels.reportingTime} : {reportingTimeDisplay}
-                </div>
-              </div>
+          {/* Center: Class Teacher's Signature */}
+          <div className="text-center min-w-0">
+            <ClassTeacherSignatureDisplay
+              school={school}
+              className={student.className}
+              section={student.section}
+              staffList={staffList}
+              fallbackText=""
+              heightClass={compact ? 'h-5 sm:h-6 print:h-[6mm]' : 'h-6 sm:h-7 print:h-[8mm]'}
+              imgClassName="max-h-full max-w-[110px] object-contain mx-auto"
+              textClassName="font-serif italic font-bold text-[10px] text-[#00225E] truncate"
+            />
+            <div className="border-t-[1.6px] border-[#00225E] pt-0.5">
+              <span className="font-extrabold text-[#00225E] block leading-tight truncate text-[8px] sm:text-[9.5px] print:text-[7pt]">
+                {labels.classTeacherSig}
+              </span>
             </div>
           </div>
 
-          {/* Right: Principal */}
-          <div className={`text-center shrink-0 ${compact ? 'w-[140px]' : 'w-[190px] sm:w-[215px]'}`}>
+          {/* Right: Principal / Headmaster's Signature */}
+          <div className="text-center min-w-0">
             <PrincipalSignatureDisplay
               school={school}
               fallbackText=""
-              heightClass={compact ? 'h-5' : 'h-8'}
-              imgClassName="max-h-full max-w-[145px] object-contain mx-auto"
+              heightClass={compact ? 'h-5 sm:h-6 print:h-[6mm]' : 'h-6 sm:h-7 print:h-[8mm]'}
+              imgClassName="max-h-full max-w-[115px] object-contain mx-auto"
             />
-            <div className="border-t-[2px] border-[#00225E] pt-0.5">
-              <span
-                className={`font-extrabold text-[#00225E] block leading-tight ${
-                  compact ? 'text-[9px]' : 'text-[12px] sm:text-[13px]'
-                }`}
-              >
-                {labels.principal}
+            <div className="border-t-[1.6px] border-[#00225E] pt-0.5">
+              <span className="font-extrabold text-[#00225E] block leading-tight truncate text-[8px] sm:text-[9.5px] print:text-[7pt]">
+                {labels.principalSig}
               </span>
             </div>
           </div>
@@ -806,27 +778,19 @@ export const ModernRoutineAdmitCard: React.FC<ModernRoutineAdmitCardProps> = ({
       </div>
 
       {/* 6. FOOTER WISHES TEXT OVER BOTTOM NAVY WAVE */}
-      <div
-        className={`absolute bottom-0 left-0 right-0 z-20 flex items-center justify-center gap-3 px-8 ${
-          compact ? 'h-[24px]' : 'h-[34px] sm:h-[38px]'
-        }`}
-      >
-        <span className="h-[1.5px] flex-1 max-w-[230px] bg-white/85 rounded-full" />
+      <div className="absolute bottom-0 left-0 right-0 z-20 flex items-center justify-center gap-2.5 px-8 h-[22px] sm:h-[26px] print:h-[6.2mm]">
+        <span className="h-[1px] flex-1 max-w-[180px] bg-white/80 rounded-full" />
         <span
           className={`text-white whitespace-nowrap leading-none ${
-            compact
-              ? isBn
-                ? 'text-[10.5px] font-bold'
-                : 'text-[13px]'
-              : isBn
-                ? 'text-[14px] sm:text-[16px] font-bold'
-                : 'text-[18px] sm:text-[22px]'
+            isBn
+              ? 'text-[10.5px] sm:text-[12px] font-bold print:text-[8.5pt]'
+              : 'text-[13px] sm:text-[15.5px] print:text-[11pt]'
           }`}
           style={{ fontFamily: scriptFont }}
         >
           {labels.bestWishes}
         </span>
-        <span className="h-[1.5px] flex-1 max-w-[230px] bg-white/85 rounded-full" />
+        <span className="h-[1px] flex-1 max-w-[180px] bg-white/80 rounded-full" />
       </div>
     </div>
   );

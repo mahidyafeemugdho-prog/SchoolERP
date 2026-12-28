@@ -311,11 +311,13 @@ export const StorageService = {
   // School
   getSchoolProfile(): SchoolProfile {
     const profile = getStored<SchoolProfile>(STORAGE_KEYS.SCHOOL, initialSchoolProfile);
-    const activeTenantId = CloudSyncService.getActiveSaaSSchoolId();
+    const activeTenantId =
+      typeof CloudSyncService?.getActiveSaaSSchoolId === 'function'
+        ? CloudSyncService.getActiveSaaSSchoolId()
+        : safeGetLocalStorage('school_erp_active_saas_school_id');
     if (
       activeTenantId &&
       profile.id &&
-      profile.id !== 'school_main' &&
       profile.id !== activeTenantId
     ) {
       return { ...initialSchoolProfile, id: activeTenantId };

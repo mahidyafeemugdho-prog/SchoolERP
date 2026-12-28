@@ -715,7 +715,7 @@ function hasAnyCachedTenantData(): boolean {
 function isForeignSchoolProfile(profile: any, expectedSchoolId: string | null): boolean {
   if (!expectedSchoolId || !profile || typeof profile !== 'object') return false;
   const id = typeof profile.id === 'string' ? profile.id.trim() : '';
-  return Boolean(id && id !== 'school_main' && id !== expectedSchoolId);
+  return Boolean(id && id !== expectedSchoolId);
 }
 
 function hasCrossTabTenantMismatch(expectedSchoolId: string): boolean {
@@ -1154,7 +1154,6 @@ export const CloudSyncService = {
 
     if (shouldWipeCache) {
       await clearLocalTenantCacheAsync();
-      emitTenantSwitched(normalizedNew);
     }
 
     activeSaaSSchoolId = normalizedNew;
@@ -1170,6 +1169,10 @@ export const CloudSyncService = {
       if (typeof indexedDB !== 'undefined') {
         void setIndexedDbOwnerSchool(null).catch(() => {});
       }
+    }
+
+    if (shouldWipeCache) {
+      emitTenantSwitched(normalizedNew);
     }
 
     hasCompletedInitialPull = false;
@@ -1440,14 +1443,17 @@ export const CloudSyncService = {
               strippedAnyDemo = true;
             }
           }
-          if (
-            key === 'school_erp_profile' &&
-            isForeignSchoolProfile(finalValue, activeSaaSSchoolId)
-          ) {
-            console.warn(
-              `[CloudSync] Blocked foreign school_erp_profile write (${finalValue?.id} !== ${activeSaaSSchoolId})`
-            );
-            continue;
+          if (key === 'school_erp_profile' && finalValue && typeof finalValue === 'object') {
+            const incomingProfileId = typeof finalValue.id === 'string' ? finalValue.id.trim() : '';
+            if (activeSaaSSchoolId && incomingProfileId === 'school_main') {
+              // Document was fetched from this school's own isolated Firestore tenant path; normalize legacy id
+              finalValue = { ...finalValue, id: activeSaaSSchoolId };
+            } else if (isForeignSchoolProfile(finalValue, activeSaaSSchoolId)) {
+              console.warn(
+                `[CloudSync] Blocked foreign school_erp_profile write (${finalValue?.id} !== ${activeSaaSSchoolId})`
+              );
+              continue;
+            }
           }
           const stringified = typeof finalValue === 'string' ? finalValue : JSON.stringify(finalValue);
           const current = safeGetLocalStorage(key);
@@ -1767,6 +1773,18 @@ export const CloudSyncService = {
         }
       }
 
+      if (
+        activeSaaSSchoolId !== schoolId ||
+        !saasAccessAllowed ||
+        hasCrossTabTenantMismatch(schoolId)
+      ) {
+        const msg = 'Active school changed before upload finished. Sync cancelled to protect data isolation.';
+        console.warn(`[CloudSync] ${msg}`);
+        notifyStatus({ isSyncing: false, error: msg });
+        resolveTracked(false);
+        return false;
+      }
+
       const finalSignature = computeSliceSignature(sliceData);
       await writeSliceDocWithChunking(schoolId, sliceName, sliceData, {
         domain,
@@ -1932,6 +1950,16 @@ export const CloudSyncService = {
           const signature = computeSliceSignature(sliceData);
           if (syncedSliceSignatures.get(sliceName) === signature) {
             clearSliceUnsynced(schoolId, sliceName);
+            return;
+          }
+          if (
+            activeSaaSSchoolId !== schoolId ||
+            !saasAccessAllowed ||
+            hasCrossTabTenantMismatch(schoolId)
+          ) {
+            console.warn(
+              `[CloudSync] Active school changed during pushLocalToCloud for ${sliceName}; write blocked.`
+            );
             return;
           }
           await writeSliceDocWithChunking(schoolId, sliceName, sliceData, {

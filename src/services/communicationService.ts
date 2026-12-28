@@ -683,7 +683,7 @@ export async function ensureAndSendCommMessage(params: {
     const message: CommMessageRecord = {
       id: messageId,
       threadId,
-      schoolId: safeSchoolId,
+      schoolId: nextThread.schoolId,
       senderUid: clamp(params.senderUid, 128),
       senderName: clamp(params.senderName || 'User', 150) || 'User',
       senderRole: clamp(params.senderRole || 'user', 40) || 'user',

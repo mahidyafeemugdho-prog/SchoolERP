@@ -270,10 +270,15 @@ async function buildFirebaseClientFallbackMe(
     typeof saasUserDoc?.schoolId === 'string' && saasUserDoc.schoolId.trim()
       ? saasUserDoc.schoolId.trim()
       : null;
-  const schoolId = claimSchoolId || docSchoolId;
-  const schoolRole = isMasterAdmin
-    ? 'master_admin'
-    : rawClaimRole || (typeof saasUserDoc?.schoolRole === 'string' ? saasUserDoc.schoolRole : null);
+  if (!isMasterAdmin && claimSchoolId && docSchoolId && claimSchoolId !== docSchoolId) {
+    throw new Error('Your school assignment has changed. Please sign out and sign in again.');
+  }
+  const schoolId = isMasterAdmin ? claimSchoolId || docSchoolId : docSchoolId || claimSchoolId;
+  const docSchoolRole =
+    typeof saasUserDoc?.schoolRole === 'string' && saasUserDoc.schoolRole.trim()
+      ? saasUserDoc.schoolRole.trim()
+      : null;
+  const schoolRole = isMasterAdmin ? 'master_admin' : docSchoolRole || rawClaimRole;
 
   const principal: SaaSMeResponse['principal'] = {
     uid: fbUser.uid,
@@ -475,10 +480,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (me.principal.schoolId && me.school) {
         const rawCurrentProfile = StorageService.getSchoolProfile();
-        const isForeignProfile =
-          Boolean(rawCurrentProfile.id) &&
-          rawCurrentProfile.id !== 'school_main' &&
-          rawCurrentProfile.id !== me.principal.schoolId;
+        const isForeignProfile = rawCurrentProfile.id !== me.principal.schoolId;
         const baseProfile = isForeignProfile
           ? { ...initialSchoolProfile, id: me.principal.schoolId }
           : { ...rawCurrentProfile, id: me.principal.schoolId };
@@ -759,11 +761,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (evt.key === SAAS_ACTIVE_SCHOOL_KEY) {
         const myLockedSchool = CloudSyncService.getActiveSaaSSchoolId();
         const nextSchool = evt.newValue ? evt.newValue.trim() : null;
-        if (myLockedSchool && nextSchool && nextSchool !== myLockedSchool) {
-          // Another browser tab switched to a different school — immediately suspend this tab's sync & sign out cleanly
+        if (myLockedSchool && nextSchool !== myLockedSchool) {
+          // Another browser tab switched or cleared the active school — immediately suspend this tab's sync & sign out cleanly
           CloudSyncService.suspendTenantSession();
           setRedirectAuthError(
-            'অন্য একটি ব্রাউজার ট্যাবে ভিন্ন স্কুল লগইন করা হয়েছে। তথ্য সুরক্ষার জন্য এই ট্যাবটি লগআউট করা হয়েছে — অনুগ্রহ করে পুনরায় লগইন করুন।'
+            'অন্য একটি ব্রাউজার ট্যাবে ভিন্ন স্কুল লগইন বা লগআউট করা হয়েছে। তথ্য সুরক্ষার জন্য এই ট্যাবটি লগআউট করা হয়েছে — অনুগ্রহ করে পুনরায় লগইন করুন।'
           );
           hasExplicitLoginThisLoadRef.current = false;
           setIsAuthenticated(false);
@@ -883,6 +885,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!me || !me.principal) {
         hasExplicitLoginThisLoadRef.current = false;
+        CloudSyncService.suspendTenantSession();
         await logoutUser().catch(() => {});
         setIsAuthenticated(false);
         return {
@@ -894,6 +897,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!me.principal.isMasterAdmin && !me.principal.schoolId) {
         hasExplicitLoginThisLoadRef.current = false;
+        CloudSyncService.suspendTenantSession();
         await logoutUser().catch(() => {});
         setIsAuthenticated(false);
         return {
@@ -911,6 +915,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
       if (!me.principal.isMasterAdmin && systemAccessControl.isSystemLocked) {
         hasExplicitLoginThisLoadRef.current = false;
+        CloudSyncService.suspendTenantSession();
         await logoutUser().catch(() => {});
         setIsAuthenticated(false);
         return {
@@ -921,6 +926,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (!me.principal.isMasterAdmin && systemAccessControl.disabledRoles.includes(resolvedRole)) {
         hasExplicitLoginThisLoadRef.current = false;
+        CloudSyncService.suspendTenantSession();
         await logoutUser().catch(() => {});
         setIsAuthenticated(false);
         return {
@@ -1009,6 +1015,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const me = await hydrateFromSaasMe(cred.user);
       if (!me || !me.principal) {
         hasExplicitLoginThisLoadRef.current = false;
+        CloudSyncService.suspendTenantSession();
         await logoutUser().catch(() => {});
         setIsAuthenticated(false);
         return {
@@ -1019,6 +1026,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (!me.principal.isMasterAdmin && !me.principal.schoolId) {
         hasExplicitLoginThisLoadRef.current = false;
+        CloudSyncService.suspendTenantSession();
         await logoutUser().catch(() => {});
         setIsAuthenticated(false);
         return {

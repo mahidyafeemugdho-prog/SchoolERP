@@ -590,41 +590,39 @@ service cloud.firestore {
       allow delete: if isValidId(ticketId) && isMasterAdmin();
 
       match /messages/{messageId} {
-        allow get: if isValidId(ticketId) && isValidId(messageId) && (
-          isMasterAdmin() ||
-          (
-            isSignedIn() && (
-              resource.data.senderUid == request.auth.uid ||
-              resource.data.ticketCreatorUid == request.auth.uid ||
-              (request.auth.token.schoolId is string && resource.data.schoolId == request.auth.token.schoolId)
-            )
-          )
-        );
-        allow list: if isValidId(ticketId) && (
-          isMasterAdmin() ||
-          (
-            isSignedIn() && (
-              resource.data.senderUid == request.auth.uid ||
-              resource.data.ticketCreatorUid == request.auth.uid ||
-              (request.auth.token.schoolId is string && resource.data.schoolId == request.auth.token.schoolId)
-            )
-          )
-        );
+        function canReadParentTicket() {
+          let ticketPath = /databases/$(database)/documents/support_tickets/$(ticketId);
+          return exists(ticketPath) && (
+            isMasterAdmin() ||
+            get(ticketPath).data.createdByUid == request.auth.uid ||
+            hasSchoolClaim(get(ticketPath).data.schoolId)
+          );
+        }
+        function canCreateInParentTicket() {
+          let ticketPath = /databases/$(database)/documents/support_tickets/$(ticketId);
+          let parentTicket = getAfter(ticketPath).data;
+          return existsAfter(ticketPath)
+            && request.resource.data.schoolId == parentTicket.schoolId
+            && (!('ticketCreatorUid' in request.resource.data) || request.resource.data.ticketCreatorUid == parentTicket.createdByUid)
+            && (
+              isMasterAdmin() ||
+              (
+                request.resource.data.senderRole == 'school'
+                && (
+                  parentTicket.createdByUid == request.auth.uid ||
+                  hasSchoolClaim(parentTicket.schoolId)
+                )
+              )
+            );
+        }
+        allow get: if isValidId(ticketId) && isValidId(messageId) && isSignedIn() && canReadParentTicket();
+        allow list: if isValidId(ticketId) && isSignedIn() && canReadParentTicket();
         allow create: if isValidId(ticketId)
           && isValidId(messageId)
           && isSignedIn()
           && isValidSupportMessage(request.resource.data, ticketId, messageId)
           && request.resource.data.senderUid == request.auth.uid
-          && (
-            isMasterAdmin() ||
-            (
-              request.resource.data.senderRole == 'school'
-              && (
-                hasSchoolClaim(request.resource.data.schoolId) ||
-                request.resource.data.ticketCreatorUid == request.auth.uid
-              )
-            )
-          );
+          && canCreateInParentTicket();
         allow update, delete: if false;
       }
     }
@@ -918,11 +916,16 @@ service cloud.firestore {
           );
         }
         function canCreateInParentThread() {
-          let t = getAfter(/databases/$(database)/documents/comm_threads/$(threadId)).data;
-          return isMasterAdmin()
-            || t.ownerUid == request.auth.uid
-            || t.targetUid == request.auth.uid
-            || hasSchoolClaim(t.schoolId);
+          let threadPath = /databases/$(database)/documents/comm_threads/$(threadId);
+          let t = getAfter(threadPath).data;
+          return existsAfter(threadPath)
+            && request.resource.data.schoolId == t.schoolId
+            && (
+              isMasterAdmin()
+              || t.ownerUid == request.auth.uid
+              || t.targetUid == request.auth.uid
+              || hasSchoolClaim(t.schoolId)
+            );
         }
         allow get: if isValidId(threadId) && isValidId(messageId) && isSignedIn() && canReadParentThread();
         allow list: if isValidId(threadId) && isSignedIn() && canReadParentThread();
