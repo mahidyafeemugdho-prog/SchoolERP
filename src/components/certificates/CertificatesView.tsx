@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSchool } from '../../context/SchoolContext';
@@ -134,30 +134,39 @@ export const CertificatesView: React.FC = () => {
   const exam = exams.find((e) => e.id === selectedExamId) || exams[0];
 
   const [studentQrUrl, setStudentQrUrl] = useState<string>('');
+  const attemptedAutoRoutineKeysRef = useRef<Set<string>>(new Set());
+
+  const studentQrData = student ? StorageService.generateStudentQRData(student) : '';
 
   useEffect(() => {
-    if (student) {
-      try {
-        const qrData = StorageService.generateStudentQRData(student);
-        QRCode.toDataURL(qrData, {
-          errorCorrectionLevel: 'H',
-          margin: 1,
-          width: 400,
-          color: { dark: '#000000', light: '#ffffff' },
-        }).then(setStudentQrUrl).catch(console.error);
-      } catch (err) {
-        console.error('QR generation failed:', err);
-      }
+    if (!studentQrData) {
+      setStudentQrUrl('');
+      return;
     }
-  }, [student]);
+    let active = true;
+    try {
+      QRCode.toDataURL(studentQrData, {
+        errorCorrectionLevel: 'H',
+        margin: 1,
+        width: 400,
+        color: { dark: '#000000', light: '#ffffff' },
+      })
+        .then((url) => {
+          if (active) setStudentQrUrl(url);
+        })
+        .catch(console.error);
+    } catch (err) {
+      console.error('QR generation failed:', err);
+    }
+    return () => {
+      active = false;
+    };
+  }, [studentQrData]);
 
-  // Helper to fetch routines strictly matching student's class, group, religion, and optional subject
+  // Helper to fetch routines strictly matching student's class, group, religion, and optional subject (pure/read-only)
   const getRoutinesForStudent = (std: Student) => {
     if (!std) return [];
-    let all = StorageService.getRoutinesForClassAndExam(selectedExamId, std.className);
-    if (all.length === 0) {
-      all = StorageService.autoGenerateRoutineFromSubjects(selectedExamId, std.className);
-    }
+    const all = StorageService.getRoutinesForClassAndExam(selectedExamId, std.className);
     const clsSubjects = allSubjects.filter((s) => s.className === std.className);
     return filterExamRoutinesForStudent(all, std, clsSubjects, academicClasses);
   };
@@ -168,6 +177,39 @@ export const CertificatesView: React.FC = () => {
   const currentIdx = filteredStudents.findIndex((s) => s.id === student?.id);
   const pairedStudent = filteredStudents[currentIdx + 1] || filteredStudents[0];
   const pairedRoutines = pairedStudent ? getRoutinesForStudent(pairedStudent) : [];
+
+  const targetRoutineClassesKey = React.useMemo(() => {
+    const classSet = new Set<string>();
+    if (bulkPrintAll) {
+      filteredStudents.forEach((s) => {
+        if (s?.className) classSet.add(s.className);
+      });
+    } else {
+      if (student?.className) classSet.add(student.className);
+      if (pairedStudent?.className) classSet.add(pairedStudent.className);
+    }
+    return Array.from(classSet).sort().join('|');
+  }, [bulkPrintAll, filteredStudents, student?.className, pairedStudent?.className]);
+
+  useEffect(() => {
+    if (!selectedExamId || !targetRoutineClassesKey) return;
+    const targetClasses = targetRoutineClassesKey.split('|').filter(Boolean);
+    const currentSubjects = StorageService.getSubjects();
+    for (const cls of targetClasses) {
+      const attemptKey = `${selectedExamId}::${cls}`;
+      if (attemptedAutoRoutineKeysRef.current.has(attemptKey)) continue;
+      const existing = StorageService.getRoutinesForClassAndExam(selectedExamId, cls);
+      if (existing.length > 0) {
+        attemptedAutoRoutineKeysRef.current.add(attemptKey);
+        continue;
+      }
+      const hasSubjects = currentSubjects.some((s) => s.className === cls);
+      attemptedAutoRoutineKeysRef.current.add(attemptKey);
+      if (hasSubjects) {
+        StorageService.autoGenerateRoutineFromSubjects(selectedExamId, cls);
+      }
+    }
+  }, [selectedExamId, targetRoutineClassesKey]);
 
   const certificateLauncherItems: LauncherTileItem[] = [
     {

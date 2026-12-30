@@ -1587,7 +1587,9 @@ export const StorageService = {
     });
 
     const finalRoutines = [...filteredOld, ...newlyCreated];
-    this.saveExamRoutines(finalRoutines);
+    if (newlyCreated.length > 0 || finalRoutines.length !== currentAll.length) {
+      this.saveExamRoutines(finalRoutines);
+    }
     return newlyCreated;
   },
 

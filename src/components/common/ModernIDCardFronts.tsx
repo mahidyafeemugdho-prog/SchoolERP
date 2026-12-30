@@ -80,15 +80,14 @@ export const ID_CARD_THEME_OPTIONS: Array<{
   },
 ];
 
-function useCardQrUrl(providedQrUrl: string | undefined, buildPayload: () => string): string {
+function useCardQrUrl(providedQrUrl: string | undefined, payload: string): string {
   const [autoQrUrl, setAutoQrUrl] = useState<string>('');
 
   useEffect(() => {
-    if (providedQrUrl) return;
+    if (providedQrUrl || !payload) return;
     let active = true;
     const generate = async () => {
       try {
-        const payload = buildPayload();
         const url = await QRCode.toDataURL(payload, {
           errorCorrectionLevel: 'H',
           margin: 1,
@@ -104,7 +103,7 @@ function useCardQrUrl(providedQrUrl: string | undefined, buildPayload: () => str
     return () => {
       active = false;
     };
-  }, [providedQrUrl, buildPayload]);
+  }, [providedQrUrl, payload]);
 
   return providedQrUrl || autoQrUrl;
 }
@@ -519,8 +518,9 @@ export const ModernStudentIDCardFront: React.FC<ModernStudentIDCardFrontProps> =
   widthClass = 'w-[320px]',
   heightClass = 'h-[500px]',
 }) => {
-  const resolvedQrUrl = useCardQrUrl(qrUrl, () =>
-    StorageService.generateStudentQRData(student)
+  const resolvedQrUrl = useCardQrUrl(
+    qrUrl,
+    qrUrl ? '' : StorageService.generateStudentQRData(student)
   );
 
   const cfg =
@@ -794,8 +794,9 @@ export const ModernStudentIDCardBack: React.FC<ModernStudentIDCardBackProps> = (
   widthClass = 'w-[320px]',
   heightClass = 'h-[500px]',
 }) => {
-  const resolvedQrUrl = useCardQrUrl(qrUrl, () =>
-    StorageService.generateStudentQRData(student)
+  const resolvedQrUrl = useCardQrUrl(
+    qrUrl,
+    qrUrl ? '' : StorageService.generateStudentQRData(student)
   );
 
   const themeAccent =
@@ -1155,8 +1156,9 @@ export const ModernTeacherIDCardFront: React.FC<ModernTeacherIDCardFrontProps> =
   widthClass = 'w-[320px]',
   heightClass = 'h-[500px]',
 }) => {
-  const resolvedQrUrl = useCardQrUrl(qrUrl, () =>
-    StorageService.generateStaffQRData(member)
+  const resolvedQrUrl = useCardQrUrl(
+    qrUrl,
+    qrUrl ? '' : StorageService.generateStaffQRData(member)
   );
 
   const cfg =
@@ -1418,8 +1420,9 @@ export const ModernTeacherIDCardBack: React.FC<ModernTeacherIDCardBackProps> = (
   widthClass = 'w-[320px]',
   heightClass = 'h-[500px]',
 }) => {
-  const resolvedQrUrl = useCardQrUrl(qrUrl, () =>
-    StorageService.generateStaffQRData(member)
+  const resolvedQrUrl = useCardQrUrl(
+    qrUrl,
+    qrUrl ? '' : StorageService.generateStaffQRData(member)
   );
 
   const isDarkBack =
