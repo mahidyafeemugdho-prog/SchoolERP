@@ -30,6 +30,7 @@ import {
   ClassFeeConfig,
   ScheduledFee,
   StudentTransport,
+  StudentCoaching,
   FeeItem,
   WebsiteMessage,
   HomeworkSubmission,
@@ -87,6 +88,7 @@ import {
   initialClassFeeConfigs,
   initialScheduledFees,
   initialStudentTransports,
+  initialStudentCoachings,
   initialWebsiteMessages,
   initialHomeworkSubmissions,
   initialAttendanceRules,
@@ -146,6 +148,7 @@ const STORAGE_KEYS = {
   CLASS_FEES: 'school_erp_class_fees',
   SCHEDULED_FEES: 'school_erp_scheduled_fees',
   STUDENT_TRANSPORTS: 'school_erp_student_transports',
+  STUDENT_COACHINGS: 'school_erp_student_coachings',
   INVOICES: 'school_erp_invoices',
   PAYMENTS: 'school_erp_payments',
   EXPENSES: 'school_erp_expenses',
@@ -1883,6 +1886,10 @@ export const StorageService = {
   },
   saveStudentTransports(list: StudentTransport[]): void {
     setStored(STORAGE_KEYS.STUDENT_TRANSPORTS, list);
+    CloudSyncService.pushSliceToCloud('finance', true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('school_student_transports_updated'));
+    }
   },
   addStudentTransport(assignment: StudentTransport): void {
     const current = this.getStudentTransports();
@@ -1903,14 +1910,51 @@ export const StorageService = {
     return list.find((t) => t.studentId === studentId && t.status === 'active');
   },
 
+  // Student Coaching Allocations (কে কে কোচিং করে ও তাদের মাসিক কোচিং ফি)
+  getStudentCoachings(): StudentCoaching[] {
+    return getStored<StudentCoaching[]>(STORAGE_KEYS.STUDENT_COACHINGS, initialStudentCoachings || []);
+  },
+  saveStudentCoachings(list: StudentCoaching[]): void {
+    setStored(STORAGE_KEYS.STUDENT_COACHINGS, list);
+    CloudSyncService.pushSliceToCloud('finance', true);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('school_student_coachings_updated'));
+    }
+  },
+  addStudentCoaching(assignment: StudentCoaching): void {
+    const current = this.getStudentCoachings();
+    const filtered = current.filter((c) => c.studentId !== assignment.studentId);
+    this.saveStudentCoachings([assignment, ...filtered]);
+  },
+  upsertStudentCoachingsBulk(assignments: StudentCoaching[]): void {
+    const current = this.getStudentCoachings();
+    const incomingIds = new Set(assignments.map((a) => a.studentId));
+    const retained = current.filter((c) => !incomingIds.has(c.studentId));
+    this.saveStudentCoachings([...assignments, ...retained]);
+  },
+  updateStudentCoaching(assignment: StudentCoaching): void {
+    const current = this.getStudentCoachings();
+    const updated = current.map((c) => (c.id === assignment.id ? assignment : c));
+    this.saveStudentCoachings(updated);
+  },
+  deleteStudentCoaching(id: string): void {
+    const current = this.getStudentCoachings();
+    this.saveStudentCoachings(current.filter((c) => c.id !== id));
+  },
+  getStudentCoachingByStudentId(studentId: string): StudentCoaching | undefined {
+    const list = this.getStudentCoachings();
+    return list.find((c) => c.studentId === studentId && c.status === 'active');
+  },
+
   // Comprehensive Student Due Fee Calculator
-  // Checks unpaid invoices, scheduled fees (exam, session, tour, sports) by due date, and transport fees
+  // Checks unpaid invoices, scheduled fees (exam, session, tour, sports) by due date, transport fees, and coaching fees
   getStudentDueFees(student: Student, currentDateStr?: string): FeeItem[] {
     const todayStr = currentDateStr || new Date().toISOString().split('T')[0] || '2026-10-26';
     const dues: FeeItem[] = [];
     const invoices = this.getInvoices().filter((i) => i.studentId === student.id || i.studentId === student.studentId);
     const classFee = this.getClassFee(student.className);
     const transport = this.getStudentTransportByStudentId(student.id);
+    const coaching = this.getStudentCoachingByStudentId(student.id);
 
     // Students enrolled in session 2027+ accrue no automatic dues until January of that session ends (Feb 1)
     const studentSessionNum = parseInt(String(student.session || '').trim(), 10);
@@ -2100,6 +2144,10 @@ export const StorageService = {
       const t = norm(txt);
       return t.includes('transport') || t.includes('পরিবহন');
     };
+    const isCoachingText = (txt?: string) => {
+      const t = norm(txt);
+      return t.includes('coaching') || t.includes('কোচিং');
+    };
 
     MONTHS.forEach((mObj, idx) => {
       if (isBeforeSessionBillingStart) return;
@@ -2130,7 +2178,8 @@ export const StorageService = {
             const itemYearText = it.month || it.headName || inv.month || inv.session;
             if (hasYearMismatch(itemYearText, currentYear)) return false;
             const itemIsTuition =
-              isTuitionText(it.headName) || (!isTransportText(it.headName) && isTuitionText(inv.feeType));
+              (isTuitionText(it.headName) && !isCoachingText(it.headName) && !isTransportText(it.headName)) ||
+              (!isTransportText(it.headName) && !isCoachingText(it.headName) && isTuitionText(inv.feeType));
             const itemMatchesMonth = matchesMonth(it.month) || matchesMonth(it.headName);
             return itemIsTuition && itemMatchesMonth;
           });
@@ -2194,74 +2243,160 @@ export const StorageService = {
 
       // B. Transport Fee Check (for students with active transport assigned)
       if (transport && transport.status === 'active' && transport.monthlyFare > 0) {
-        const hasPaidTransportInInvoices = invoices.some((inv) => {
-          if (!isInvoiceSettled(inv)) return false;
+        const transportStartMonth = (transport.startMonth || '').trim().slice(0, 7);
+        const isBeforeTransportStart = Boolean(transportStartMonth && monthKey < transportStartMonth);
 
-          const matchesInItems =
-            Array.isArray(inv.items) &&
-            inv.items.some((it) => {
-              const itemYearText = it.month || it.headName || inv.month || inv.session;
-              if (hasYearMismatch(itemYearText, currentYear)) return false;
-              const itemIsTransport =
-                isTransportText(it.headName) || (!isTuitionText(it.headName) && isTransportText(inv.feeType));
-              const itemMatchesMonth = matchesMonth(it.month) || matchesMonth(it.headName);
-              return itemIsTransport && itemMatchesMonth;
-            });
+        if (!isBeforeTransportStart) {
+          const hasPaidTransportInInvoices = invoices.some((inv) => {
+            if (!isInvoiceSettled(inv)) return false;
 
-          if (matchesInItems) return true;
+            const matchesInItems =
+              Array.isArray(inv.items) &&
+              inv.items.some((it) => {
+                const itemYearText = it.month || it.headName || inv.month || inv.session;
+                if (hasYearMismatch(itemYearText, currentYear)) return false;
+                const itemIsTransport =
+                  isTransportText(it.headName) ||
+                  (!isTuitionText(it.headName) && !isCoachingText(it.headName) && isTransportText(inv.feeType));
+                const itemMatchesMonth = matchesMonth(it.month) || matchesMonth(it.headName);
+                return itemIsTransport && itemMatchesMonth;
+              });
 
-          if (hasYearMismatch(inv.month || inv.session, currentYear)) return false;
-          const matchesHeaderMonth = matchesMonth(inv.month) || matchesMonth(inv.feeType);
-          return matchesHeaderMonth && isTransportText(inv.feeType);
-        });
+            if (matchesInItems) return true;
 
-        const hasPaidTransportInPayments = studentPayments.some((p) => {
-          const linkedInv = invoices.find((i) => i.id === p.invoiceId);
-          if (linkedInv && linkedInv.dueAmount > 0 && linkedInv.status !== 'Paid') return false;
-          const matchedItems =
-            Array.isArray(p.items) &&
-            p.items.some((it) => {
-              if (hasYearMismatch(it.month || it.headName, currentYear)) return false;
-              return isTransportText(it.headName) && (matchesMonth(it.month) || matchesMonth(it.headName));
-            });
-          if (matchedItems) return true;
-          if (p.notes && !hasYearMismatch(p.notes, currentYear)) {
-            return isTransportText(p.notes) && matchesMonth(p.notes);
-          }
-          return false;
-        });
-
-        const hasPaidTransportInApprovedOnline = approvedOnlineRequests.some((r) => {
-          if (Array.isArray(r.items) && r.items.length > 0) {
-            return r.items.some((it) => {
-              if (hasYearMismatch(it.month || it.headName, currentYear)) return false;
-              return isTransportText(it.headName) && (matchesMonth(it.month) || matchesMonth(it.headName));
-            });
-          }
-          if (r.feeTitle && !hasYearMismatch(r.feeTitle, currentYear)) {
-            return isTransportText(r.feeTitle) && matchesMonth(r.feeTitle);
-          }
-          return false;
-        });
-
-        const hasPaidTransport =
-          hasPaidTransportInInvoices || hasPaidTransportInPayments || hasPaidTransportInApprovedOnline;
-
-        const alreadyInDueTransport = dues.some(
-          (d) =>
-            matchesMonth(d.month || d.headName) &&
-            isTransportText(d.headName)
-        );
-
-        if (!hasPaidTransport && !alreadyInDueTransport) {
-          dues.push({
-            id: `due_trans_${currentYear}_${mObj.key}_${student.id}`,
-            headName: `পরিবহন ফি (Transport Fee - ${mObj.nameBn} ${currentYear} • ${transport.routeName})`,
-            month: `${mObj.nameEn} ${currentYear}`,
-            dueDate: monthDueDate,
-            isOverdue: todayStr > monthDueDate,
-            amount: transport.monthlyFare,
+            if (hasYearMismatch(inv.month || inv.session, currentYear)) return false;
+            const matchesHeaderMonth = matchesMonth(inv.month) || matchesMonth(inv.feeType);
+            return matchesHeaderMonth && isTransportText(inv.feeType);
           });
+
+          const hasPaidTransportInPayments = studentPayments.some((p) => {
+            const linkedInv = invoices.find((i) => i.id === p.invoiceId);
+            if (linkedInv && linkedInv.dueAmount > 0 && linkedInv.status !== 'Paid') return false;
+            const matchedItems =
+              Array.isArray(p.items) &&
+              p.items.some((it) => {
+                if (hasYearMismatch(it.month || it.headName, currentYear)) return false;
+                return isTransportText(it.headName) && (matchesMonth(it.month) || matchesMonth(it.headName));
+              });
+            if (matchedItems) return true;
+            if (p.notes && !hasYearMismatch(p.notes, currentYear)) {
+              return isTransportText(p.notes) && matchesMonth(p.notes);
+            }
+            return false;
+          });
+
+          const hasPaidTransportInApprovedOnline = approvedOnlineRequests.some((r) => {
+            if (Array.isArray(r.items) && r.items.length > 0) {
+              return r.items.some((it) => {
+                if (hasYearMismatch(it.month || it.headName, currentYear)) return false;
+                return isTransportText(it.headName) && (matchesMonth(it.month) || matchesMonth(it.headName));
+              });
+            }
+            if (r.feeTitle && !hasYearMismatch(r.feeTitle, currentYear)) {
+              return isTransportText(r.feeTitle) && matchesMonth(r.feeTitle);
+            }
+            return false;
+          });
+
+          const hasPaidTransport =
+            hasPaidTransportInInvoices || hasPaidTransportInPayments || hasPaidTransportInApprovedOnline;
+
+          const alreadyInDueTransport = dues.some(
+            (d) =>
+              matchesMonth(d.month || d.headName) &&
+              isTransportText(d.headName)
+          );
+
+          if (!hasPaidTransport && !alreadyInDueTransport) {
+            dues.push({
+              id: `due_trans_${currentYear}_${mObj.key}_${student.id}`,
+              headName: `পরিবহন ফি (Transport Fee - ${mObj.nameBn} ${currentYear} • ${transport.routeName})`,
+              month: `${mObj.nameEn} ${currentYear}`,
+              dueDate: monthDueDate,
+              isOverdue: todayStr > monthDueDate,
+              amount: transport.monthlyFare,
+            });
+          }
+        }
+      }
+
+      // C. Coaching Fee Check (for students with active coaching enrollment)
+      if (coaching && coaching.status === 'active' && coaching.monthlyFee > 0) {
+        const coachingStartMonth = (coaching.startMonth || '').trim().slice(0, 7);
+        const isBeforeCoachingStart = Boolean(coachingStartMonth && monthKey < coachingStartMonth);
+
+        if (!isBeforeCoachingStart) {
+          const hasPaidCoachingInInvoices = invoices.some((inv) => {
+            if (!isInvoiceSettled(inv)) return false;
+
+            const matchesInItems =
+              Array.isArray(inv.items) &&
+              inv.items.some((it) => {
+                const itemYearText = it.month || it.headName || inv.month || inv.session;
+                if (hasYearMismatch(itemYearText, currentYear)) return false;
+                const itemIsCoaching =
+                  isCoachingText(it.headName) ||
+                  (!isTuitionText(it.headName) && !isTransportText(it.headName) && isCoachingText(inv.feeType));
+                const itemMatchesMonth = matchesMonth(it.month) || matchesMonth(it.headName);
+                return itemIsCoaching && itemMatchesMonth;
+              });
+
+            if (matchesInItems) return true;
+
+            if (hasYearMismatch(inv.month || inv.session, currentYear)) return false;
+            const matchesHeaderMonth = matchesMonth(inv.month) || matchesMonth(inv.feeType);
+            return matchesHeaderMonth && isCoachingText(inv.feeType);
+          });
+
+          const hasPaidCoachingInPayments = studentPayments.some((p) => {
+            const linkedInv = invoices.find((i) => i.id === p.invoiceId);
+            if (linkedInv && linkedInv.dueAmount > 0 && linkedInv.status !== 'Paid') return false;
+            const matchedItems =
+              Array.isArray(p.items) &&
+              p.items.some((it) => {
+                if (hasYearMismatch(it.month || it.headName, currentYear)) return false;
+                return isCoachingText(it.headName) && (matchesMonth(it.month) || matchesMonth(it.headName));
+              });
+            if (matchedItems) return true;
+            if (p.notes && !hasYearMismatch(p.notes, currentYear)) {
+              return isCoachingText(p.notes) && matchesMonth(p.notes);
+            }
+            return false;
+          });
+
+          const hasPaidCoachingInApprovedOnline = approvedOnlineRequests.some((r) => {
+            if (Array.isArray(r.items) && r.items.length > 0) {
+              return r.items.some((it) => {
+                if (hasYearMismatch(it.month || it.headName, currentYear)) return false;
+                return isCoachingText(it.headName) && (matchesMonth(it.month) || matchesMonth(it.headName));
+              });
+            }
+            if (r.feeTitle && !hasYearMismatch(r.feeTitle, currentYear)) {
+              return isCoachingText(r.feeTitle) && matchesMonth(r.feeTitle);
+            }
+            return false;
+          });
+
+          const hasPaidCoaching =
+            hasPaidCoachingInInvoices || hasPaidCoachingInPayments || hasPaidCoachingInApprovedOnline;
+
+          const alreadyInDueCoaching = dues.some(
+            (d) =>
+              matchesMonth(d.month || d.headName) &&
+              isCoachingText(d.headName)
+          );
+
+          if (!hasPaidCoaching && !alreadyInDueCoaching) {
+            const batchSuffix = coaching.batchName ? ` • ${coaching.batchName}` : '';
+            dues.push({
+              id: `due_coach_${currentYear}_${mObj.key}_${student.id}`,
+              headName: `কোচিং ফি (Coaching Fee - ${mObj.nameBn} ${currentYear}${batchSuffix})`,
+              month: `${mObj.nameEn} ${currentYear}`,
+              dueDate: monthDueDate,
+              isOverdue: todayStr > monthDueDate,
+              amount: coaching.monthlyFee,
+            });
+          }
         }
       }
     });
@@ -5011,6 +5146,7 @@ export const StorageService = {
         JSON.stringify({
           routes: this.getRoutes(),
           studentTransports: this.getStudentTransports(),
+          studentCoachings: this.getStudentCoachings(),
           inventory: this.getInventory(),
           expenses: this.getExpenses(),
           staffSalaries: this.getStaffSalaries(),

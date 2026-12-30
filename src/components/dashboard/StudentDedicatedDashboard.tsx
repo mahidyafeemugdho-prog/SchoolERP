@@ -52,6 +52,7 @@ import {
   Calendar,
   BarChart3,
   GraduationCap,
+  Bus,
   Building,
   Phone,
   KeyRound,
@@ -917,6 +918,16 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
     [student, syncTick, onlineRequests]
   );
 
+  const coachingInfo = useMemo(
+    () => StorageService.getStudentCoachingByStudentId(student.id),
+    [student.id, syncTick]
+  );
+
+  const transportInfo = useMemo(
+    () => StorageService.getStudentTransportByStudentId(student.id),
+    [student.id, syncTick]
+  );
+
   useEffect(() => {
     const handleSync = () => {
       setSyncTick((n) => n + 1);
@@ -925,9 +936,13 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
     };
     window.addEventListener('school_cloud_data_synced', handleSync);
     window.addEventListener('school_class_fees_updated', handleSync);
+    window.addEventListener('school_student_coachings_updated', handleSync);
+    window.addEventListener('school_student_transports_updated', handleSync);
     return () => {
       window.removeEventListener('school_cloud_data_synced', handleSync);
       window.removeEventListener('school_class_fees_updated', handleSync);
+      window.removeEventListener('school_student_coachings_updated', handleSync);
+      window.removeEventListener('school_student_transports_updated', handleSync);
     };
   }, []);
 
@@ -3379,7 +3394,23 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                   কোন কোন ফি খাতে কত টাকা বকেয়া রয়েছে ও জমার শেষ তারিখ
                 </p>
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {coachingInfo && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span>
+                      কোচিং{coachingInfo.batchName ? ` (${coachingInfo.batchName})` : ''}: {formatTaka(coachingInfo.monthlyFee)}/মাস
+                    </span>
+                  </span>
+                )}
+                {transportInfo && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
+                    <Bus className="w-3.5 h-3.5" />
+                    <span>
+                      পরিবহন{transportInfo.routeName ? ` (${transportInfo.routeName})` : ''}: {formatTaka(transportInfo.monthlyFare)}/মাস
+                    </span>
+                  </span>
+                )}
                 <span className="px-2.5 py-1 rounded-full text-xs font-black bg-rose-100 text-rose-800">
                   {toBnNumber(studentDues.length)} টি বকেয়া
                 </span>

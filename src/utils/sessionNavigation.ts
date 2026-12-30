@@ -58,7 +58,7 @@ export const VALID_FEES_SUBTABS: ReadonlySet<string> = new Set<string>([
   'online_approvals',
   'class_fees',
   'concessions',
-  'scheduled_fees',
+  'coaching_fees',
   'transport_fees',
   'collection',
   'invoices',
@@ -113,6 +113,9 @@ export function resolveInitialActiveTab(role: UserRole, savedTab: string | null 
 }
 
 export function resolveInitialFeesSubTab(savedSubTab: string | null | undefined): string {
+  if (savedSubTab === 'scheduled_fees') {
+    return 'coaching_fees';
+  }
   if (savedSubTab && VALID_FEES_SUBTABS.has(savedSubTab)) {
     return savedSubTab;
   }

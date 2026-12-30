@@ -64,6 +64,7 @@ type FeeKind =
   | 'admission'
   | 'session'
   | 'transport'
+  | 'coaching'
   | 'tour'
   | 'sports'
   | 'custom';
@@ -104,6 +105,12 @@ function detectFeeKind(cleanText: string): FeeKind {
     cleanText.includes('busfee')
   ) {
     return 'transport';
+  }
+  if (
+    cleanText.includes('কোচিং') ||
+    cleanText.includes('coaching')
+  ) {
+    return 'coaching';
   }
   if (cleanText.includes('শিক্ষাসফর') || cleanText.includes('studytour')) {
     return 'tour';
@@ -215,7 +222,7 @@ function matchSingleEntry(
     return true;
   }
 
-  if (targetKind === 'tuition' || targetKind === 'transport') {
+  if (targetKind === 'tuition' || targetKind === 'transport' || targetKind === 'coaching') {
     const targetMonth = extractCalendarMonth(`${targetTitles.join(' ')} ${targetPeriod}`);
     const existingMonth = extractCalendarMonth(`${existingTitle} ${existingPeriod}`);
     if (targetMonth && existingMonth) {

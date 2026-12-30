@@ -25,6 +25,7 @@ import {
   ClassFeeConfig,
   ScheduledFee,
   StudentTransport,
+  StudentCoaching,
   WebsiteMessage,
   HomeworkSubmission,
   AttendanceRuleConfig,
@@ -106,6 +107,7 @@ export const initialFeeHeads: FeeHead[] = [
   { id: 'fh_4', nameEn: 'Session Charge', nameBn: 'সেশন চার্জ', code: 'SESS', frequency: 'Annual', defaultAmount: 4000 },
   { id: 'fh_5', nameEn: 'Computer & Lab Fee', nameBn: 'কম্পিউটার ও ল্যাব ফি', code: 'LAB', frequency: 'Monthly', defaultAmount: 300 },
   { id: 'fh_6', nameEn: 'Transport Fee', nameBn: 'পরিবহন ফি', code: 'TRANS', frequency: 'Monthly', defaultAmount: 1500 },
+  { id: 'fh_7', nameEn: 'Coaching Fee', nameBn: 'কোচিং ফি', code: 'COACH', frequency: 'Monthly', defaultAmount: 1000 },
 ];
 
 export const initialInvoices: FeeInvoice[] = [];
@@ -373,6 +375,8 @@ export const initialClassFeeConfigs: ClassFeeConfig[] = [
 export const initialScheduledFees: ScheduledFee[] = [];
 
 export const initialStudentTransports: StudentTransport[] = [];
+
+export const initialStudentCoachings: StudentCoaching[] = [];
 
 export const initialWebsiteMessages: WebsiteMessage[] = [];
 

@@ -1,4 +1,4 @@
-import { ClassFeeConfig, FeeInvoice, FeeItem, FeePayment, OnlinePaymentRequest, Student, StudentFeeConcession, StudentTransport } from '../types';
+import { ClassFeeConfig, FeeInvoice, FeeItem, FeePayment, OnlinePaymentRequest, Student, StudentCoaching, StudentFeeConcession, StudentTransport } from '../types';
 import { safeGetLocalStorage, safeSetLocalStorage } from './storageHelper';
 import { matchesFeeHeadTitle } from './feeDuplicateCheck';
 
@@ -217,7 +217,7 @@ export function notifyClassFeesUpdated(): void {
 
 export interface ClassFeePresetItem {
   id: string;
-  sourceType: 'standard' | 'custom' | 'transport' | 'activity';
+  sourceType: 'standard' | 'custom' | 'transport' | 'coaching' | 'activity';
   sourceKey: string;
   nameEn: string;
   nameBn: string;
@@ -452,6 +452,7 @@ export function buildClassFeePresetItems(params: {
   hiddenStandardColumns?: string[];
   customColumns?: CustomFeeColumn[];
   transport?: StudentTransport | null;
+  coaching?: StudentCoaching | null;
   standardDeadlines?: Record<string, StandardFeeDeadline>;
   includeFallbackActivities?: boolean;
   isNewAdmission?: boolean;
@@ -462,6 +463,7 @@ export function buildClassFeePresetItems(params: {
     hiddenStandardColumns = [],
     customColumns = [],
     transport = null,
+    coaching = null,
     standardDeadlines = {},
     includeFallbackActivities = false,
     isNewAdmission = true,
@@ -471,6 +473,9 @@ export function buildClassFeePresetItems(params: {
   const hiddenSet = new Set(hiddenStandardColumns);
   const hasActiveTransport = Boolean(
     transport && transport.status === 'active' && Number(transport.monthlyFare) > 0
+  );
+  const hasActiveCoaching = Boolean(
+    coaching && coaching.status === 'active' && Number(coaching.monthlyFee) > 0
   );
   const items: ClassFeePresetItem[] = [];
 
@@ -513,6 +518,11 @@ export function buildClassFeePresetItems(params: {
       tokenBn.includes('পরিবহন');
     // Only show transport-related custom fees to students actively enrolled in transport
     if (isTransportCustom && !hasActiveTransport) continue;
+    const isCoachingCustom =
+      tokenEn.includes('coaching') ||
+      tokenBn.includes('coaching') ||
+      tokenBn.includes('কোচিং');
+    if (isCoachingCustom && !hasActiveCoaching) continue;
     customTokens.add(tokenEn);
     customTokens.add(tokenBn);
     items.push({
@@ -553,6 +563,23 @@ export function buildClassFeePresetItems(params: {
           defaultAmount: 1500,
         });
       }
+    }
+  }
+
+  // Coaching preset (reflects student's assigned monthly coaching fee if active)
+  if (!hiddenSet.has('coaching')) {
+    const hasCustomCoaching = Array.from(customTokens).some(
+      (t) => t.includes('coaching') || t.includes('কোচিং')
+    );
+    if (!hasCustomCoaching && hasActiveCoaching && coaching) {
+      items.push({
+        id: 'coaching',
+        sourceType: 'coaching',
+        sourceKey: 'coaching',
+        nameEn: 'Coaching Fee',
+        nameBn: 'কোচিং ফি',
+        defaultAmount: Number(coaching.monthlyFee),
+      });
     }
   }
 

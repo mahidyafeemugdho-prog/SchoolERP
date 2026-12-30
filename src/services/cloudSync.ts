@@ -204,6 +204,7 @@ export const DATA_SLICES = {
     'school_erp_class_fees',
     'school_erp_scheduled_fees',
     'school_erp_student_transports',
+    'school_erp_student_coachings',
     'school_erp_invoices',
     'school_erp_payments',
     'school_erp_expenses',

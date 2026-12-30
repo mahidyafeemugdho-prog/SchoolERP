@@ -351,8 +351,29 @@ export interface StudentTransport {
   routeName: string;
   pickupPoint: string;
   monthlyFare: number;
+  startMonth?: string; // YYYY-MM (prevents unwanted backdated transport dues)
   assignedDate: string;
   status: 'active' | 'inactive';
+}
+
+export interface StudentCoaching {
+  id: string;
+  studentId: string;
+  studentName: string;
+  studentNameBn: string;
+  className: ClassLevel;
+  section: string;
+  roll: string;
+  guardianPhone: string;
+  batchName?: string;
+  subjects?: string;
+  schedule?: string;
+  teacherName?: string;
+  monthlyFee: number;
+  startMonth: string; // YYYY-MM (prevents unwanted backdated coaching dues)
+  assignedDate: string; // YYYY-MM-DD
+  status: 'active' | 'inactive';
+  notes?: string;
 }
 
 export interface ExamScheduleItem {

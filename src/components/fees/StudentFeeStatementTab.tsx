@@ -161,6 +161,11 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
     return StorageService.getStudentTransportByStudentId(selectedStudent.id);
   }, [selectedStudent]);
 
+  const coachingInfo = useMemo(() => {
+    if (!selectedStudent) return null;
+    return StorageService.getStudentCoachingByStudentId(selectedStudent.id);
+  }, [selectedStudent]);
+
   // ==================== BULK COMPUTATIONS ====================
   const allStatementEntries = useMemo(
     () =>
@@ -507,6 +512,13 @@ export const StudentFeeStatementTab: React.FC<StudentFeeStatementTabProps> = ({
                           {transportInfo && (
                             <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-400/30 rounded font-semibold text-[10px]">
                               Bus: {transportInfo.routeName} ({formatTaka(transportInfo.monthlyFare)}/mo)
+                            </span>
+                          )}
+                          {coachingInfo && (
+                            <span className="px-2 py-0.5 bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 rounded font-semibold text-[10px]">
+                              {language === 'bn'
+                                ? `কোচিং${coachingInfo.batchName ? `: ${coachingInfo.batchName}` : ''} (${formatTaka(coachingInfo.monthlyFee)}/মাস)`
+                                : `Coaching${coachingInfo.batchName ? `: ${coachingInfo.batchName}` : ''} (${formatTaka(coachingInfo.monthlyFee)}/mo)`}
                             </span>
                           )}
                         </div>

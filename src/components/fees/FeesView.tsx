@@ -7,7 +7,7 @@ import { ClassInfo, FeeInvoice, FeePayment, Expense, ExpenseLineItem, Student, F
 import { formatClassOptionLabel, getManagedClassList, resolveEffectiveStudentGroup } from '../../utils/academicClasses';
 import { normalizeSectionCode } from '../../utils/studentSort';
 import { ClassFeeSetupTab } from './ClassFeeSetupTab';
-import { ScheduledFeesTab } from './ScheduledFeesTab';
+import { CoachingStudentsTab } from './CoachingStudentsTab';
 import { TransportStudentsTab } from './TransportStudentsTab';
 import { FeeConcessionsTab } from './FeeConcessionsTab';
 import { StudentFeeStatementTab } from './StudentFeeStatementTab';
@@ -114,6 +114,7 @@ import {
   Download,
   Lock,
   KeyRound,
+  GraduationCap,
 } from 'lucide-react';
 
 const MONTH_NAMES = [
@@ -186,7 +187,7 @@ export type FeesSubTab =
   | 'online_approvals'
   | 'class_fees'
   | 'concessions'
-  | 'scheduled_fees'
+  | 'coaching_fees'
   | 'transport_fees'
   | 'collection'
   | 'invoices'
@@ -264,11 +265,15 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     window.addEventListener('school_income_vouchers_updated', handleIncomeVoucherUpdate);
     window.addEventListener('school_classes_updated', handleClassesUpdated);
     window.addEventListener(CLASS_FEES_UPDATED_EVENT, handleClassFeesUpdated);
+    window.addEventListener('school_student_coachings_updated', handleSync);
+    window.addEventListener('school_student_transports_updated', handleSync);
     return () => {
       window.removeEventListener('school_cloud_data_synced', handleSync);
       window.removeEventListener('school_income_vouchers_updated', handleIncomeVoucherUpdate);
       window.removeEventListener('school_classes_updated', handleClassesUpdated);
       window.removeEventListener(CLASS_FEES_UPDATED_EVENT, handleClassFeesUpdated);
+      window.removeEventListener('school_student_coachings_updated', handleSync);
+      window.removeEventListener('school_student_transports_updated', handleSync);
     };
   }, []);
   const [onlineStatusFilter, setOnlineStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -366,8 +371,12 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   // Line items for the new invoice (starts empty until cashier explicitly selects fee items)
   const [invoiceItems, setInvoiceItems] = useState<FeeItem[]>([]);
 
-  // Selected multi-months for quick tuition fee addition
+  // Selected multi-months for quick tuition, coaching & transport fee addition
   const [selectedMonths, setSelectedMonths] = useState<string[]>([]);
+  const [selectedCoachingMonths, setSelectedCoachingMonths] = useState<string[]>([]);
+  const [coachingMonthlyRate, setCoachingMonthlyRate] = useState<number>(1000);
+  const [selectedTransportMonths, setSelectedTransportMonths] = useState<string[]>([]);
+  const [transportMonthlyRate, setTransportMonthlyRate] = useState<number>(1500);
   const [academicYear, setAcademicYear] = useState<string>(() => schoolProfile.currentSession || '2026');
   const [monthlyTuitionRate, setMonthlyTuitionRate] = useState<number>(() => {
     const s = students.find((st) => (st.status || 'active') === 'active') || students[0];
@@ -1018,11 +1027,35 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     return StorageService.getStudentTransportByStudentId(selectedStudent.id);
   }, [selectedStudent, syncTick, activeTab]);
 
-  // Selected student's comprehensive dues (unpaid invoices + overdue scheduled fees + transport)
+  // Selected student's active coaching enrollment if any
+  const selectedStudentCoaching = useMemo(() => {
+    if (!selectedStudent) return undefined;
+    return StorageService.getStudentCoachingByStudentId(selectedStudent.id);
+  }, [selectedStudent, syncTick, activeTab]);
+
+  // Selected student's comprehensive dues (unpaid invoices + overdue scheduled fees + transport + coaching)
   const studentAllDues = useMemo(() => {
     if (!selectedStudent) return [];
     return StorageService.getStudentDueFees(selectedStudent);
   }, [selectedStudent, invoices, payments, onlineRequests, syncTick]);
+
+  const selectedStudentCoachingDueTotal = useMemo(() => {
+    return studentAllDues
+      .filter((d) => {
+        const t = (d.headName || '').normalize('NFC').toLowerCase();
+        return t.includes('coaching') || t.includes('কোচিং');
+      })
+      .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+  }, [studentAllDues]);
+
+  const selectedStudentTransportDueTotal = useMemo(() => {
+    return studentAllDues
+      .filter((d) => {
+        const t = (d.headName || '').normalize('NFC').toLowerCase();
+        return t.includes('transport') || t.includes('পরিবহন');
+      })
+      .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+  }, [studentAllDues]);
 
   // Filter out dues that are ALREADY included in current invoice builder
   const pendingDuesToDisplay = useMemo(() => {
@@ -1066,7 +1099,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
   // Total student dues
   const studentTotalDueAmount = studentAllDues.reduce((sum, d) => sum + d.amount, 0);
 
-  // Compute which months student has already paid for the selected academicYear
+  // Compute which months student has already paid TUITION for the selected academicYear
   const paidMonthsForSelectedStudent = useMemo(() => {
     if (!selectedStudent) return new Set<string>();
     const paidSet = new Set<string>();
@@ -1077,22 +1110,32 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       const m = String(txt || '').match(/\b(20\d{2})\b/);
       return m ? m[1] : null;
     };
+    const isNonTuition = (txt: string) => {
+      const low = txt.toLowerCase();
+      return low.includes('coaching') || low.includes('কোচিং') || low.includes('transport') || low.includes('পরিবহন');
+    };
     studentInvoices.forEach((inv) => {
       const feeTypeNorm = (inv.feeType || '').normalize('NFC');
       const monthNorm = (inv.month || '').normalize('NFC');
       const invYear = (inv.session || '').trim() || extractYear(inv.month) || extractYear(inv.feeType);
+      const hasItems = Array.isArray(inv.items) && inv.items.length > 0;
       MONTH_NAMES.forEach((m) => {
         const mBn = (MONTH_NAMES_BN[m] || '').normalize('NFC');
         const matchInType =
+          !hasItems &&
+          !isNonTuition(feeTypeNorm) &&
           (feeTypeNorm.includes(m) || (mBn && feeTypeNorm.includes(mBn))) &&
           (!invYear || invYear === academicYear);
         const matchInMonth =
+          !hasItems &&
+          !isNonTuition(feeTypeNorm) &&
           (monthNorm.includes(m) || (mBn && monthNorm.includes(mBn))) &&
           (!invYear || invYear === academicYear);
         const matchInItems =
-          inv.items &&
-          inv.items.some((it) => {
+          hasItems &&
+          inv.items!.some((it) => {
             const headNorm = (it.headName || '').normalize('NFC');
+            if (isNonTuition(headNorm)) return false;
             const itemMonthNorm = (it.month || '').normalize('NFC');
             const itemYear = extractYear(it.month) || extractYear(it.headName) || invYear;
             if (itemYear && itemYear !== academicYear) return false;
@@ -1110,6 +1153,136 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     });
     return paidSet;
   }, [selectedStudent, invoices, academicYear]);
+
+  // Compute which months student has already paid COACHING FEE for the selected academicYear
+  const paidCoachingMonthsForSelectedStudent = useMemo(() => {
+    if (!selectedStudent) return new Set<string>();
+    const paidSet = new Set<string>();
+    const studentInvoices = invoices.filter(
+      (i) => (i.studentId === selectedStudent.id || i.studentId === selectedStudent.studentId) && (i.status === 'Paid' || i.paidAmount > 0)
+    );
+    const extractYear = (txt?: string): string | null => {
+      const m = String(txt || '').match(/\b(20\d{2})\b/);
+      return m ? m[1] : null;
+    };
+    const isCoaching = (txt: string) => {
+      const low = txt.toLowerCase();
+      return low.includes('coaching') || low.includes('কোচিং');
+    };
+    studentInvoices.forEach((inv) => {
+      const feeTypeNorm = (inv.feeType || '').normalize('NFC');
+      const monthNorm = (inv.month || '').normalize('NFC');
+      const invYear = (inv.session || '').trim() || extractYear(inv.month) || extractYear(inv.feeType);
+      const hasItems = Array.isArray(inv.items) && inv.items.length > 0;
+      MONTH_NAMES.forEach((m) => {
+        const mBn = (MONTH_NAMES_BN[m] || '').normalize('NFC');
+        const matchHeader =
+          !hasItems &&
+          isCoaching(feeTypeNorm) &&
+          (!invYear || invYear === academicYear) &&
+          (feeTypeNorm.includes(m) || (mBn && feeTypeNorm.includes(mBn)) || monthNorm.includes(m) || (mBn && monthNorm.includes(mBn)));
+        const matchInItems =
+          hasItems &&
+          inv.items!.some((it) => {
+            const headNorm = (it.headName || '').normalize('NFC');
+            if (!isCoaching(headNorm)) return false;
+            const itemMonthNorm = (it.month || '').normalize('NFC');
+            const itemYear = extractYear(it.month) || extractYear(it.headName) || invYear;
+            if (itemYear && itemYear !== academicYear) return false;
+            return (
+              headNorm.includes(m) ||
+              (mBn && headNorm.includes(mBn)) ||
+              itemMonthNorm.includes(m) ||
+              (mBn && itemMonthNorm.includes(mBn))
+            );
+          });
+        if (matchHeader || matchInItems) {
+          paidSet.add(m);
+        }
+      });
+    });
+    return paidSet;
+  }, [selectedStudent, invoices, academicYear]);
+
+  // Compute which months student has already paid TRANSPORT FEE for the selected academicYear
+  const paidTransportMonthsForSelectedStudent = useMemo(() => {
+    if (!selectedStudent) return new Set<string>();
+    const paidSet = new Set<string>();
+    const studentInvoices = invoices.filter(
+      (i) => (i.studentId === selectedStudent.id || i.studentId === selectedStudent.studentId) && (i.status === 'Paid' || i.paidAmount > 0)
+    );
+    const extractYear = (txt?: string): string | null => {
+      const m = String(txt || '').match(/\b(20\d{2})\b/);
+      return m ? m[1] : null;
+    };
+    const isTransport = (txt: string) => {
+      const low = txt.toLowerCase();
+      return low.includes('transport') || low.includes('পরিবহন') || low.includes('bus fee') || low.includes('বাস ফি');
+    };
+    studentInvoices.forEach((inv) => {
+      const feeTypeNorm = (inv.feeType || '').normalize('NFC');
+      const monthNorm = (inv.month || '').normalize('NFC');
+      const invYear = (inv.session || '').trim() || extractYear(inv.month) || extractYear(inv.feeType);
+      const hasItems = Array.isArray(inv.items) && inv.items.length > 0;
+      MONTH_NAMES.forEach((m) => {
+        const mBn = (MONTH_NAMES_BN[m] || '').normalize('NFC');
+        const matchHeader =
+          !hasItems &&
+          isTransport(feeTypeNorm) &&
+          (!invYear || invYear === academicYear) &&
+          (feeTypeNorm.includes(m) || (mBn && feeTypeNorm.includes(mBn)) || monthNorm.includes(m) || (mBn && monthNorm.includes(mBn)));
+        const matchInItems =
+          hasItems &&
+          inv.items!.some((it) => {
+            const headNorm = (it.headName || '').normalize('NFC');
+            if (!isTransport(headNorm)) return false;
+            const itemMonthNorm = (it.month || '').normalize('NFC');
+            const itemYear = extractYear(it.month) || extractYear(it.headName) || invYear;
+            if (itemYear && itemYear !== academicYear) return false;
+            return (
+              headNorm.includes(m) ||
+              (mBn && headNorm.includes(mBn)) ||
+              itemMonthNorm.includes(m) ||
+              (mBn && itemMonthNorm.includes(mBn))
+            );
+          });
+        if (matchHeader || matchInItems) {
+          paidSet.add(m);
+        }
+      });
+    });
+    return paidSet;
+  }, [selectedStudent, invoices, academicYear]);
+
+  // Compute due months for the selected academicYear across Tuition, Coaching, and Transport
+  const dueMonthsByCategory = useMemo(() => {
+    const tuition = new Set<string>();
+    const coaching = new Set<string>();
+    const transport = new Set<string>();
+    studentAllDues.forEach((d) => {
+      const head = (d.headName || '').normalize('NFC');
+      const headLow = head.toLowerCase();
+      const monthField = (d.month || '').normalize('NFC');
+      const combined = `${head} ${monthField}`;
+      const yrMatch = combined.match(/\b(20\d{2})\b/);
+      if (yrMatch && yrMatch[1] !== academicYear) return;
+
+      const isCoach = headLow.includes('coaching') || headLow.includes('কোচিং');
+      const isTrans = headLow.includes('transport') || headLow.includes('পরিবহন');
+      const isTuit = !isCoach && !isTrans && (headLow.includes('tuition') || headLow.includes('টিউশন') || headLow.includes('বেতন'));
+      if (!isCoach && !isTrans && !isTuit) return;
+
+      MONTH_NAMES.forEach((m) => {
+        const mBn = (MONTH_NAMES_BN[m] || '').normalize('NFC');
+        if (combined.toLowerCase().includes(m.toLowerCase()) || (mBn && combined.includes(mBn))) {
+          if (isCoach) coaching.add(m);
+          else if (isTrans) transport.add(m);
+          else tuition.add(m);
+        }
+      });
+    });
+    return { tuition, coaching, transport };
+  }, [studentAllDues, academicYear]);
 
   // Duplicate Fee Alert State
   const [duplicateWarning, setDuplicateWarning] = useState<{
@@ -1160,12 +1333,26 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       // Reset invoice items when switching to another student so no items are pre-selected
       setInvoiceItems([]);
       setSelectedMonths([]);
+      setSelectedCoachingMonths([]);
+      setSelectedTransportMonths([]);
       setDiscountAmount(0);
       setDiscountReason('');
       setLateFineAmount(0);
       setIsManualPaidAmount(false);
     }
   }, [selectedStudent?.id, selectedStudent?.className, selectedStudent?.session, selectedStudent?.feeConcession]);
+
+  useEffect(() => {
+    if (selectedStudentCoaching && selectedStudentCoaching.monthlyFee > 0) {
+      setCoachingMonthlyRate(selectedStudentCoaching.monthlyFee);
+    }
+  }, [selectedStudentCoaching?.id, selectedStudentCoaching?.monthlyFee]);
+
+  useEffect(() => {
+    if (selectedStudentTransport && selectedStudentTransport.monthlyFare > 0) {
+      setTransportMonthlyRate(selectedStudentTransport.monthlyFare);
+    }
+  }, [selectedStudentTransport?.id, selectedStudentTransport?.monthlyFare]);
 
   useEffect(() => {
     if (!selectedStudent) return;
@@ -1256,7 +1443,101 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
     executeToggleMonth(month);
   };
 
-  // Dynamic presets that reflect current student's class, admission fee, custom fees, hidden columns, and transport
+  const executeToggleCoachingMonth = (month: string) => {
+    const updatedMonths = selectedCoachingMonths.includes(month)
+      ? selectedCoachingMonths.filter((m) => m !== month)
+      : [...selectedCoachingMonths, month];
+    setSelectedCoachingMonths(updatedMonths);
+
+    const otherItems = invoiceItems.filter((item) => {
+      const low = item.headName.toLowerCase();
+      return !low.includes('coaching fee') && !low.includes('কোচিং ফি');
+    });
+    const batchSuffix = selectedStudentCoaching?.batchName ? ` • ${selectedStudentCoaching.batchName}` : '';
+    const newCoachingItems: FeeItem[] = updatedMonths.map((m) => ({
+      id: `coaching_${m}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      headName: `কোচিং ফি (Coaching Fee - ${MONTH_NAMES_BN[m] || m} ${academicYear}${batchSuffix})`,
+      month: `${m} ${academicYear}`,
+      amount: coachingMonthlyRate,
+    }));
+
+    setInvoiceItems([...otherItems, ...newCoachingItems]);
+    setIsManualPaidAmount(false);
+  };
+
+  const handleToggleCoachingMonth = (month: string) => {
+    if (!selectedCoachingMonths.includes(month) && paidCoachingMonthsForSelectedStudent.has(month)) {
+      const dup = checkDuplicateFee(`কোচিং ফি (${MONTH_NAMES_BN[month] || month})`, `${month} ${academicYear}`, ['Coaching Fee']);
+      setDuplicateWarning({
+        isOpen: true,
+        feeItemName: `কোচিং ফি (${MONTH_NAMES_BN[month] || month} ${academicYear})`,
+        month: `${month} ${academicYear}`,
+        amount: coachingMonthlyRate,
+        existingRecord: dup.record || {
+          feeName: `কোচিং ফি (${MONTH_NAMES_BN[month] || month})`,
+          invoiceNo: 'পূর্ববর্তী ইনভয়েস',
+          date: academicYear,
+          amount: coachingMonthlyRate,
+          status: 'Paid',
+        },
+        onConfirmAdd: () => {
+          executeToggleCoachingMonth(month);
+          setDuplicateWarning(null);
+        },
+      });
+      return;
+    }
+    executeToggleCoachingMonth(month);
+  };
+
+  const executeToggleTransportMonth = (month: string) => {
+    const updatedMonths = selectedTransportMonths.includes(month)
+      ? selectedTransportMonths.filter((m) => m !== month)
+      : [...selectedTransportMonths, month];
+    setSelectedTransportMonths(updatedMonths);
+
+    const otherItems = invoiceItems.filter((item) => {
+      const low = item.headName.toLowerCase();
+      return !low.includes('transport fee') && !low.includes('পরিবহন ফি');
+    });
+    const routeSuffix = selectedStudentTransport?.routeName ? ` • ${selectedStudentTransport.routeName}` : '';
+    const newTransportItems: FeeItem[] = updatedMonths.map((m) => ({
+      id: `transport_${m}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      headName: `পরিবহন ফি (Transport Fee - ${MONTH_NAMES_BN[m] || m} ${academicYear}${routeSuffix})`,
+      month: `${m} ${academicYear}`,
+      amount: transportMonthlyRate,
+    }));
+
+    setInvoiceItems([...otherItems, ...newTransportItems]);
+    setIsManualPaidAmount(false);
+  };
+
+  const handleToggleTransportMonth = (month: string) => {
+    if (!selectedTransportMonths.includes(month) && paidTransportMonthsForSelectedStudent.has(month)) {
+      const dup = checkDuplicateFee(`পরিবহন ফি (${MONTH_NAMES_BN[month] || month})`, `${month} ${academicYear}`, ['Transport Fee']);
+      setDuplicateWarning({
+        isOpen: true,
+        feeItemName: `পরিবহন ফি (${MONTH_NAMES_BN[month] || month} ${academicYear})`,
+        month: `${month} ${academicYear}`,
+        amount: transportMonthlyRate,
+        existingRecord: dup.record || {
+          feeName: `পরিবহন ফি (${MONTH_NAMES_BN[month] || month})`,
+          invoiceNo: 'পূর্ববর্তী ইনভয়েস',
+          date: academicYear,
+          amount: transportMonthlyRate,
+          status: 'Paid',
+        },
+        onConfirmAdd: () => {
+          executeToggleTransportMonth(month);
+          setDuplicateWarning(null);
+        },
+      });
+      return;
+    }
+    executeToggleTransportMonth(month);
+  };
+
+  // Dynamic presets that reflect current student's class, admission fee, custom fees, hidden columns, transport & coaching
   const dynamicPresets = useMemo(() => {
     const hiddenCols = getHiddenStandardFeeColumns();
     const customCols = getCustomFeeColumns();
@@ -1266,6 +1547,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       tuition: BookOpen,
       session: Building,
       transport: Bus,
+      coaching: GraduationCap,
       tour: Sparkles,
       sports: Sparkles,
     };
@@ -1279,6 +1561,10 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       ? StorageService.getStudentTransportByStudentId(selectedStudent.id)
       : null;
 
+    const coaching = selectedStudent
+      ? StorageService.getStudentCoachingByStudentId(selectedStudent.id)
+      : null;
+
     const isNewAdmission = isNewAdmissionStudent(selectedStudent, academicYear);
     const studentEffectiveTuition = resolveStudentMonthlyTuition(
       selectedStudent,
@@ -1290,6 +1576,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       hiddenStandardColumns: hiddenCols,
       customColumns: customCols,
       transport,
+      coaching,
       standardDeadlines,
       includeFallbackActivities: false,
       isNewAdmission,
@@ -1528,6 +1815,8 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
         // Reset items for next collection (leave empty until next selection)
         setInvoiceItems([]);
         setSelectedMonths([]);
+        setSelectedCoachingMonths([]);
+        setSelectedTransportMonths([]);
         setDiscountAmount(0);
         setDiscountReason('');
         setLateFineAmount(0);
@@ -2378,18 +2667,26 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
       onClick: () => setActiveTab('concessions'),
     },
     {
-      id: 'scheduled_fees',
-      label: language === 'bn' ? 'ফি শিডিউল' : 'Fee Deadlines',
-      icon: Clock,
+      id: 'coaching_fees',
+      label: language === 'bn' ? 'কোচিং ফি' : 'Coaching Fees',
+      icon: GraduationCap,
       color: 'amber',
-      active: activeTab === 'scheduled_fees',
-      onClick: () => setActiveTab('scheduled_fees'),
+      badge: (() => {
+        const count = StorageService.getStudentCoachings().filter((c) => c.status === 'active').length;
+        return count > 0 ? (language === 'bn' ? toBnNumber(count) : count) : undefined;
+      })(),
+      active: activeTab === 'coaching_fees',
+      onClick: () => setActiveTab('coaching_fees'),
     },
     {
       id: 'transport_fees',
       label: language === 'bn' ? 'পরিবহন ফি' : 'Bus Fees',
       icon: Bus,
       color: 'teal',
+      badge: (() => {
+        const count = StorageService.getStudentTransports().filter((t) => t.status === 'active').length;
+        return count > 0 ? (language === 'bn' ? toBnNumber(count) : count) : undefined;
+      })(),
       active: activeTab === 'transport_fees',
       onClick: () => setActiveTab('transport_fees'),
     },
@@ -2964,7 +3261,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
 
                         {/* Transport User Badge */}
                         {selectedStudentTransport && (
-                          <div className="pt-0.5">
+                          <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
                             <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                               <Bus className="w-3 h-3 text-emerald-400" />
                               <span>
@@ -2973,6 +3270,34 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                                   : `Bus User: ${selectedStudentTransport.routeName} (${formatTaka(selectedStudentTransport.monthlyFare)}/mo)`}
                               </span>
                             </span>
+                            {selectedStudentTransportDueTotal > 0 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/30 text-rose-200 border border-rose-400/40">
+                                {language === 'bn'
+                                  ? `পরিবহন বকেয়া: ${formatTaka(selectedStudentTransportDueTotal)}`
+                                  : `Bus Due: ${formatTaka(selectedStudentTransportDueTotal)}`}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Coaching Student Badge */}
+                        {selectedStudentCoaching && (
+                          <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/25 text-indigo-200 border border-indigo-400/40">
+                              <GraduationCap className="w-3 h-3 text-indigo-300" />
+                              <span>
+                                {language === 'bn'
+                                  ? `কোচিং${selectedStudentCoaching.batchName ? `: ${selectedStudentCoaching.batchName}` : ''} (${formatTaka(selectedStudentCoaching.monthlyFee)}/মাস)`
+                                  : `Coaching${selectedStudentCoaching.batchName ? `: ${selectedStudentCoaching.batchName}` : ''} (${formatTaka(selectedStudentCoaching.monthlyFee)}/mo)`}
+                              </span>
+                            </span>
+                            {selectedStudentCoachingDueTotal > 0 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/30 text-rose-200 border border-rose-400/40">
+                                {language === 'bn'
+                                  ? `কোচিং বকেয়া: ${formatTaka(selectedStudentCoachingDueTotal)}`
+                                  : `Coaching Due: ${formatTaka(selectedStudentCoachingDueTotal)}`}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -3264,6 +3589,7 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                           {MONTH_NAMES.map((m) => {
                             const isSelected = selectedMonths.includes(m);
                             const isAlreadyPaid = paidMonthsForSelectedStudent.has(m);
+                            const isDue = !isAlreadyPaid && dueMonthsByCategory.tuition.has(m);
                             return (
                               <button
                                 key={m}
@@ -3274,21 +3600,189 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                                     ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
                                     : isAlreadyPaid
                                     ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100/80 shadow-2xs'
+                                    : isDue
+                                    ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100/80 shadow-2xs'
                                     : 'bg-white text-slate-700 border-slate-200 hover:border-blue-400 hover:bg-blue-50/50'
                                 }`}
-                                title={isAlreadyPaid ? `${m} - পূর্বে পরিশোধিত (Already Paid)` : m}
+                                title={
+                                  isAlreadyPaid
+                                    ? `${m} - পূর্বে পরিশোধিত (Already Paid)`
+                                    : isDue
+                                    ? `${m} - বকেয়া (Due)`
+                                    : m
+                                }
                               >
                                 <span className="leading-tight">{language === 'bn' ? MONTH_NAMES_BN[m] : m.slice(0, 3)}</span>
-                                {isAlreadyPaid && (
+                                {isAlreadyPaid ? (
                                   <span className={`text-[8px] font-black leading-none mt-0.5 ${isSelected ? 'text-emerald-200' : 'text-emerald-700'}`}>
                                     ✓ পরিশোধিত
                                   </span>
-                                )}
+                                ) : isDue ? (
+                                  <span className={`text-[8px] font-black leading-none mt-0.5 ${isSelected ? 'text-rose-200' : 'text-rose-600'}`}>
+                                    বকেয়া
+                                  </span>
+                                ) : null}
                               </button>
                             );
                           })}
                         </div>
                       </div>
+
+                      {/* Multi-Month Coaching Fee Selector (Shown automatically for Coaching students) */}
+                      {selectedStudentCoaching && (
+                        <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200/90 space-y-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                            <span className="font-bold text-indigo-950 text-xs flex items-center space-x-1.5">
+                              <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
+                              <span>
+                                {language === 'bn'
+                                  ? `কোচিং ফি (১ বা একাধিক মাস)${selectedStudentCoaching.batchName ? ` • ${selectedStudentCoaching.batchName}` : ''}:`
+                                  : `Coaching Fee (Multi-Month)${selectedStudentCoaching.batchName ? ` • ${selectedStudentCoaching.batchName}` : ''}:`}
+                              </span>
+                            </span>
+                            <div className="flex items-center space-x-1.5 self-end sm:self-auto">
+                              <span className="text-[10px] text-indigo-700">{language === 'bn' ? 'হার/মাস:' : 'Rate/mo:'}</span>
+                              <DigitInput
+                                min={0}
+                                value={coachingMonthlyRate}
+                                onValueChange={(val) => {
+                                  setCoachingMonthlyRate(val);
+                                  setInvoiceItems((prev) =>
+                                    prev.map((item) => {
+                                      const low = item.headName.toLowerCase();
+                                      return low.includes('coaching fee') || low.includes('কোচিং ফি')
+                                        ? { ...item, amount: val }
+                                        : item;
+                                    })
+                                  );
+                                }}
+                                className="w-18 px-1.5 py-0.5 text-xs font-bold border border-indigo-300 rounded bg-white text-right text-indigo-900"
+                              />
+                              <span className="text-[10px] font-bold text-indigo-700">৳</span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
+                            {MONTH_NAMES.map((m) => {
+                              const isSelected = selectedCoachingMonths.includes(m);
+                              const isAlreadyPaid = paidCoachingMonthsForSelectedStudent.has(m);
+                              const isDue = !isAlreadyPaid && dueMonthsByCategory.coaching.has(m);
+                              return (
+                                <button
+                                  key={`coach_${m}`}
+                                  type="button"
+                                  onClick={() => handleToggleCoachingMonth(m)}
+                                  className={`px-1.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all border text-center flex flex-col items-center justify-center relative ${
+                                    isSelected
+                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                      : isAlreadyPaid
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100/80 shadow-2xs'
+                                      : isDue
+                                      ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100/80 shadow-2xs'
+                                      : 'bg-white text-indigo-900 border-indigo-200 hover:border-indigo-500 hover:bg-indigo-50'
+                                  }`}
+                                  title={
+                                    isAlreadyPaid
+                                      ? `${m} Coaching - পূর্বে পরিশোধিত`
+                                      : isDue
+                                      ? `${m} Coaching - বকেয়া (Due)`
+                                      : `${m} Coaching Fee`
+                                  }
+                                >
+                                  <span className="leading-tight">{language === 'bn' ? MONTH_NAMES_BN[m] : m.slice(0, 3)}</span>
+                                  {isAlreadyPaid ? (
+                                    <span className={`text-[8px] font-black leading-none mt-0.5 ${isSelected ? 'text-emerald-200' : 'text-emerald-700'}`}>
+                                      ✓ পরিশোধিত
+                                    </span>
+                                  ) : isDue ? (
+                                    <span className={`text-[8px] font-black leading-none mt-0.5 ${isSelected ? 'text-rose-200' : 'text-rose-600'}`}>
+                                      বকেয়া
+                                    </span>
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 3rd Box: Multi-Month Transport Fee Selector (Shown ONLY for students enrolled in transport) */}
+                      {selectedStudentTransport && (
+                        <div className="p-3 bg-teal-50/70 rounded-xl border border-teal-200/90 space-y-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                            <span className="font-bold text-teal-950 text-xs flex items-center space-x-1.5">
+                              <Bus className="w-3.5 h-3.5 text-teal-600" />
+                              <span>
+                                {language === 'bn'
+                                  ? `পরিবহন ফি (১ বা একাধিক মাস)${selectedStudentTransport.routeName ? ` • ${selectedStudentTransport.routeName}` : ''}:`
+                                  : `Transport Fee (Multi-Month)${selectedStudentTransport.routeName ? ` • ${selectedStudentTransport.routeName}` : ''}:`}
+                              </span>
+                            </span>
+                            <div className="flex items-center space-x-1.5 self-end sm:self-auto">
+                              <span className="text-[10px] text-teal-700">{language === 'bn' ? 'হার/মাস:' : 'Rate/mo:'}</span>
+                              <DigitInput
+                                min={0}
+                                value={transportMonthlyRate}
+                                onValueChange={(val) => {
+                                  setTransportMonthlyRate(val);
+                                  setInvoiceItems((prev) =>
+                                    prev.map((item) => {
+                                      const low = item.headName.toLowerCase();
+                                      return low.includes('transport fee') || low.includes('পরিবহন ফি')
+                                        ? { ...item, amount: val }
+                                        : item;
+                                    })
+                                  );
+                                }}
+                                className="w-18 px-1.5 py-0.5 text-xs font-bold border border-teal-300 rounded bg-white text-right text-teal-900"
+                              />
+                              <span className="text-[10px] font-bold text-teal-700">৳</span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
+                            {MONTH_NAMES.map((m) => {
+                              const isSelected = selectedTransportMonths.includes(m);
+                              const isAlreadyPaid = paidTransportMonthsForSelectedStudent.has(m);
+                              const isDue = !isAlreadyPaid && dueMonthsByCategory.transport.has(m);
+                              return (
+                                <button
+                                  key={`trans_${m}`}
+                                  type="button"
+                                  onClick={() => handleToggleTransportMonth(m)}
+                                  className={`px-1.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all border text-center flex flex-col items-center justify-center relative ${
+                                    isSelected
+                                      ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
+                                      : isAlreadyPaid
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100/80 shadow-2xs'
+                                      : isDue
+                                      ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100/80 shadow-2xs'
+                                      : 'bg-white text-teal-900 border-teal-200 hover:border-teal-500 hover:bg-teal-50'
+                                  }`}
+                                  title={
+                                    isAlreadyPaid
+                                      ? `${m} Transport - পূর্বে পরিশোধিত`
+                                      : isDue
+                                      ? `${m} Transport - বকেয়া (Due)`
+                                      : `${m} Transport Fee`
+                                  }
+                                >
+                                  <span className="leading-tight">{language === 'bn' ? MONTH_NAMES_BN[m] : m.slice(0, 3)}</span>
+                                  {isAlreadyPaid ? (
+                                    <span className={`text-[8px] font-black leading-none mt-0.5 ${isSelected ? 'text-emerald-200' : 'text-emerald-700'}`}>
+                                      ✓ পরিশোধিত
+                                    </span>
+                                  ) : isDue ? (
+                                    <span className={`text-[8px] font-black leading-none mt-0.5 ${isSelected ? 'text-rose-200' : 'text-rose-600'}`}>
+                                      বকেয়া
+                                    </span>
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Quick Preset Buttons (Dynamic based on selected student's class, admission, custom & active bus) */}
                       {dynamicPresets.length > 0 && (
@@ -3628,6 +4122,8 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
                       onClick={() => {
                         setInvoiceItems([]);
                         setSelectedMonths([]);
+                        setSelectedCoachingMonths([]);
+                        setSelectedTransportMonths([]);
                         setDiscountAmount(0);
                         setDiscountReason('');
                         setLateFineAmount(0);
@@ -4368,11 +4864,91 @@ export const FeesView: React.FC<FeesViewProps> = ({ initialSubTab, jumpNonce }) 
         />
       )}
 
-      {/* TAB: SCHEDULED FEES & PAYMENT DEADLINES */}
-      {activeTab === 'scheduled_fees' && <ScheduledFeesTab />}
+      {/* TAB: COACHING STUDENTS & COACHING FEES */}
+      {activeTab === 'coaching_fees' && (
+        <CoachingStudentsTab
+          canEdit={canManage}
+          onCollectInCounter={(st, coachingDues) => {
+            skipNextAutoItemsRef.current = true;
+            setSelectedStudent(st);
+            if (coachingDues.length > 0) {
+              setInvoiceItems(coachingDues);
+            } else {
+              const coaching = StorageService.getStudentCoachingByStudentId(st.id);
+              const nowMonth = MONTH_NAMES[new Date().getMonth()];
+              const yr = schoolProfile.currentSession || String(new Date().getFullYear());
+              const batchSuffix = coaching?.batchName ? ` • ${coaching.batchName}` : '';
+              setSelectedCoachingMonths([nowMonth]);
+              setInvoiceItems(
+                coaching
+                  ? [
+                      {
+                        id: `coaching_${nowMonth}_${Date.now()}`,
+                        headName: `কোচিং ফি (Coaching Fee - ${MONTH_NAMES_BN[nowMonth] || nowMonth} ${yr}${batchSuffix})`,
+                        month: `${nowMonth} ${yr}`,
+                        amount: coaching.monthlyFee,
+                      },
+                    ]
+                  : []
+              );
+            }
+            setIsManualPaidAmount(false);
+            setActiveTab('counter');
+          }}
+          onViewStatement={(st) => {
+            setSelectedStudent(st);
+            setActiveTab('statement');
+          }}
+          onDataChanged={() => {
+            setInvoices(StorageService.getInvoices());
+            setPayments(StorageService.getPayments());
+            setSyncTick((n) => n + 1);
+          }}
+        />
+      )}
 
       {/* TAB: TRANSPORT STUDENTS & FARES */}
-      {activeTab === 'transport_fees' && <TransportStudentsTab />}
+      {activeTab === 'transport_fees' && (
+        <TransportStudentsTab
+          canEdit={canManage}
+          onCollectInCounter={(st, transportDues) => {
+            skipNextAutoItemsRef.current = true;
+            setSelectedStudent(st);
+            if (transportDues.length > 0) {
+              setInvoiceItems(transportDues);
+            } else {
+              const transport = StorageService.getStudentTransportByStudentId(st.id);
+              const nowMonth = MONTH_NAMES[new Date().getMonth()];
+              const yr = schoolProfile.currentSession || String(new Date().getFullYear());
+              const routeSuffix = transport?.routeName ? ` • ${transport.routeName}` : '';
+              setSelectedTransportMonths([nowMonth]);
+              setInvoiceItems(
+                transport
+                  ? [
+                      {
+                        id: `transport_${nowMonth}_${Date.now()}`,
+                        headName: `পরিবহন ফি (Transport Fee - ${MONTH_NAMES_BN[nowMonth] || nowMonth} ${yr}${routeSuffix})`,
+                        month: `${nowMonth} ${yr}`,
+                        amount: transport.monthlyFare,
+                      },
+                    ]
+                  : []
+              );
+            }
+            setIsManualPaidAmount(false);
+            setActiveTab('counter');
+          }}
+          onViewStatement={(st) => {
+            setSelectedStudent(st);
+            setActiveTab('statement');
+          }}
+          onDataChanged={() => {
+            setInvoices(StorageService.getInvoices());
+            setPayments(StorageService.getPayments());
+            setSyncTick((n) => n + 1);
+          }}
+        />
+      )}
 
       {/* TAB: PAID RECEIPTS / COLLECTION REGISTER */}
       {activeTab === 'invoices' && (
