@@ -18,7 +18,7 @@ import {
   MfsPaymentSettings,
   BlogPost,
 } from '../../types';
-import { calculateExamResultFromSubjects } from '../../utils/grading';
+import { calculateExamResultFromSubjects, evaluateSubjectMark } from '../../utils/grading';
 import { isStudentOptionalSubject } from '../../utils/academicClasses';
 import { normalizeSectionCode } from '../../utils/studentSort';
 import { computeCombinedPaperGpaItems } from '../../utils/secondaryTranscriptHelper';
@@ -3122,6 +3122,8 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                         return studentMarks.map((m, idx) => {
                           const matchedSub = findSubjectForMark(allSubjects, m, student.className);
                           const breakdown = getMarksheetRowBreakdown(m, matchedSub);
+                          const evalRes = evaluateSubjectMark(m, matchedSub);
+                          const failedKeys = new Set(evalRes.failedComponents.map((c) => c.key));
                           const isOpt = isStudentOptionalSubject(student, matchedSub);
                           return (
                             <React.Fragment key={m.id}>
@@ -3132,7 +3134,7 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                                   </td>
                                 </tr>
                               )}
-                              <tr className="hover:bg-slate-50">
+                              <tr className={`hover:bg-slate-50 ${!evalRes.isPassed ? 'bg-rose-50/40' : ''}`}>
                                 <td className="py-2.5 px-3 font-bold text-slate-900">
                                   <span>{matchedSub?.nameBn || m.subjectName}</span>
                                   {isOpt && (
@@ -3140,14 +3142,19 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                                       ৪র্থ বিষয়
                                     </span>
                                   )}
+                                  {evalRes.failedComponents.length > 0 && (
+                                    <div className="text-[10px] font-bold text-rose-600 mt-0.5">
+                                      {evalRes.failReasonBn}
+                                    </div>
+                                  )}
                                 </td>
-                                <td className="py-2.5 px-2.5 text-center text-slate-700">
+                                <td className={`py-2.5 px-2.5 text-center ${failedKeys.has('written') ? 'text-rose-700 font-black underline' : 'text-slate-700'}`}>
                                   {breakdown.hasWritten ? toBnNumber(breakdown.written) : '—'}
                                 </td>
-                                <td className="py-2.5 px-2.5 text-center text-slate-700">
+                                <td className={`py-2.5 px-2.5 text-center ${failedKeys.has('mcq') ? 'text-rose-700 font-black underline' : 'text-slate-700'}`}>
                                   {breakdown.hasMcq ? toBnNumber(breakdown.mcq) : '—'}
                                 </td>
-                                <td className="py-2.5 px-2.5 text-center text-slate-700">
+                                <td className={`py-2.5 px-2.5 text-center ${failedKeys.has('practical') ? 'text-rose-700 font-black underline' : 'text-slate-700'}`}>
                                   {breakdown.hasPractical ? toBnNumber(breakdown.practical) : '—'}
                                 </td>
                                 <td className="py-2.5 px-2.5 text-center font-bold text-slate-900">
@@ -3156,18 +3163,18 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                                 <td className="py-2.5 px-2.5 text-center">
                                   <span
                                     className={`px-2 py-0.5 rounded text-[10px] font-black ${
-                                      m.grade === 'A+' || m.grade === 'A'
+                                      evalRes.grade === 'A+' || evalRes.grade === 'A'
                                         ? 'bg-emerald-100 text-emerald-800'
-                                        : m.grade === 'F'
+                                        : evalRes.grade === 'F'
                                         ? 'bg-rose-100 text-rose-800'
                                         : 'bg-blue-100 text-blue-800'
                                     }`}
                                   >
-                                    {m.grade}
+                                    {evalRes.grade}
                                   </span>
                                 </td>
-                                <td className="py-2.5 px-3 text-center font-mono font-bold text-indigo-700">
-                                  {m.gpa.toFixed(2)}
+                                <td className={`py-2.5 px-3 text-center font-mono font-bold ${evalRes.grade === 'F' ? 'text-rose-600' : 'text-indigo-700'}`}>
+                                  {evalRes.gpa.toFixed(2)}
                                 </td>
                               </tr>
                             </React.Fragment>
@@ -3261,24 +3268,25 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                   studentMarks.map((m) => {
                     const matchedSub = findSubjectForMark(allSubjects, m, student.className);
                     const breakdown = getMarksheetRowBreakdown(m, matchedSub);
+                    const evalRes = evaluateSubjectMark(m, matchedSub);
                     const pct = breakdown.fullMarks > 0
                       ? Math.min(100, Math.round((breakdown.total / breakdown.fullMarks) * 100))
                       : 0;
                     return (
-                      <div key={m.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5">
+                      <div key={m.id} className={`p-3 rounded-xl border space-y-1.5 ${!evalRes.isPassed ? 'bg-rose-50/50 border-rose-200' : 'bg-slate-50 border-slate-200/80'}`}>
                         <div className="flex items-center justify-between">
                           <strong className="text-xs font-black text-slate-900">
                             {matchedSub?.nameBn || m.subjectName}
                           </strong>
                           <div className="flex items-center space-x-1.5">
                             <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
-                              m.grade === 'A+' || m.grade === 'A'
+                              evalRes.grade === 'A+' || evalRes.grade === 'A'
                                 ? 'bg-emerald-100 text-emerald-800'
-                                : m.grade === 'F'
+                                : evalRes.grade === 'F'
                                 ? 'bg-rose-100 text-rose-800'
                                 : 'bg-blue-100 text-blue-800'
                             }`}>
-                              {m.grade} (GPA {m.gpa.toFixed(2)})
+                              {evalRes.grade} (GPA {evalRes.gpa.toFixed(2)})
                             </span>
                             <span className="text-xs font-black text-slate-900">
                               {toBnNumber(breakdown.total)} <span className="text-[10px] text-slate-400 font-normal">/ {toBnNumber(breakdown.fullMarks)}</span>
@@ -3286,15 +3294,21 @@ export const StudentDedicatedDashboard: React.FC<StudentDedicatedDashboardProps>
                           </div>
                         </div>
 
+                        {evalRes.failedComponents.length > 0 && (
+                          <div className="text-[10px] font-bold text-rose-700 bg-rose-100/70 border border-rose-200 rounded-lg px-2 py-1">
+                            {evalRes.failReasonBn} — প্রতিটি অংশে আলাদাভাবে পাস বাধ্যতামূলক
+                          </div>
+                        )}
+
                         {/* Progress Bar */}
                         <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all duration-500 ${
-                              m.grade === 'A+'
+                              evalRes.grade === 'A+'
                                 ? 'bg-emerald-500'
-                                : m.grade === 'A'
+                                : evalRes.grade === 'A'
                                 ? 'bg-teal-500'
-                                : m.grade === 'F'
+                                : evalRes.grade === 'F'
                                 ? 'bg-rose-500'
                                 : 'bg-blue-500'
                             }`}

@@ -123,6 +123,9 @@ export interface Subject {
   mcqMarks?: number;
   practicalMarks?: number;
   oralMarks?: number;
+  writtenPassMarks?: number;
+  mcqPassMarks?: number;
+  practicalPassMarks?: number;
   teacherId?: string;
   isOptional?: boolean; // Optional / Additional / 4th Subject (ঐচ্ছিক / ৪র্থ বিষয়)
 }
@@ -466,6 +469,7 @@ export interface MarksEntry {
   gpa: number;   // 5.0, 4.0, 3.5, etc.
   gradePoint?: number;
   isPassed?: boolean;
+  failReason?: string;
   remarks?: string;
   approvalStatus?: DraftApprovalStatus;
   submittedBy?: string;

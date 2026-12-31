@@ -7,6 +7,8 @@ import {
   calculateSubjectGrade,
   calculateExamResultFromSubjects,
   calculateCombinedCGPA,
+  evaluateSubjectMark,
+  getSubjectComponentPassMarks,
   CombinedPassPolicy,
   ExamGPABreakdown,
 } from '../../utils/grading';
@@ -376,13 +378,23 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     const meta = isApprover
       ? buildSuperAdminPublishMeta(actorName)
       : buildTeacherDraftMeta(currentUser, 'draft');
-    const currentSubjectEntries = allMarks
+    const currentSubjectEntries = StorageService.getMarks()
       .filter((m) => m.examId === selectedExamId && m.subjectId === currentSubject.id)
-      .map((m) => ({
-        ...m,
-        className: m.className || selectedClass,
-        ...meta,
-      }));
+      .map((m) => {
+        const computedTotal = (Number(m.written) || 0) + (Number(m.mcq) || 0) + (Number(m.practical) || 0);
+        const evalRes = evaluateSubjectMark({ ...m, total: computedTotal, totalMarks: computedTotal }, currentSubject);
+        return {
+          ...m,
+          className: m.className || selectedClass,
+          total: evalRes.total,
+          totalMarks: evalRes.total,
+          grade: evalRes.grade,
+          gpa: evalRes.gpa,
+          isPassed: evalRes.isPassed,
+          failReason: evalRes.failReasonBn,
+          ...meta,
+        };
+      });
     if (currentSubjectEntries.length > 0) {
       StorageService.saveMarksBatch(currentSubjectEntries, { actorRole: activeRole });
       setAllMarks(StorageService.getMarks());
@@ -576,7 +588,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     if (!canEditMarksNow || !currentSubject) return;
     const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0;
 
-    const existingIndex = allMarks.findIndex(
+    const latestMarks = StorageService.getMarks();
+    const existingIndex = latestMarks.findIndex(
       (m) => m.examId === selectedExamId && m.studentId === studentId && m.subjectId === currentSubject.id
     );
 
@@ -587,8 +600,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
     let entry: MarksEntry;
     if (existingIndex >= 0) {
       entry = {
-        ...allMarks[existingIndex],
-        className: allMarks[existingIndex].className || selectedClass,
+        ...latestMarks[existingIndex],
+        className: latestMarks[existingIndex].className || selectedClass,
         [field]: safeValue,
         ...draftMeta,
       };
@@ -611,11 +624,17 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
       };
     }
 
-    const total = entry.written + entry.mcq + entry.practical;
-    const gradeInfo = calculateSubjectGrade(total, currentSubject.fullMarks);
-    entry.total = total;
-    entry.grade = gradeInfo.grade;
-    entry.gpa = gradeInfo.gpa;
+    const computedTotal =
+      (Number(entry.written) || 0) + (Number(entry.mcq) || 0) + (Number(entry.practical) || 0);
+    entry.total = computedTotal;
+    entry.totalMarks = computedTotal;
+    const evalRes = evaluateSubjectMark(entry, currentSubject);
+    entry.total = evalRes.total;
+    entry.totalMarks = evalRes.total;
+    entry.grade = evalRes.grade;
+    entry.gpa = evalRes.gpa;
+    entry.isPassed = evalRes.isPassed;
+    entry.failReason = evalRes.failReasonBn;
 
     StorageService.saveMarksBatch([entry], { actorRole: activeRole });
     setAllMarks(StorageService.getMarks());
@@ -657,7 +676,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
       relevantSubs.forEach((sub) => {
         const m = getStudentMarkForSubject(std.id, sub.id);
         if (m) {
-          totalObtained += m.total;
+          totalObtained += evaluateSubjectMark(m, sub).total;
           fullMarks += sub.fullMarks;
         }
       });
@@ -2702,8 +2721,47 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                   (Full: {currentSubject.fullMarks} | Pass: {currentSubject.passMarks})
                 </span>
               </div>
-              <div className="text-slate-500 font-medium text-[11px] mt-0.5">
-                Theory CQ: {currentSubject.writtenMarks} | MCQ: {currentSubject.mcqMarks || 0} | Practical: {currentSubject.practicalMarks || 0}
+              <div className="text-slate-500 font-medium text-[11px] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {(() => {
+                  const pm = getSubjectComponentPassMarks(currentSubject);
+                  return (
+                    <>
+                      <span>
+                        {language === 'bn' ? 'লিখিত (CQ)' : 'Theory CQ'}:{' '}
+                        <strong className="text-slate-700">{currentSubject.writtenMarks}</strong>
+                        {currentSubject.writtenMarks > 0 && (
+                          <span className="ml-1 text-rose-600 font-bold">
+                            ({language === 'bn' ? `পাস ${toBnNumber(pm.writtenPass)}` : `Pass ${pm.writtenPass}`})
+                          </span>
+                        )}
+                      </span>
+                      <span>|</span>
+                      <span>
+                        MCQ: <strong className="text-slate-700">{currentSubject.mcqMarks || 0}</strong>
+                        {(currentSubject.mcqMarks || 0) > 0 && (
+                          <span className="ml-1 text-rose-600 font-bold">
+                            ({language === 'bn' ? `পাস ${toBnNumber(pm.mcqPass)}` : `Pass ${pm.mcqPass}`})
+                          </span>
+                        )}
+                      </span>
+                      <span>|</span>
+                      <span>
+                        {language === 'bn' ? 'ব্যবহারিক' : 'Practical'}:{' '}
+                        <strong className="text-slate-700">{currentSubject.practicalMarks || 0}</strong>
+                        {(currentSubject.practicalMarks || 0) > 0 && (
+                          <span className="ml-1 text-rose-600 font-bold">
+                            ({language === 'bn' ? `পাস ${toBnNumber(pm.practicalPass)}` : `Pass ${pm.practicalPass}`})
+                          </span>
+                        )}
+                      </span>
+                    </>
+                  );
+                })()}
+              </div>
+              <div className="text-[10px] font-semibold text-rose-700 mt-0.5">
+                {language === 'bn'
+                  ? 'নিয়ম: CQ, MCQ ও ব্যবহারিক—প্রতিটি অংশে আলাদাভাবে ৩৩% পাস বাধ্যতামূলক; যেকোনো অংশে ফেল করলে মোট নম্বর বেশি হলেও ফলাফল F।'
+                  : 'Rule: Separate 33% pass is mandatory in each active part (CQ, MCQ, Practical); failing any part results in F regardless of total.'}
               </div>
             </div>
 
@@ -3004,16 +3062,48 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-white border-b border-slate-200 text-slate-600 font-semibold uppercase">
-                        <th className="py-3 px-4 w-16">{language === 'bn' ? 'রোল' : 'Roll'}</th>
-                        <th className="py-3 px-4">{language === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</th>
-                        <th className="py-3 px-4 w-28">{language === 'bn' ? 'লিখিত (CQ)' : 'Written (CQ)'}</th>
-                        <th className="py-3 px-4 w-28">MCQ</th>
-                        <th className="py-3 px-4 w-28">{language === 'bn' ? 'ব্যবহারিক' : 'Practical'}</th>
-                        <th className="py-3 px-4 w-24">{language === 'bn' ? 'মোট' : 'Total'}</th>
-                        <th className="py-3 px-4 w-20">{language === 'bn' ? 'গ্রেড' : 'Grade'}</th>
-                        <th className="py-3 px-4 w-20">GPA</th>
-                      </tr>
+                      {(() => {
+                        const pm = getSubjectComponentPassMarks(currentSubject);
+                        return (
+                          <tr className="bg-white border-b border-slate-200 text-slate-600 font-semibold uppercase">
+                            <th className="py-3 px-4 w-16">{language === 'bn' ? 'রোল' : 'Roll'}</th>
+                            <th className="py-3 px-4">{language === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</th>
+                            <th className="py-3 px-4 w-28">
+                              <div>{language === 'bn' ? 'লিখিত (CQ)' : 'Written (CQ)'}</div>
+                              {currentSubject.writtenMarks > 0 && (
+                                <div className="text-[9px] font-bold text-rose-600 normal-case">
+                                  {language === 'bn'
+                                    ? `মোট ${toBnNumber(currentSubject.writtenMarks)} • পাস ${toBnNumber(pm.writtenPass)}`
+                                    : `Max ${currentSubject.writtenMarks} • Pass ${pm.writtenPass}`}
+                                </div>
+                              )}
+                            </th>
+                            <th className="py-3 px-4 w-28">
+                              <div>MCQ</div>
+                              {(currentSubject.mcqMarks || 0) > 0 && (
+                                <div className="text-[9px] font-bold text-rose-600 normal-case">
+                                  {language === 'bn'
+                                    ? `মোট ${toBnNumber(currentSubject.mcqMarks || 0)} • পাস ${toBnNumber(pm.mcqPass)}`
+                                    : `Max ${currentSubject.mcqMarks} • Pass ${pm.mcqPass}`}
+                                </div>
+                              )}
+                            </th>
+                            <th className="py-3 px-4 w-28">
+                              <div>{language === 'bn' ? 'ব্যবহারিক' : 'Practical'}</div>
+                              {(currentSubject.practicalMarks || 0) > 0 && (
+                                <div className="text-[9px] font-bold text-rose-600 normal-case">
+                                  {language === 'bn'
+                                    ? `মোট ${toBnNumber(currentSubject.practicalMarks || 0)} • পাস ${toBnNumber(pm.practicalPass)}`
+                                    : `Max ${currentSubject.practicalMarks} • Pass ${pm.practicalPass}`}
+                                </div>
+                              )}
+                            </th>
+                            <th className="py-3 px-4 w-24">{language === 'bn' ? 'মোট' : 'Total'}</th>
+                            <th className="py-3 px-4 w-28">{language === 'bn' ? 'গ্রেড' : 'Grade'}</th>
+                            <th className="py-3 px-4 w-20">GPA</th>
+                          </tr>
+                        );
+                      })()}
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {marksStudents.length === 0 ? (
@@ -3026,7 +3116,8 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                         </tr>
                       ) : (
                         marksStudents.map((std) => {
-                          const m = getStudentMarkForSubject(std.id, currentSubject.id) || {
+                          const existingMark = getStudentMarkForSubject(std.id, currentSubject.id);
+                          const m = existingMark || {
                             written: 0,
                             mcq: 0,
                             practical: 0,
@@ -3034,8 +3125,14 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                             grade: 'F',
                             gpa: 0,
                           };
+                          const hasEntry = Boolean(existingMark);
+                          const evalRes = evaluateSubjectMark(m, currentSubject);
+                          const pm = getSubjectComponentPassMarks(currentSubject);
+                          const writtenFailed = hasEntry && currentSubject.writtenMarks > 0 && (m.written || 0) < pm.writtenPass;
+                          const mcqFailed = hasEntry && (currentSubject.mcqMarks || 0) > 0 && (m.mcq || 0) < pm.mcqPass;
+                          const practicalFailed = hasEntry && (currentSubject.practicalMarks || 0) > 0 && (m.practical || 0) < pm.practicalPass;
                           return (
-                            <tr key={std.id} className="hover:bg-slate-50/60 transition-colors">
+                            <tr key={std.id} className={`hover:bg-slate-50/60 transition-colors ${hasEntry && !evalRes.isPassed ? 'bg-rose-50/30' : ''}`}>
                               <td className="py-3 px-4 font-bold text-slate-700">
                                 <div className="flex items-center space-x-1.5">
                                   <span>{toBnNumber(std.roll)}</span>
@@ -3068,8 +3165,17 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                                   max={currentSubject.writtenMarks}
                                   value={m.written}
                                   onValueChange={(val) => handleMarkChange(std.id, 'written', val)}
-                                  className="w-20 px-2.5 py-1.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 font-semibold disabled:bg-slate-100 disabled:text-slate-500"
+                                  className={`w-20 px-2.5 py-1.5 border rounded-lg focus:ring-2 font-semibold disabled:bg-slate-100 disabled:text-slate-500 ${
+                                    writtenFailed
+                                      ? 'border-rose-400 bg-rose-50 text-rose-800 focus:ring-rose-500'
+                                      : 'border-slate-200 focus:ring-blue-500'
+                                  }`}
                                 />
+                                {writtenFailed && (
+                                  <span className="block text-[9px] font-bold text-rose-600 mt-0.5">
+                                    {language === 'bn' ? `ফেল (<${toBnNumber(pm.writtenPass)})` : `Fail (<${pm.writtenPass})`}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3 px-4">
                                 <DigitInput
@@ -3079,8 +3185,17 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                                   max={currentSubject.mcqMarks || 0}
                                   value={m.mcq}
                                   onValueChange={(val) => handleMarkChange(std.id, 'mcq', val)}
-                                  className="w-20 px-2.5 py-1.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 font-semibold disabled:bg-slate-100 disabled:text-slate-500"
+                                  className={`w-20 px-2.5 py-1.5 border rounded-lg focus:ring-2 font-semibold disabled:bg-slate-100 disabled:text-slate-500 ${
+                                    mcqFailed
+                                      ? 'border-rose-400 bg-rose-50 text-rose-800 focus:ring-rose-500'
+                                      : 'border-slate-200 focus:ring-blue-500'
+                                  }`}
                                 />
+                                {mcqFailed && (
+                                  <span className="block text-[9px] font-bold text-rose-600 mt-0.5">
+                                    {language === 'bn' ? `ফেল (<${toBnNumber(pm.mcqPass)})` : `Fail (<${pm.mcqPass})`}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3 px-4">
                                 <DigitInput
@@ -3090,29 +3205,43 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                                   max={currentSubject.practicalMarks || 0}
                                   value={m.practical}
                                   onValueChange={(val) => handleMarkChange(std.id, 'practical', val)}
-                                  className="w-20 px-2.5 py-1.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 font-semibold disabled:bg-slate-100 disabled:text-slate-500"
+                                  className={`w-20 px-2.5 py-1.5 border rounded-lg focus:ring-2 font-semibold disabled:bg-slate-100 disabled:text-slate-500 ${
+                                    practicalFailed
+                                      ? 'border-rose-400 bg-rose-50 text-rose-800 focus:ring-rose-500'
+                                      : 'border-slate-200 focus:ring-blue-500'
+                                  }`}
                                 />
+                                {practicalFailed && (
+                                  <span className="block text-[9px] font-bold text-rose-600 mt-0.5">
+                                    {language === 'bn' ? `ফেল (<${toBnNumber(pm.practicalPass)})` : `Fail (<${pm.practicalPass})`}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3 px-4 font-bold text-slate-900 text-sm">
-                                {m.total}
+                                {evalRes.total}
                               </td>
                               <td className="py-3 px-4">
                                 <span
                                   className={`inline-block px-2 py-0.5 rounded font-bold text-xs ${
-                                    m.grade === 'A+'
+                                    evalRes.grade === 'A+'
                                       ? 'bg-emerald-100 text-emerald-800'
-                                      : m.grade === 'A' || m.grade === 'A-'
+                                      : evalRes.grade === 'A' || evalRes.grade === 'A-'
                                       ? 'bg-blue-100 text-blue-800'
-                                      : m.grade === 'F'
+                                      : evalRes.grade === 'F'
                                       ? 'bg-rose-100 text-rose-800'
                                       : 'bg-amber-100 text-amber-800'
                                   }`}
                                 >
-                                  {m.grade}
+                                  {evalRes.grade}
                                 </span>
+                                {hasEntry && evalRes.failedComponents.length > 0 && (
+                                  <span className="block text-[9px] font-bold text-rose-600 mt-0.5 leading-tight">
+                                    {language === 'bn' ? evalRes.failReasonBn : evalRes.failReasonEn}
+                                  </span>
+                                )}
                               </td>
-                              <td className="py-3 px-4 font-bold text-slate-800">
-                                {m.gpa.toFixed(2)}
+                              <td className={`py-3 px-4 font-bold ${evalRes.grade === 'F' ? 'text-rose-600' : 'text-slate-800'}`}>
+                                {evalRes.gpa.toFixed(2)}
                               </td>
                             </tr>
                           );
@@ -3310,7 +3439,10 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
                           className: std.className,
                           section: std.section,
                           examName: examDisplayName,
-                          totalObtained: relevantSubs.reduce((sum, s) => sum + (getStudentMarkForSubject(std.id, s.id)?.total ?? 0), 0),
+                          totalObtained: relevantSubs.reduce((sum, s) => {
+                            const mk = getStudentMarkForSubject(std.id, s.id);
+                            return sum + (mk ? evaluateSubjectMark(mk, s).total : 0);
+                          }, 0),
                           fullMarks: relevantSubs.reduce((sum, s) => sum + s.fullMarks, 0),
                           gpa: gpaResult.totalGPA,
                           grade: gpaResult.overallGrade,
@@ -3419,21 +3551,31 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
 
                         const m = isStudentSubject ? getStudentMarkForSubject(std.id, sub.id) : undefined;
                         if (isStudentSubject && m) {
-                          totalObtained += m.total;
+                          totalObtained += evaluateSubjectMark(m, sub).total;
                         }
 
                         return (
                           <td key={sub.id} className="py-2.5 px-2 text-center border-l border-slate-100">
                             {!isStudentSubject ? (
                               <span className="text-slate-300 text-[10px] italic">N/A</span>
-                            ) : m ? (
-                              <div>
-                                <span className="font-semibold text-slate-800">{m.total}</span>
-                                <span className="text-[9px] text-slate-500 block">
-                                  ({m.grade}){isOpt ? ' 4th' : ''}
-                                </span>
-                              </div>
-                            ) : (
+                            ) : m ? (() => {
+                              const evalSub = evaluateSubjectMark(m, sub);
+                              return (
+                                <div>
+                                  <span className={`font-semibold ${evalSub.grade === 'F' ? 'text-rose-700' : 'text-slate-800'}`}>
+                                    {evalSub.total}
+                                  </span>
+                                  <span className={`text-[9px] block font-semibold ${evalSub.grade === 'F' ? 'text-rose-600' : 'text-slate-500'}`}>
+                                    ({evalSub.grade}){isOpt ? ' 4th' : ''}
+                                  </span>
+                                  {evalSub.failedComponents.length > 0 && (
+                                    <span className="text-[8px] font-bold text-rose-600 block leading-tight">
+                                      {evalSub.failedComponents.map((c) => (language === 'bn' ? c.labelBn : c.labelEn)).join('/')} {language === 'bn' ? 'ফেল' : 'F'}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })() : (
                               <span className="text-slate-300">-</span>
                             )}
                           </td>
@@ -3541,7 +3683,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               if (m) {
                 fullMarks += sub.fullMarks;
                 subjectsWithMarksCount++;
-                totalObtained += m.total;
+                totalObtained += evaluateSubjectMark(m, sub).total;
               }
             });
 
@@ -3581,7 +3723,7 @@ export const ExaminationsView: React.FC<ExaminationsViewProps> = ({ initialSubTa
               if (m) {
                 exFull += sub.fullMarks;
                 exSubWithMarks++;
-                exObtained += m.total;
+                exObtained += evaluateSubjectMark(m, sub).total;
               }
             });
 

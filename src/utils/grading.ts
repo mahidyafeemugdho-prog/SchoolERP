@@ -5,6 +5,216 @@ export interface GradeInfo {
   remarksBn: string;
 }
 
+export interface SubjectComponentPassConfig {
+  fullMarks?: number;
+  passMarks?: number;
+  writtenMarks?: number;
+  mcqMarks?: number;
+  practicalMarks?: number;
+  writtenPassMarks?: number;
+  mcqPassMarks?: number;
+  practicalPassMarks?: number;
+}
+
+export interface ComponentPassCheck {
+  key: 'written' | 'mcq' | 'practical';
+  labelEn: string;
+  labelBn: string;
+  max: number;
+  passMark: number;
+  obtained: number;
+  passed: boolean;
+}
+
+export interface EvaluatedSubjectMark extends GradeInfo {
+  total: number;
+  fullMarks: number;
+  totalPassMark: number;
+  totalPassed: boolean;
+  componentChecks: ComponentPassCheck[];
+  failedComponents: ComponentPassCheck[];
+  isPassed: boolean;
+  failReasonEn?: string;
+  failReasonBn?: string;
+}
+
+/**
+ * Computes the NCTB-standard 33% minimum pass mark for a single component
+ * (CQ / MCQ / Practical).
+ * Examples: 100 -> 33, 70 -> 23, 50 -> 17, 30 -> 10, 25 -> 8, 20 -> 7, 15 -> 5.
+ */
+export function calculateComponentPassMark(maxMarks: number): number {
+  const numeric = Number(maxMarks);
+  if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+  return Math.max(1, Math.round(numeric * 0.33));
+}
+
+/**
+ * Resolves effective pass marks for each active component (CQ, MCQ, Practical)
+ * of a subject, honoring explicit custom overrides if provided or defaulting to 33%.
+ */
+export function getSubjectComponentPassMarks(
+  subject?: SubjectComponentPassConfig | null
+): {
+  writtenPass: number;
+  mcqPass: number;
+  practicalPass: number;
+  totalPass: number;
+} {
+  const full = Number(subject?.fullMarks) > 0 ? Number(subject?.fullMarks) : 100;
+  const writtenMax = Number(subject?.writtenMarks) > 0 ? Number(subject?.writtenMarks) : 0;
+  const mcqMax = Number(subject?.mcqMarks) > 0 ? Number(subject?.mcqMarks) : 0;
+  const practicalMax = Number(subject?.practicalMarks) > 0 ? Number(subject?.practicalMarks) : 0;
+
+  const resolveOverride = (customVal: number | undefined, maxVal: number): number => {
+    if (maxVal <= 0) return 0;
+    if (typeof customVal === 'number' && Number.isFinite(customVal) && customVal > 0) {
+      return Math.min(maxVal, customVal);
+    }
+    return calculateComponentPassMark(maxVal);
+  };
+
+  const totalPass =
+    typeof subject?.passMarks === 'number' && Number.isFinite(subject.passMarks) && subject.passMarks > 0
+      ? Math.min(full, subject.passMarks)
+      : calculateComponentPassMark(full);
+
+  return {
+    writtenPass: resolveOverride(subject?.writtenPassMarks, writtenMax),
+    mcqPass: resolveOverride(subject?.mcqPassMarks, mcqMax),
+    practicalPass: resolveOverride(subject?.practicalPassMarks, practicalMax),
+    totalPass,
+  };
+}
+
+/**
+ * Evaluates a student's mark in a subject with strictly separate pass rules
+ * for every active component (Written/CQ, MCQ, Practical) at 33% (or custom override),
+ * as well as the overall total mark.
+ * If ANY active component fails (e.g., CQ 40/70 pass, MCQ 7/30 fail), the subject
+ * result is strictly F (GPA 0.00, isPassed: false).
+ */
+export function evaluateSubjectMark(
+  mark: {
+    written?: number;
+    writtenCQ?: number;
+    mcq?: number;
+    practical?: number;
+    total?: number;
+    totalMarks?: number;
+  },
+  subject?: SubjectComponentPassConfig | null
+): EvaluatedSubjectMark {
+  const written = Number(mark.written ?? mark.writtenCQ ?? 0) || 0;
+  const mcq = Number(mark.mcq ?? 0) || 0;
+  const practical = Number(mark.practical ?? 0) || 0;
+  const computedTotal = written + mcq + practical;
+
+  const rawStoredTotal = mark.total ?? mark.totalMarks;
+  const parsedStoredTotal = rawStoredTotal !== undefined ? Number(rawStoredTotal) : NaN;
+  const total =
+    computedTotal > 0
+      ? computedTotal
+      : Number.isFinite(parsedStoredTotal) && parsedStoredTotal > 0
+      ? parsedStoredTotal
+      : 0;
+
+  const fullMarks = Number(subject?.fullMarks) > 0 ? Number(subject?.fullMarks) : 100;
+  const { writtenPass, mcqPass, practicalPass, totalPass } = getSubjectComponentPassMarks(subject);
+
+  const componentChecks: ComponentPassCheck[] = [];
+  const writtenMax = Number(subject?.writtenMarks) > 0 ? Number(subject?.writtenMarks) : 0;
+  const mcqMax = Number(subject?.mcqMarks) > 0 ? Number(subject?.mcqMarks) : 0;
+  const practicalMax = Number(subject?.practicalMarks) > 0 ? Number(subject?.practicalMarks) : 0;
+
+  if (writtenMax > 0) {
+    componentChecks.push({
+      key: 'written',
+      labelEn: 'CQ',
+      labelBn: 'CQ',
+      max: writtenMax,
+      passMark: writtenPass,
+      obtained: written,
+      passed: written >= writtenPass,
+    });
+  }
+  if (mcqMax > 0) {
+    componentChecks.push({
+      key: 'mcq',
+      labelEn: 'MCQ',
+      labelBn: 'MCQ',
+      max: mcqMax,
+      passMark: mcqPass,
+      obtained: mcq,
+      passed: mcq >= mcqPass,
+    });
+  }
+  if (practicalMax > 0) {
+    componentChecks.push({
+      key: 'practical',
+      labelEn: 'Practical',
+      labelBn: 'ব্যবহারিক',
+      max: practicalMax,
+      passMark: practicalPass,
+      obtained: practical,
+      passed: practical >= practicalPass,
+    });
+  }
+
+  const failedComponents = componentChecks.filter((c) => !c.passed);
+  const totalGradeInfo = calculateSubjectGrade(total, fullMarks);
+  const totalPassed = totalGradeInfo.grade !== 'F' && total >= totalPass;
+
+  if (failedComponents.length > 0) {
+    const reasonPartsEn = failedComponents.map((c) => `${c.labelEn} (${c.obtained}/${c.passMark})`);
+    const reasonPartsBn = failedComponents.map((c) => `${c.labelBn} (${c.obtained}/${c.passMark})`);
+    return {
+      grade: 'F',
+      gpa: 0.0,
+      remarksEn: 'Fail',
+      remarksBn: 'অনুত্তীর্ণ',
+      total,
+      fullMarks,
+      totalPassMark: totalPass,
+      totalPassed,
+      componentChecks,
+      failedComponents,
+      isPassed: false,
+      failReasonEn: `Failed in ${reasonPartsEn.join(', ')}`,
+      failReasonBn: `${reasonPartsBn.join(', ')}-তে ফেল`,
+    };
+  }
+
+  if (!totalPassed) {
+    return {
+      grade: 'F',
+      gpa: 0.0,
+      remarksEn: 'Fail',
+      remarksBn: 'অনুত্তীর্ণ',
+      total,
+      fullMarks,
+      totalPassMark: totalPass,
+      totalPassed: false,
+      componentChecks,
+      failedComponents: [],
+      isPassed: false,
+      failReasonEn: `Total below pass mark (${total}/${totalPass})`,
+      failReasonBn: `মোট নম্বর কম (${total}/${totalPass})`,
+    };
+  }
+
+  return {
+    ...totalGradeInfo,
+    total,
+    fullMarks,
+    totalPassMark: totalPass,
+    totalPassed: true,
+    componentChecks,
+    failedComponents: [],
+    isPassed: true,
+  };
+}
+
 export function calculateSubjectGrade(marks: number, fullMarks: number = 100): GradeInfo {
   // Normalize to 100 scale
   const percentage = fullMarks > 0 ? (marks / fullMarks) * 100 : marks;

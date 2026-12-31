@@ -94,6 +94,21 @@ describe('marksheetBreakdown', () => {
     expect(breakdown.mcq).toBe(15);
   });
 
+  it('prefers sum of written + mcq + practical over stale stored total (29 + 9 with total=2 => 38)', () => {
+    const bangla: Partial<Subject> = {
+      fullMarks: 100,
+      writtenMarks: 70,
+      mcqMarks: 30,
+    };
+    const breakdown = getMarksheetRowBreakdown(
+      { written: 29, mcq: 9, practical: 0, total: 2 },
+      bangla
+    );
+    expect(breakdown.written).toBe(29);
+    expect(breakdown.mcq).toBe(9);
+    expect(breakdown.total).toBe(38);
+  });
+
   it('finds matching subject by ID first and falls back to className + name', () => {
     const subjects: Subject[] = [
       {

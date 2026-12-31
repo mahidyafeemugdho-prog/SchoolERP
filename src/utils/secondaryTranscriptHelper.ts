@@ -1,5 +1,10 @@
 import { AttendanceRecord, MarksEntry, Subject } from '../types';
-import { calculateSubjectGrade } from './grading';
+import {
+  ComponentPassCheck,
+  EvaluatedSubjectMark,
+  calculateSubjectGrade,
+  evaluateSubjectMark,
+} from './grading';
 import { MarksheetRowBreakdown, getMarksheetRowBreakdown } from './marksheetBreakdown';
 import type { MarksheetLanguageMode } from './marksheetLocale';
 
@@ -29,6 +34,7 @@ export interface SecondaryTranscriptPaperRow {
   sub: Subject;
   mark?: MarksEntry;
   breakdown?: MarksheetRowBreakdown;
+  evalResult?: EvaluatedSubjectMark;
   displayPaperLabel: string;
   highestVal?: number;
 }
@@ -45,6 +51,9 @@ export type SecondaryTranscriptGroupItem =
       grade: string;
       gpa: number;
       isOptional: boolean;
+      failedComponents?: ComponentPassCheck[];
+      failReasonEn?: string;
+      failReasonBn?: string;
     }
   | {
       kind: 'single';
@@ -55,6 +64,9 @@ export type SecondaryTranscriptGroupItem =
       grade: string;
       gpa: number;
       isOptional: boolean;
+      failedComponents?: ComponentPassCheck[];
+      failReasonEn?: string;
+      failReasonBn?: string;
     };
 
 /**
@@ -329,21 +341,28 @@ export function computeCombinedPaperGpaItems({
       let combinedTotal = 0;
       let combinedFullMarks = 0;
       let anyMark = false;
+      let hasPaperComponentFail = false;
 
       for (const { sub: pSub } of bucket.entries) {
         const m = getMark(pSub.id);
         if (!m) continue;
         const breakdown = getMarksheetRowBreakdown(m, pSub);
+        const evalRes = evaluateSubjectMark(m, pSub);
         anyMark = true;
         combinedTotal += breakdown.total;
         combinedFullMarks += breakdown.fullMarks;
+        if (evalRes.componentChecks.length > 1 && evalRes.failedComponents.length > 0) {
+          hasPaperComponentFail = true;
+        }
       }
 
       if (anyMark) {
-        const combinedGradeInfo = calculateSubjectGrade(combinedTotal, combinedFullMarks || 200);
+        const combinedGradeInfo = hasPaperComponentFail
+          ? { grade: 'F' as const, gpa: 0.0 }
+          : calculateSubjectGrade(combinedTotal, combinedFullMarks || 200);
         gpaItems.push({
           gpa: combinedGradeInfo.gpa,
-          isFail: combinedGradeInfo.grade === 'F',
+          isFail: hasPaperComponentFail || combinedGradeInfo.grade === 'F',
           isOptional: bucket.isOpt,
         });
       }
@@ -356,9 +375,10 @@ export function computeCombinedPaperGpaItems({
     if (singleMarkToGpaItem) {
       gpaItems.push(singleMarkToGpaItem(m, sub, isOpt));
     } else {
+      const evalRes = evaluateSubjectMark(m, sub);
       gpaItems.push({
-        gpa: m.gpa,
-        isFail: m.grade === 'F',
+        gpa: evalRes.gpa,
+        isFail: !evalRes.isPassed || evalRes.grade === 'F',
         isOptional: isOpt,
       });
     }
@@ -416,11 +436,15 @@ export function buildSecondaryTranscriptRows({
       let combinedTotal = 0;
       let combinedFullMarks = 0;
       let anyMark = false;
+      const paperFailedComponents: ComponentPassCheck[] = [];
+      const paperFailReasonsEn: string[] = [];
+      const paperFailReasonsBn: string[] = [];
 
       const paperRows: SecondaryTranscriptPaperRow[] = sortedPapers.map(
         ({ sub: pSub, order, inferredFirstPaper }) => {
           const m = getMark(pSub.id);
           const breakdown = m ? getMarksheetRowBreakdown(m, pSub) : undefined;
+          const evalResult = m ? evaluateSubjectMark(m, pSub) : undefined;
           if (m && breakdown) {
             anyMark = true;
             hasEnteredMarks = true;
@@ -428,6 +452,17 @@ export function buildSecondaryTranscriptRows({
             combinedFullMarks += breakdown.fullMarks;
             grandTotal += breakdown.total;
             totalFullMarks += breakdown.fullMarks;
+            if (evalResult && evalResult.componentChecks.length > 1 && evalResult.failedComponents.length > 0) {
+              paperFailedComponents.push(...evalResult.failedComponents);
+              const pTagEn = `${order === 1 ? '1st' : '2nd'}`;
+              const pTagBn = `${order === 1 ? '১ম' : '২য়'}`;
+              paperFailReasonsEn.push(
+                `${pTagEn}: ${evalResult.failedComponents.map((c) => `${c.labelEn} ${c.obtained}/${c.passMark}`).join(', ')}`
+              );
+              paperFailReasonsBn.push(
+                `${pTagBn}: ${evalResult.failedComponents.map((c) => `${c.labelBn} ${c.obtained}/${c.passMark}`).join(', ')}`
+              );
+            }
           }
           const formattedName = formatSubjectDisplayName(pSub, langMode);
           const cleanPrimary = stripTrailingParenthetical(formattedName.primary);
@@ -442,20 +477,24 @@ export function buildSecondaryTranscriptRows({
             sub: pSub,
             mark: m,
             breakdown,
+            evalResult,
             displayPaperLabel,
             highestVal: highestMarksBySubject?.[pSub.id],
           };
         }
       );
 
+      const hasPaperComponentFail = paperFailedComponents.length > 0;
       const combinedGradeInfo = anyMark
-        ? calculateSubjectGrade(combinedTotal, combinedFullMarks || 200)
+        ? hasPaperComponentFail
+          ? { grade: 'F' as const, gpa: 0.0, remarksEn: 'Fail', remarksBn: 'অনুত্তীর্ণ' }
+          : calculateSubjectGrade(combinedTotal, combinedFullMarks || 200)
         : null;
 
       if (anyMark && combinedGradeInfo) {
         gpaItems.push({
           gpa: combinedGradeInfo.gpa,
-          isFail: combinedGradeInfo.grade === 'F',
+          isFail: hasPaperComponentFail || combinedGradeInfo.grade === 'F',
           isOptional: isOpt,
         });
       }
@@ -471,6 +510,9 @@ export function buildSecondaryTranscriptRows({
         grade: combinedGradeInfo ? combinedGradeInfo.grade : '-',
         gpa: combinedGradeInfo ? combinedGradeInfo.gpa : 0,
         isOptional: isOpt,
+        failedComponents: hasPaperComponentFail ? paperFailedComponents : undefined,
+        failReasonEn: hasPaperComponentFail ? paperFailReasonsEn.join('; ') : undefined,
+        failReasonBn: hasPaperComponentFail ? paperFailReasonsBn.join('; ') : undefined,
       };
 
       if (isOpt) {
@@ -484,14 +526,15 @@ export function buildSecondaryTranscriptRows({
     consumedIds.add(sub.id);
     const m = getMark(sub.id);
     const breakdown = m ? getMarksheetRowBreakdown(m, sub) : undefined;
+    const evalResult = m ? evaluateSubjectMark(m, sub) : undefined;
     const anyMark = Boolean(m && breakdown);
-    if (m && breakdown) {
+    if (m && breakdown && evalResult) {
       hasEnteredMarks = true;
       grandTotal += breakdown.total;
       totalFullMarks += breakdown.fullMarks;
       gpaItems.push({
-        gpa: m.gpa,
-        isFail: m.grade === 'F',
+        gpa: evalResult.gpa,
+        isFail: !evalResult.isPassed || evalResult.grade === 'F',
         isOptional: isOpt,
       });
     }
@@ -504,13 +547,17 @@ export function buildSecondaryTranscriptRows({
         sub,
         mark: m,
         breakdown,
+        evalResult,
         displayPaperLabel: '',
         highestVal: highestMarksBySubject?.[sub.id],
       },
       hasAnyMark: anyMark,
-      grade: m ? m.grade : '-',
-      gpa: m ? m.gpa : 0,
+      grade: evalResult ? evalResult.grade : '-',
+      gpa: evalResult ? evalResult.gpa : 0,
       isOptional: isOpt,
+      failedComponents: evalResult && evalResult.failedComponents.length > 0 ? evalResult.failedComponents : undefined,
+      failReasonEn: evalResult?.failReasonEn,
+      failReasonBn: evalResult?.failReasonBn,
     };
 
     if (isOpt) {

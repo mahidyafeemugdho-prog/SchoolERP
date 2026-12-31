@@ -1,5 +1,5 @@
 import { ClassInfo, Exam, MarksEntry, SchoolProfile, Student, Subject } from '../types';
-import { calculateSubjectGrade } from './grading';
+import { calculateSubjectGrade, evaluateSubjectMark } from './grading';
 import { getMarksheetRowBreakdown } from './marksheetBreakdown';
 import {
   getSubjectsForStudentProfile,
@@ -441,17 +441,22 @@ export function computeSubjectWiseAnalytics({
           let combinedTotal = 0;
           let combinedFull = 0;
           let anyMark = false;
+          let hasPaperComponentFail = false;
           const paperDetails: PaperMarkDetail[] = [];
 
           for (const { sub: pSub, order } of sortedPapers) {
             const m = markLookup.get(`${std.id}::${pSub.id}`);
             const bd = m ? getMarksheetRowBreakdown(m, pSub) : undefined;
+            const ev = m ? evaluateSubjectMark(m, pSub) : undefined;
             const pFull = bd ? bd.fullMarks : pSub.fullMarks || 100;
             const pObt = bd ? bd.total : 0;
             combinedFull += pFull;
             if (m && bd) {
               anyMark = true;
               combinedTotal += pObt;
+              if (ev && ev.componentChecks.length > 1 && ev.failedComponents.length > 0) {
+                hasPaperComponentFail = true;
+              }
             }
             paperDetails.push({
               subjectId: pSub.id,
@@ -465,12 +470,14 @@ export function computeSubjectWiseAnalytics({
           }
 
           const gradeInfo = anyMark
-            ? calculateSubjectGrade(combinedTotal, combinedFull || 200)
+            ? hasPaperComponentFail
+              ? { grade: 'F' as const, gpa: 0.0 }
+              : calculateSubjectGrade(combinedTotal, combinedFull || 200)
             : null;
           const pct = combinedFull > 0 && anyMark ? round1((combinedTotal / combinedFull) * 100) : 0;
           const status: SubjectResultStatus = !anyMark
             ? 'pending'
-            : gradeInfo?.grade === 'F'
+            : hasPaperComponentFail || gradeInfo?.grade === 'F'
             ? 'failed'
             : 'passed';
 
@@ -512,12 +519,13 @@ export function computeSubjectWiseAnalytics({
         const fullMarks = bd ? bd.fullMarks : sub.fullMarks || 100;
         const obtained = bd ? bd.total : 0;
         const hasMark = Boolean(m && bd);
+        const ev = m ? evaluateSubjectMark(m, sub) : undefined;
         const pct = fullMarks > 0 && hasMark ? round1((obtained / fullMarks) * 100) : 0;
-        const gradeStr = m ? m.grade : '—';
-        const gpaVal = m ? m.gpa : 0;
+        const gradeStr = ev ? ev.grade : '—';
+        const gpaVal = ev ? ev.gpa : 0;
         const status: SubjectResultStatus = !hasMark
           ? 'pending'
-          : gradeStr === 'F'
+          : !ev?.isPassed || gradeStr === 'F'
           ? 'failed'
           : 'passed';
 
@@ -558,12 +566,13 @@ export function computeSubjectWiseAnalytics({
         const fullMarks = bd ? bd.fullMarks : sub.fullMarks || 100;
         const obtained = bd ? bd.total : 0;
         const hasMark = Boolean(m && bd);
+        const ev = m ? evaluateSubjectMark(m, sub) : undefined;
         const pct = fullMarks > 0 && hasMark ? round1((obtained / fullMarks) * 100) : 0;
-        const gradeStr = m ? m.grade : '—';
-        const gpaVal = m ? m.gpa : 0;
+        const gradeStr = ev ? ev.grade : '—';
+        const gpaVal = ev ? ev.gpa : 0;
         const status: SubjectResultStatus = !hasMark
           ? 'pending'
-          : gradeStr === 'F'
+          : !ev?.isPassed || gradeStr === 'F'
           ? 'failed'
           : 'passed';
 

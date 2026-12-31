@@ -93,14 +93,14 @@ describe('subjectWiseAnalytics', () => {
     expect(bangla).toBeDefined();
     expect(bangla.totalStudents).toBe(4);
     expect(bangla.gradedCount).toBe(4);
-    expect(bangla.passedCount).toBe(3); // s1 A+, s3 A, s4 D (combined pass!)
-    expect(bangla.failedCount).toBe(1); // s2 F
-    expect(bangla.passRate).toBe(75);
-    expect(bangla.failRate).toBe(25);
+    expect(bangla.passedCount).toBe(2); // s1 A+, s3 A (s4 fails Bangla 2nd CQ: 20 < 23!)
+    expect(bangla.failedCount).toBe(2); // s2 F, s4 F (component fail)
+    expect(bangla.passRate).toBe(50);
+    expect(bangla.failRate).toBe(50);
     expect(bangla.grades['A+']).toBe(1);
     expect(bangla.grades.A).toBe(1);
-    expect(bangla.grades.D).toBe(1);
-    expect(bangla.grades.F).toBe(1);
+    expect(bangla.grades.D).toBe(0);
+    expect(bangla.grades.F).toBe(2);
     expect(bangla.classBreakdown).toHaveLength(2);
 
     const math = res.rows.find((r) => r.key === 'mathematics')!;
@@ -164,7 +164,7 @@ describe('subjectWiseAnalytics', () => {
     const csv = buildSubjectWiseCsv(res.rows, 'bn', true);
     expect(csv.startsWith('\uFEFF')).toBe(true);
     expect(csv).toContain('বাংলা');
-    expect(csv).toContain('75%');
+    expect(csv).toContain('50%');
 
     const html = buildSubjectWisePrintHtml({
       school,
@@ -180,6 +180,6 @@ describe('subjectWiseAnalytics', () => {
     expect(html).toContain('বিষয় ভিত্তিক ফলাফল ও পাসের হার প্রতিবেদন');
     expect(html).toContain('size: A4 landscape');
     expect(html).not.toContain('<script>alert(1)</script>');
-    expect(html).toContain('75%');
+    expect(html).toContain('50%');
   });
 });

@@ -524,7 +524,15 @@ export function buildMarksheetsPrintableHtml({
             return item.papers
               .map((paper, pIdx) => {
                 const b = paper.breakdown;
+                const failedKeys = new Set((paper.evalResult?.failedComponents || []).map((c) => c.key));
+                const wStyle = b && b.hasWritten && failedKeys.has('written') ? 'color:#be123c;font-weight:700;text-decoration:underline;' : '';
+                const mStyle = b && b.hasMcq && failedKeys.has('mcq') ? 'color:#be123c;font-weight:700;text-decoration:underline;' : '';
+                const pStyle = b && b.hasPractical && failedKeys.has('practical') ? 'color:#be123c;font-weight:700;text-decoration:underline;' : '';
                 const failColor = item.hasAnyMark && item.grade === 'F' ? 'color:#be123c;' : 'color:#000;';
+                const failNote =
+                  item.hasAnyMark && item.failedComponents && item.failedComponents.length > 0
+                    ? `<div style="font-size:7px;color:#be123c;font-weight:700;line-height:1.1;margin-top:1px;">${escapeHtml(langMode === 'bn' ? item.failReasonBn || '' : item.failReasonEn || '')}</div>`
+                    : '';
                 return `<tr>
                   ${
                     pIdx === 0
@@ -533,13 +541,13 @@ export function buildMarksheetsPrintableHtml({
                   }
                   <td style="text-align:left;border:1px solid #000;white-space:nowrap;">${escapeHtml(paper.displayPaperLabel)}</td>
                   <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? b.fullMarks : paper.sub.fullMarks}</td>
-                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasWritten ? b.written : '-') : '-'}</td>
-                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasMcq ? b.mcq : '-') : '-'}</td>
-                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasPractical ? b.practical : '-') : '-'}</td>
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;${wStyle}">${b ? (b.hasWritten ? b.written : '-') : '-'}</td>
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;${mStyle}">${b ? (b.hasMcq ? b.mcq : '-') : '-'}</td>
+                  <td style="border:1px solid #000;font-variant-numeric:tabular-nums;${pStyle}">${b ? (b.hasPractical ? b.practical : '-') : '-'}</td>
                   ${
                     pIdx === 0
                       ? `<td rowspan="${span}" style="border:1px solid #000;font-weight:700;vertical-align:middle;font-variant-numeric:tabular-nums;">${item.hasAnyMark ? item.combinedTotal : '-'}</td>
-                         <td rowspan="${span}" style="border:1px solid #000;font-weight:700;vertical-align:middle;${failColor}">${item.hasAnyMark ? escapeHtml(item.grade) : '-'}</td>
+                         <td rowspan="${span}" style="border:1px solid #000;font-weight:700;vertical-align:middle;${failColor}">${item.hasAnyMark ? escapeHtml(item.grade) : '-'}${failNote}</td>
                          <td rowspan="${span}" style="border:1px solid #000;font-weight:700;vertical-align:middle;font-variant-numeric:tabular-nums;${failColor}">${item.hasAnyMark ? item.gpa.toFixed(2) : '-'}</td>`
                       : ''
                   }
@@ -550,15 +558,25 @@ export function buildMarksheetsPrintableHtml({
           }
           const p = item.paper;
           const b = p.breakdown;
+          const failedKeys = new Set((p.evalResult?.failedComponents || []).map((c) => c.key));
+          const wStyle = b && b.hasWritten && failedKeys.has('written') ? 'color:#be123c;font-weight:700;text-decoration:underline;' : '';
+          const mStyle = b && b.hasMcq && failedKeys.has('mcq') ? 'color:#be123c;font-weight:700;text-decoration:underline;' : '';
+          const pStyle = b && b.hasPractical && failedKeys.has('practical') ? 'color:#be123c;font-weight:700;text-decoration:underline;' : '';
           const failColor = item.hasAnyMark && item.grade === 'F' ? 'color:#be123c;' : 'color:#000;';
+          const failNote =
+            item.hasAnyMark && item.failedComponents && item.failedComponents.length > 0
+              ? `<div style="font-size:7px;color:#be123c;font-weight:700;line-height:1.1;margin-top:1px;">${escapeHtml(
+                  item.failedComponents.map((c) => (langMode === 'bn' ? c.labelBn : c.labelEn)).join('/') + (langMode === 'bn' ? ' ফেল' : ' Fail')
+                )}</div>`
+              : '';
           return `<tr>
             <td colspan="2" style="text-align:left;font-weight:700;border:1px solid #000;">${escapeHtml(item.displaySubjectLabel)}</td>
             <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? b.fullMarks : p.sub.fullMarks}</td>
-            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasWritten ? b.written : '-') : '-'}</td>
-            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasMcq ? b.mcq : '-') : '-'}</td>
-            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${b ? (b.hasPractical ? b.practical : '-') : '-'}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;${wStyle}">${b ? (b.hasWritten ? b.written : '-') : '-'}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;${mStyle}">${b ? (b.hasMcq ? b.mcq : '-') : '-'}</td>
+            <td style="border:1px solid #000;font-variant-numeric:tabular-nums;${pStyle}">${b ? (b.hasPractical ? b.practical : '-') : '-'}</td>
             <td style="border:1px solid #000;font-weight:700;font-variant-numeric:tabular-nums;">${b ? b.total : '-'}</td>
-            <td style="border:1px solid #000;font-weight:700;${failColor}">${item.hasAnyMark ? escapeHtml(item.grade) : '-'}</td>
+            <td style="border:1px solid #000;font-weight:700;${failColor}">${item.hasAnyMark ? escapeHtml(item.grade) : '-'}${failNote}</td>
             <td style="border:1px solid #000;font-weight:700;font-variant-numeric:tabular-nums;${failColor}">${item.hasAnyMark ? item.gpa.toFixed(2) : '-'}</td>
             <td style="border:1px solid #000;font-variant-numeric:tabular-nums;">${p.highestVal !== undefined ? p.highestVal : '-'}</td>
           </tr>`;

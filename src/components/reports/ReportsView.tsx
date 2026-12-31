@@ -2,10 +2,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { StorageService } from '../../services/storage';
-import { calculateExamResultFromSubjects, calculateSubjectGrade } from '../../utils/grading';
+import { calculateExamResultFromSubjects, evaluateSubjectMark } from '../../utils/grading';
 import { isStudentOptionalSubject } from '../../utils/academicClasses';
 import { compareStudentsByClassAndRoll, compareStudentsByRoll } from '../../utils/studentSort';
 import { computeCombinedPaperGpaItems } from '../../utils/secondaryTranscriptHelper';
+import { getMarksheetRowBreakdown } from '../../utils/marksheetBreakdown';
 import {
   BarChart3,
   Printer,
@@ -123,7 +124,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReportType, jum
       studentMarks.forEach((m) => {
         const sub = classSubjects.find((s) => s.id === m.subjectId);
         const fullMarks = sub?.fullMarks || 100;
-        const obtained = Number(m.totalMarks ?? m.total) || 0;
+        const obtained = getMarksheetRowBreakdown(m, sub).total;
         totalObtained += obtained;
         totalFull += fullMarks;
         if (sub) {
@@ -136,12 +137,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReportType, jum
         getMark: (subId) => markBySubId.get(subId),
         isOptional: (sub) => isStudentOptionalSubject(st, sub),
         singleMarkToGpaItem: (m, sub, isOpt) => {
-          const fullMarks = sub?.fullMarks || 100;
-          const obtained = Number(m.totalMarks ?? m.total) || 0;
-          const gradeInfo = calculateSubjectGrade(obtained, fullMarks);
-          const isFail = gradeInfo.grade === 'F' || m.grade === 'F' || m.isPassed === false;
+          const evalRes = evaluateSubjectMark(m, sub);
+          const isFail = !evalRes.isPassed || evalRes.grade === 'F' || m.isPassed === false;
           return {
-            gpa: gradeInfo.gpa,
+            gpa: evalRes.gpa,
             isFail,
             isOptional: isOpt,
           };

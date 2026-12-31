@@ -66,20 +66,36 @@ const makeMark = (
   total: number,
   grade: MarksEntry['grade'],
   gpa: number
-): MarksEntry => ({
-  id: `${studentId}_${subjectId}`,
-  examId: 'ex_1',
-  studentId,
-  className: 'Class 10',
-  subjectId,
-  subjectName: subjectId,
-  written: total,
-  mcq: 0,
-  practical: 0,
-  total,
-  grade,
-  gpa,
-});
+): MarksEntry => {
+  const isTriple = subjectId === 'sub_10_agr' || subjectId === 'sub_10_hom';
+  const hasMcq = subjectId === 'sub1';
+  const written = isTriple
+    ? Math.round(total * 0.5)
+    : hasMcq
+    ? Math.round(total * 0.7)
+    : total;
+  const mcq = isTriple
+    ? Math.round(total * 0.25)
+    : hasMcq
+    ? total - written
+    : 0;
+  const practical = isTriple ? total - written - mcq : 0;
+
+  return {
+    id: `${studentId}_${subjectId}`,
+    examId: 'ex_1',
+    studentId,
+    className: 'Class 10',
+    subjectId,
+    subjectName: subjectId,
+    written,
+    mcq,
+    practical,
+    total,
+    grade,
+    gpa,
+  };
+};
 
 describe('examMeritHelper', () => {
   it('formats Bengali and English ordinals accurately', () => {

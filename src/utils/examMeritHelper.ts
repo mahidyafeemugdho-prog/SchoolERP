@@ -112,7 +112,7 @@ export function computeSingleExamStudentMeritRank({
       if (m) {
         totalFullMarks += sub.fullMarks;
         subjectsWithMarksCount++;
-        totalObtained += m.total;
+        totalObtained += getMarksheetRowBreakdown(m, sub).total;
       }
     }
 
@@ -213,7 +213,7 @@ export function computeClassExamMeritMap({
       if (m) {
         totalFullMarks += sub.fullMarks;
         subjectsWithMarksCount++;
-        totalObtained += m.total;
+        totalObtained += getMarksheetRowBreakdown(m, sub).total;
       }
     }
 

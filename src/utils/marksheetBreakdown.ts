@@ -28,9 +28,11 @@ export function getMarksheetRowBreakdown(
   const rawStoredTotal = mark.total ?? mark.totalMarks;
   const parsedStoredTotal = rawStoredTotal !== undefined ? Number(rawStoredTotal) : NaN;
   const total =
-    Number.isFinite(parsedStoredTotal) && (parsedStoredTotal > 0 || computedTotal === 0)
+    computedTotal > 0
+      ? computedTotal
+      : Number.isFinite(parsedStoredTotal) && parsedStoredTotal > 0
       ? parsedStoredTotal
-      : computedTotal;
+      : 0;
 
   const fullMarks = Number(subject?.fullMarks) > 0 ? Number(subject?.fullMarks) : 100;
 

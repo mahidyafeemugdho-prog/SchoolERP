@@ -153,6 +153,15 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
         <React.Fragment key={item.key}>
           {item.papers.map((paper, pIdx) => {
             const b = paper.breakdown;
+            const failedKeys = new Set(
+              (paper.evalResult && paper.evalResult.componentChecks.length > 1
+                ? paper.evalResult.failedComponents
+                : paper.evalResult?.failedComponents || []
+              ).map((c) => c.key)
+            );
+            const writtenFail = Boolean(b && b.hasWritten && failedKeys.has('written'));
+            const mcqFail = Boolean(b && b.hasMcq && failedKeys.has('mcq'));
+            const pracFail = Boolean(b && b.hasPractical && failedKeys.has('practical'));
             return (
               <tr key={paper.sub.id} className="border-b border-black">
                 {pIdx === 0 && (
@@ -169,13 +178,25 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
                 <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
                   {b ? b.fullMarks : paper.sub.fullMarks}
                 </td>
-                <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+                <td
+                  className={`py-1 px-1.5 border-r border-black text-center tabular-nums ${
+                    writtenFail ? 'text-rose-700 font-bold underline' : 'text-black'
+                  }`}
+                >
                   {b ? (b.hasWritten ? b.written : '-') : '-'}
                 </td>
-                <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+                <td
+                  className={`py-1 px-1.5 border-r border-black text-center tabular-nums ${
+                    mcqFail ? 'text-rose-700 font-bold underline' : 'text-black'
+                  }`}
+                >
                   {b ? (b.hasMcq ? b.mcq : '-') : '-'}
                 </td>
-                <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+                <td
+                  className={`py-1 px-1.5 border-r border-black text-center tabular-nums ${
+                    pracFail ? 'text-rose-700 font-bold underline' : 'text-black'
+                  }`}
+                >
                   {b ? (b.hasPractical ? b.practical : '-') : '-'}
                 </td>
                 {pIdx === 0 && (
@@ -193,7 +214,12 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
                       item.hasAnyMark && item.grade === 'F' ? 'text-rose-700' : 'text-black'
                     }`}
                   >
-                    {item.hasAnyMark ? item.grade : '-'}
+                    <div>{item.hasAnyMark ? item.grade : '-'}</div>
+                    {item.hasAnyMark && item.failedComponents && item.failedComponents.length > 0 && (
+                      <div className="text-[7.5px] font-bold text-rose-700 leading-tight mt-0.5">
+                        {langMode === 'bn' ? item.failReasonBn : item.failReasonEn}
+                      </div>
+                    )}
                   </td>
                 )}
                 {pIdx === 0 && (
@@ -218,6 +244,10 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
 
     const p = item.paper;
     const b = p.breakdown;
+    const failedKeys = new Set((p.evalResult?.failedComponents || []).map((c) => c.key));
+    const writtenFail = Boolean(b && b.hasWritten && failedKeys.has('written'));
+    const mcqFail = Boolean(b && b.hasMcq && failedKeys.has('mcq'));
+    const pracFail = Boolean(b && b.hasPractical && failedKeys.has('practical'));
     return (
       <tr key={item.key} className="border-b border-black">
         <td colSpan={2} className="py-1 px-2 border-r border-black font-bold text-left text-black">
@@ -226,13 +256,25 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
         <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
           {b ? b.fullMarks : p.sub.fullMarks}
         </td>
-        <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+        <td
+          className={`py-1 px-1.5 border-r border-black text-center tabular-nums ${
+            writtenFail ? 'text-rose-700 font-bold underline' : 'text-black'
+          }`}
+        >
           {b ? (b.hasWritten ? b.written : '-') : '-'}
         </td>
-        <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+        <td
+          className={`py-1 px-1.5 border-r border-black text-center tabular-nums ${
+            mcqFail ? 'text-rose-700 font-bold underline' : 'text-black'
+          }`}
+        >
           {b ? (b.hasMcq ? b.mcq : '-') : '-'}
         </td>
-        <td className="py-1 px-1.5 border-r border-black text-center tabular-nums text-black">
+        <td
+          className={`py-1 px-1.5 border-r border-black text-center tabular-nums ${
+            pracFail ? 'text-rose-700 font-bold underline' : 'text-black'
+          }`}
+        >
           {b ? (b.hasPractical ? b.practical : '-') : '-'}
         </td>
         <td className="py-1 px-1.5 border-r border-black text-center font-semibold tabular-nums text-black">
@@ -243,7 +285,13 @@ export const OfficialMarksheetSheet: React.FC<OfficialMarksheetSheetProps> = ({
             item.hasAnyMark && item.grade === 'F' ? 'text-rose-700' : 'text-black'
           }`}
         >
-          {item.hasAnyMark ? item.grade : '-'}
+          <div>{item.hasAnyMark ? item.grade : '-'}</div>
+          {item.hasAnyMark && item.failedComponents && item.failedComponents.length > 0 && (
+            <div className="text-[7.5px] font-bold text-rose-700 leading-tight mt-0.5">
+              {item.failedComponents.map((c) => (langMode === 'bn' ? c.labelBn : c.labelEn)).join('/')}{' '}
+              {langMode === 'bn' ? 'ফেল' : 'Fail'}
+            </div>
+          )}
         </td>
         <td
           className={`py-1 px-1.5 border-r border-black text-center font-bold tabular-nums ${
